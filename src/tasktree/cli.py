@@ -33,6 +33,25 @@ app = typer.Typer(
 console = Console()
 
 
+def _choice_callback(choices: List[str]):
+    """
+    Build a case-insensitive choice validator for a string option.
+
+    Uses a callback rather than Typer's ``click_type`` argument, which was
+    removed in recent Typer releases.
+    """
+
+    def validate(value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        if value.lower() not in {c.lower() for c in choices}:
+            options = ", ".join(f"'{c}'" for c in choices)
+            raise typer.BadParameter(f"'{value}' is not one of {options}.")
+        return value
+
+    return validate
+
+
 
 def _version_callback(value: bool):
     """
@@ -91,18 +110,14 @@ def main(
         "info",
         "--log-level",
         "-L",
-        click_type=click.Choice(
-            [l.name.lower() for l in LogLevel], case_sensitive=False
-        ),
+        callback=_choice_callback([l.name.lower() for l in LogLevel]),
         help="""Control verbosity of tasktree's diagnostic messages""",
     ),
     task_output: Optional[str] = typer.Option(
         None,
         "--task-output",
         "-O",
-        click_type=click.Choice(
-            [t.value for t in TaskOutputTypes], case_sensitive=False
-        ),
+        callback=_choice_callback([t.value for t in TaskOutputTypes]),
         help="""Control task subprocess output display:
         
         - all: show both stdout and stderr output from tasks\n
