@@ -1,5 +1,6 @@
 """Integration tests for CLI options vs user task names."""
 
+import contextlib
 import os
 import re
 import unittest
@@ -10,6 +11,20 @@ from typer.testing import CliRunner
 
 from tasktree.cli import app
 from fixture_utils import copy_fixture_files
+
+
+@contextlib.contextmanager
+def isolated_filesystem():
+    """
+    Run in a temporary working directory (typer's CliRunner no longer provides this).
+    """
+    original = os.getcwd()
+    with TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            yield tmp
+        finally:
+            os.chdir(original)
 
 
 def strip_ansi_codes(text: str) -> str:
@@ -190,7 +205,7 @@ class TestShowOption(unittest.TestCase):
         """
         Test that --show displays multiline commands with proper newlines, not escaped \\n.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_multiline_show", Path("."))
 
             result = self.runner.invoke(app, ["--show", "multiline"], env=self.env)
@@ -212,7 +227,7 @@ class TestShowOption(unittest.TestCase):
         """
         Test that --show displays single-line commands cleanly.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_single_line_show", Path("."))
 
             result = self.runner.invoke(app, ["--show", "single"], env=self.env)
@@ -573,7 +588,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test --tasks option works with .yml extension.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_yml", Path("."))
 
             result = self.runner.invoke(
@@ -588,7 +603,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test --tasks option works with .tasks extension.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_build_tasks", Path("."))
 
             result = self.runner.invoke(
@@ -603,7 +618,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test -T short flag works.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_my_test", Path("."))
 
             result = self.runner.invoke(app, ["-T", "my.tasks", "test"], env=self.env)
@@ -616,7 +631,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test that having multiple recipe files without --tasks raises error.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_multiple", Path("."))
 
             # Should fail with helpful error message
@@ -630,7 +645,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test --tasks option selects specific file when multiple exist.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_select", Path("."))
 
             # Use --tasks to select the .tasks file - should be able to run tasks-task
@@ -651,7 +666,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test --tasks option works with --list.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_custom", Path("."))
 
             result = self.runner.invoke(
@@ -667,7 +682,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test --tasks option works with --show.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             copy_fixture_files("cli_opts_tasks_my_build", Path("."))
 
             result = self.runner.invoke(
@@ -682,7 +697,7 @@ class TestTasksFileOption(unittest.TestCase):
         """
         Test --tasks option with nonexistent file shows error.
         """
-        with self.runner.isolated_filesystem():
+        with isolated_filesystem():
             result = self.runner.invoke(
                 app, ["--tasks", "nonexistent.yaml", "build"], env=self.env
             )
