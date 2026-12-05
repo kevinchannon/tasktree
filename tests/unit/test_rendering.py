@@ -170,26 +170,25 @@ class TestStringLiteralsInsideTemplates(unittest.TestCase):
     subscript form -- work on the block's raw text, so they reach inside
     quotes too.
 
-    Raised in the PR #212 review and tracked as slice 12 of
-    docs/plans/schema-validation-pipeline.md, whose fix is to rewrite on
-    Jinja's own AST rather than by pattern. These are its gates: narrow in
-    practice, since a literal has to contain one of those spellings, but
-    silent in one direction and baffling in the other.
+    Both rewrites now run only where Jinja will evaluate the text
+    (``template_spans.sub_in_code``), so a literal reaches the renderer as
+    the author wrote it. Before that they worked on whole blocks: one
+    direction was silent -- ``{{ "note: self.value" }}`` rendered as
+    ``note: this.value`` -- and the other was baffling, since the subscript
+    rewrite landed inside the quotes and the template no longer parsed.
     """
 
-    @unittest.expectedFailure
     def test_a_literal_mentioning_self_is_not_rewritten(self):
-        """Silently corrupted: the reserved-name alias is substituted in."""
+        """Was silently corrupted: the reserved-name alias went in."""
         self.assertEqual(
             render('{{ "note: self.value" }}', {}), "note: self.value"
         )
 
-    @unittest.expectedFailure
     def test_a_literal_mentioning_a_dependency_output_is_not_rewritten(self):
         """
-        Worse than silent: the subscript rewrite lands inside the quotes
-        and the result will not parse, so a correctly written template is
-        reported as malformed.
+        This was the worse of the two: the subscript rewrite landed inside
+        the quotes and the result would not parse, so a correctly written
+        template was reported as malformed.
         """
         self.assertEqual(
             render('{{ "see dep.build.outputs.x" }}', {}),

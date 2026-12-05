@@ -810,5 +810,59 @@ class TestHostRunnerFieldsRender(PatternRenderingTestCase):
         self.assertEqual(self.read_marker(), str(self.project_root.resolve()))
 
 
+class TestLiteralsSurviveRendering(PatternRenderingTestCase):
+    """
+    What the author wrote inside quotes is output, not code (schema
+    pipeline slice 12). The rewrites that make Tasktree's spellings valid
+    Jinja used to work on whole blocks and reach inside the quotes.
+    """
+
+    def test_a_literal_naming_self_reaches_the_command(self):
+        self.write_recipe(
+            "tasks:\n  build:\n"
+            "    inputs:\n      - src: srcdir/a.txt\n"
+            "    outputs: [out.txt]\n"
+            '    cmd: echo \'{{ "see self.inputs.src for the source" }}\' > out.txt\n'
+        )
+        result, output = self.run_task()
+
+        self.assert_ran(output, result)
+        self.assertEqual(
+            (self.project_root / "out.txt").read_text().strip(),
+            "see self.inputs.src for the source",
+        )
+
+    def test_a_literal_naming_a_dependency_output_does_not_break_the_template(self):
+        """This one did not merely corrupt the text; it failed to parse."""
+        self.write_recipe(
+            "tasks:\n  build:\n"
+            "    inputs: [srcdir/a.txt]\n"
+            "    outputs: [out.txt]\n"
+            '    cmd: echo \'{{ "try dep.build.outputs.thing" }}\' > out.txt\n'
+        )
+        result, output = self.run_task()
+
+        self.assert_ran(output, result)
+        self.assertEqual(
+            (self.project_root / "out.txt").read_text().strip(),
+            "try dep.build.outputs.thing",
+        )
+
+    def test_a_raw_block_keeps_its_template_text(self):
+        self.write_recipe(
+            "variables:\n  tag: unused\n"
+            "tasks:\n  build:\n"
+            "    inputs: [srcdir/a.txt]\n"
+            "    outputs: [out.txt]\n"
+            "    cmd: \"echo '{% raw %}{{ var.tag }}{% endraw %}' > out.txt\"\n"
+        )
+        result, output = self.run_task()
+
+        self.assert_ran(output, result)
+        self.assertEqual(
+            (self.project_root / "out.txt").read_text().strip(), "{{ var.tag }}"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,173 @@
+"""
+Which parts of a template are code, and which are text Jinja hands back.
+
+Tasktree rewrites a few things in templates before Jinja sees them: an
+import namespaces its ``var.*`` references, and the renderer rewrites
+``self.`` (a name Jinja reserves) and the dotted ``dep.<task>.outputs.<name>``
+into forms Jinja can evaluate. Those rewrites changed *text*, so they
+reached into places Jinja never evaluates and altered what the author
+wrote: a string literal such as ``{{ "see var.x" }}``, or the contents of a
+``{% raw %}`` block.
+
+This module answers the question the rewrites need to ask first -- which
+spans of the text will Jinja actually evaluate -- so a rewrite can leave
+everything else alone. It deliberately does not use Jinja's own parser: an
+AST can say what a template *means* but not where in the source each name
+sat, and rebuilding source from an AST would rewrite far more than the few
+names in question.
+"""
+
+import re
+from typing import Callable, Pattern
+
+# A block opens with {{ or {%. Jinja comments ({# ... #}) are not here on
+# purpose: nothing inside a comment is evaluated, so nothing in one is
+# rewritten, which is also what the old regex did by accident.
+_BLOCK_START = re.compile(r"\{\{|\{%")
+_BLOCK_END = {"{{": "}}", "{%": "%}"}
+_QUOTES = ("'", '"')
+
+
+def _skip_string(text: str, start: int) -> int:
+    """
+    The index just past the string literal that opens at ``start``.
+
+    Args:
+    text: The template text
+    start: Index of the opening quote
+
+    Returns:
+    The index after the closing quote, or len(text) if it is unterminated
+    """
+    quote = text[start]
+    i = start + 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == quote:
+            return i + 1
+        i += 1
+    return len(text)
+
+
+def _block_code_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """
+    The code spans inside one block, with its string literals removed.
+
+    Args:
+    text: The template text
+    start: Index just past the block's opening delimiter
+    end: Index of the block's closing delimiter
+
+    Returns:
+    (start, end) index pairs covering the block's code
+    """
+    spans = []
+    cursor = start
+    i = start
+    while i < end:
+        if text[i] in _QUOTES:
+            if i > cursor:
+                spans.append((cursor, i))
+            i = min(_skip_string(text, i), end)
+            cursor = i
+            continue
+        i += 1
+    if cursor < end:
+        spans.append((cursor, end))
+    return spans
+
+
+def code_spans(text: str) -> list[tuple[int, int]]:
+    """
+    The spans of ``text`` that Jinja will evaluate as code.
+
+    Everything outside a ``{{ ... }}`` or ``{% ... %}`` block is literal
+    output, a comment is never evaluated, a string literal inside a block is
+    data, and the contents of ``{% raw %}...{% endraw %}`` are handed back
+    verbatim however much they look like a template.
+
+    A block's end is found *after* skipping its string literals, so a
+    delimiter inside a literal -- ``{{ "}}" }}`` -- does not end the block
+    early.
+
+    Args:
+    text: Template text, which may contain no blocks at all
+
+    Returns:
+    (start, end) index pairs, in order and non-overlapping
+    """
+    spans: list[tuple[int, int]] = []
+    position = 0
+    in_raw = False
+
+    while True:
+        match = _BLOCK_START.search(text, position)
+        if match is None:
+            return spans
+
+        opening = match.group(0)
+        body_start = match.end()
+        closing = _BLOCK_END[opening]
+
+        # Find the close, stepping over string literals so a delimiter
+        # inside one is not mistaken for the end of the block.
+        i = body_start
+        while i < len(text):
+            if text[i] in _QUOTES:
+                i = _skip_string(text, i)
+                continue
+            if text.startswith(closing, i):
+                break
+            i += 1
+        if i >= len(text):
+            # Unterminated block: Jinja will report it. Nothing after the
+            # opening delimiter is safe to treat as code.
+            return spans
+
+        body = text[body_start:i]
+        keyword = body.strip().split(None, 1)[0] if body.strip() else ""
+
+        if in_raw:
+            # Between the tags everything is literal, blocks included. The
+            # tag that closes it is code again, like the one that opened it.
+            if opening == "{%" and keyword == "endraw":
+                in_raw = False
+                spans.extend(_block_code_spans(text, body_start, i))
+        else:
+            spans.extend(_block_code_spans(text, body_start, i))
+            if opening == "{%" and keyword == "raw":
+                in_raw = True
+
+        position = i + len(closing)
+
+
+def sub_in_code(pattern: Pattern[str], repl: str | Callable, text: str) -> str:
+    """
+    Apply a substitution only where Jinja will evaluate the text.
+
+    A drop-in replacement for ``pattern.sub(repl, text)`` for the rewrites
+    that must not touch what the author wrote: the same substitution, run
+    over each code span and nowhere else.
+
+    Args:
+    pattern: The pattern to replace
+    repl: Replacement string or function, as ``re.sub`` takes
+    text: The template text
+
+    Returns:
+    The text with the substitution applied within its code spans
+    """
+    spans = code_spans(text)
+    if not spans:
+        return text
+
+    out = []
+    cursor = 0
+    for start, end in spans:
+        out.append(text[cursor:start])
+        out.append(pattern.sub(repl, text[start:end]))
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)

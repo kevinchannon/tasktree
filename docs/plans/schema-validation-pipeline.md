@@ -1431,6 +1431,106 @@ reference and would pass with no rendering at all.
 **Gate run (2026-12-05):** unit 1604 passed, integration 366 passed +3
 xfailed, e2e 48 passed (Docker not running on this machine; CI covers it).
 
+### Slice 12 — rewrite only what Jinja evaluates ✅ done (2026-12-05)
+Found while reviewing PR #212. `rendering.py`'s `_SELF_NAMESPACE` /
+`_DEP_OUTPUT` and `template_refs.py`'s `rewrite_var_refs` all substituted
+over whole block *text*, so they reached into places Jinja never evaluates
+and changed what the author wrote.
+
+**The fix is `src/tasktree/template_spans.py`**, which answers the question
+the rewrites needed to ask first: which spans of the text will Jinja
+actually evaluate. `sub_in_code(pattern, repl, text)` is a drop-in for
+`pattern.sub(repl, text)` that runs the substitution over those spans and
+nowhere else. All three rewrites now go through it.
+
+**Not Jinja's own parser**, which the earlier note proposed. An AST says
+what a template *means* but not where in the source each name sat, and
+regenerating source from one would rewrite far more than the handful of
+names in question. The scanner instead tracks what the rewrites actually
+need: block boundaries, string literals, and `{% raw %}` regions.
+
+**What is excluded, and why each matters:**
+- a **string literal** inside a block — `{{ "note: self.value" }}` rendered
+  as `note: this.value`, silently;
+- a literal naming a **dependency output** — the subscript rewrite landed
+  inside the quotes and the template no longer parsed, so a correct
+  template was reported as malformed, which was the worse of the two;
+- a **`{% raw %}` block's contents**, handed back verbatim by Jinja however
+  much they look like a template;
+- **everything outside a block**, and a **comment** (`{# ... #}`), which
+  the old regex already skipped by accident and is now skipped on purpose.
+
+**A bonus the old regex got wrong:** a block's end is now found *after*
+skipping string literals, so `{{ "}}" ~ var.x }}` is one block rather than
+one cut short at the literal's delimiter.
+
+**Discovery is unchanged.** `collect_template_refs` still scans whole
+blocks: over-matching there is harmless and documented, and narrowing it
+would risk missing a reference, which is the failure that matters on that
+side.
+
+**Gate run (2026-12-05):** the four `expectedFailure` gates are passing
+tests, so unit went from 4 xfailed to 0 — unit 1630 passed, integration 369
+passed +3 xfailed (the `choices` gate and the two imported-`use:` gates),
+e2e 48 passed (Docker not running here; CI covers it).
+
+### A pre-existing defect found in review, not fixed: imported `use:` references
+An imported file's own interpreters are namespaced on import, but an
+`interpreter: {use: name}` reference to one is not, so the reference names
+nothing and the recipe fails with `unknown interpreter 'py'`. It affects
+both an inline runner on an imported task and a task-level `interpreter`.
+
+**Verified identical on `main`**, so it predates this branch. Raised in the
+PR #212 review. Whether an imported file should be able to use the
+interpreters it defines is a design question rather than a typo, and the fix
+lands in the import/namespacing code, so it is recorded rather than taken.
+
+Gates: `TestImportedInterpreterUseReferences` in
+`tests/integration/test_imported_variables_and_runners.py`, two
+`expectedFailure` tests that report themselves when this is addressed.
+
+One incidental observation: on `main` both cases report the *inline*
+runner's error, because interpreters resolve eagerly there. On this branch
+each case reports its own, which is lazy validation doing its job.
+
+### Slice 11 — host runners never render their fields ✅ done (2026-12-05)
+`_substitute_builtin_in_runner` was reached only from the Docker execution
+path and from `_current_image_fingerprint`, both guarded by
+`isinstance(env, ContainerisedRunner)`, so a host runner's interpreter
+reached the shell as raw text. `Executor._render_interpreter` now renders
+`cmd` and `preamble` on the host path too — the same step a containerised
+runner's interpreter already got on its way into the container.
+
+**It renders at execution, not in `resolve_environment`**, which runs
+before the task is hashed: the hash holds the unrendered definition plus
+the values behind its references (decision 5), so rendering earlier would
+fold rendered text into it.
+
+**The symptom was worse than this plan recorded.** Not
+`env.TT_PROBE: command not found` but no error at all: `export
+MARKER={{ env.TT_PROBE }}` word-splits, the shell sets `MARKER` to `{{`,
+and the task reports success having written the wrong value.
+
+**`var.*` already worked on this path** — the parse-time runner
+substitution still handles it, which is the last textual substitution left
+(see slice 10d). Only `env.*` and the host-global `tt.*` were missing, and
+writing the tests is what showed which: the `var` case passed before the
+fix and the other two did not.
+
+**A correction: a host runner's `working_dir` is not rendered late, it is
+ignored entirely.** `runners: {sh: {working_dir: sub}}` leaves a host task
+running in the project root, so there was nothing to render. Whether a host
+runner should set a working directory at all is a design question, not a
+rendering one — honouring it now would change behaviour for anyone who has
+set it and seen it do nothing. Recorded, not taken.
+
+The tests assert the **rendered content**, which was the point: the slice 7
+tests covering these fields pass on the strength of the hash counting the
+reference and would pass with no rendering at all.
+
+**Gate run (2026-12-05):** unit 1604 passed, integration 366 passed +3
+xfailed, e2e 48 passed (Docker not running on this machine; CI covers it).
+
 ### Slice 12 — parse template blocks instead of pattern-matching them
 Found while reviewing PR #212. `rendering.py`'s `_SELF_NAMESPACE` /
 `_DEP_OUTPUT` and `template_refs.py`'s `rewrite_var_refs` all operate on

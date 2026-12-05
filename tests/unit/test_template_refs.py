@@ -278,12 +278,11 @@ class TestStringLiteralsAreNotNamespaced(unittest.TestCase):
     not a reference, but the rewrite works on the block's raw text and so
     reaches inside quotes.
 
-    Raised in the PR #212 review and tracked as slice 12 of
-    docs/plans/schema-validation-pipeline.md, whose fix is to rewrite on
-    Jinja's own AST. This is its gate on the import side.
+    The rewrite now runs only where Jinja will evaluate the text
+    (``template_spans.sub_in_code``), so what the author wrote inside
+    quotes, or inside a ``{% raw %}`` block, survives the import.
     """
 
-    @unittest.expectedFailure
     def test_a_raw_block_is_left_alone(self):
         """
         Jinja renders a {% raw %} block's contents as literal text, so a
@@ -310,7 +309,6 @@ class TestStringLiteralsAreNotNamespaced(unittest.TestCase):
             collect_template_refs("{{ a | default(var.x) }}")["var"], {"x"}
         )
 
-    @unittest.expectedFailure
     def test_a_literal_mentioning_a_variable_is_left_alone(self):
         self.assertEqual(
             rewrite_var_refs('{{ "see var.greeting" }}', "build"),

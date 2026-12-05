@@ -21,6 +21,8 @@ from jinja2 import (
 from jinja2.exceptions import SecurityError
 from jinja2.sandbox import SandboxedEnvironment
 
+from tasktree.template_spans import sub_in_code
+
 
 def _finalize(value: Any) -> Any:
     """
@@ -67,7 +69,6 @@ _ENVIRONMENT = _build_environment()
 # non-reserved name before rendering. This rewrite is confined to this module;
 # the rest of Tasktree (and the config object) keeps the logical name ``self``.
 _RESERVED_ALIAS = "this"
-_TEMPLATE_BLOCK = re.compile(r"\{\{.*?}}", re.DOTALL)
 _SELF_NAMESPACE = re.compile(r"\bself\.")
 
 # Dependency task names may be namespaced with dots (e.g. ``build.compile``),
@@ -79,21 +80,19 @@ _DEP_OUTPUT = re.compile(
 )
 
 
-def _translate_block(block: str) -> str:
-    """Apply all reserved-syntax rewrites within a single ``{{ ... }}`` block."""
-    block = _SELF_NAMESPACE.sub(f"{_RESERVED_ALIAS}.", block)
-    block = _DEP_OUTPUT.sub(r'dep["\1"].outputs.\2', block)
-    return block
-
-
 def _translate_reserved(text: str) -> str:
     """
     Rewrite recipe-facing syntax into valid Jinja2.
 
-    Only ``{{ ... }}`` expression blocks are rewritten, so literal text elsewhere
-    in a command is left untouched.
+    Only what Jinja will evaluate is rewritten, so a string literal that
+    happens to contain ``self.`` or ``dep.`` -- and anything inside a
+    ``{% raw %}`` block -- reaches the renderer as the author wrote it.
+    Rewriting whole blocks as text used to turn ``{{ "note: self.value" }}``
+    into ``note: this.value``, and a literal naming a dependency output into
+    a template that would not parse at all.
     """
-    return _TEMPLATE_BLOCK.sub(lambda m: _translate_block(m.group(0)), text)
+    text = sub_in_code(_SELF_NAMESPACE, f"{_RESERVED_ALIAS}.", text)
+    return sub_in_code(_DEP_OUTPUT, r'dep["\1"].outputs.\2', text)
 
 
 def _alias_reserved(context: dict[str, Any]) -> dict[str, Any]:

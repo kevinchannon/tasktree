@@ -14,7 +14,10 @@ or hashing.
 """
 
 import re
+from collections.abc import Callable
 from typing import Any
+
+from tasktree.template_spans import sub_in_code
 
 TEMPLATE_PREFIXES = ("var", "arg", "env", "tt", "dep", "self")
 
@@ -114,9 +117,7 @@ def rewrite_var_refs(node: Any, namespace: str) -> Any:
     through unchanged.
     """
     if isinstance(node, str):
-        return _TEMPLATE_BLOCK.sub(
-            lambda block: _namespace_block(block.group(0), namespace), node
-        )
+        return sub_in_code(_REFERENCE, _namespaced(namespace), node)
     if isinstance(node, list):
         return [rewrite_var_refs(item, namespace) for item in node]
     if isinstance(node, dict):
@@ -125,8 +126,19 @@ def rewrite_var_refs(node: Any, namespace: str) -> Any:
     return node
 
 
-def _namespace_block(block: str, namespace: str) -> str:
-    """Rewrite the var.* references inside one ``{{ ... }}`` block."""
+def _namespaced(namespace: str) -> Callable[[re.Match], str]:
+    """
+    A replacement that inserts the import namespace into a var reference.
+
+    Other prefixes match the same pattern and are returned untouched: only
+    variables are namespaced on import.
+
+    Args:
+    namespace: The import namespace to insert
+
+    Returns:
+    A replacement function for re.sub
+    """
 
     def rewrite(match: re.Match) -> str:
         prefix, name = match.group(1), match.group(2)
@@ -134,7 +146,7 @@ def _namespace_block(block: str, namespace: str) -> str:
             return match.group(0)
         return f"{prefix}.{namespace}.{name}"
 
-    return _REFERENCE.sub(rewrite, block)
+    return rewrite
 
 
 def _walk(node: Any, refs: dict[str, set[str]]) -> None:
