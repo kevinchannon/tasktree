@@ -1,5 +1,6 @@
 """Tests for parsing the task-level 'task_output' setting."""
 
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,7 +29,38 @@ class TestParseTaskOutput(unittest.TestCase):
     def test_invalid_value_raises(self):
         with self.assertRaises(ValueError) as ctx:
             _parse("    task_output: bogus\n")
-        self.assertIn("invalid task_output", str(ctx.exception))
+        message = str(ctx.exception)
+        self.assertIn("invalid task_output", message)
+        self.assertIn("'t'", message)
+        for member in TaskOutputTypes:
+            self.assertIn(member.value, message)
+
+    def test_non_string_values_raise(self):
+        for literal in ("5", "[a]", "{a: b}"):
+            with self.subTest(value=literal):
+                with self.assertRaises(ValueError) as ctx:
+                    _parse(f"    task_output: {literal}\n")
+                self.assertIn("invalid task_output", str(ctx.exception))
+
+    def test_schema_enum_matches_enum(self):
+        schema_path = Path(__file__).parents[2] / "schema" / "tasktree-schema.json"
+        schema = json.loads(schema_path.read_text())
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if "task_output" in node.get("properties", {}):
+                    found.append(node["properties"]["task_output"]["enum"])
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+
+        walk(schema)
+        self.assertTrue(found)
+        for values in found:
+            self.assertEqual({t.value for t in TaskOutputTypes}, set(values))
 
 
 if __name__ == "__main__":
