@@ -1544,6 +1544,17 @@ schema in `MappingProxyType` (a test already pins that nothing mutates it);
 benchmarking schema validation on large recipes; honouring a host runner's
 `working_dir`, which is currently ignored outright.
 
+**A fair point not acted on: the silent fallbacks are not traceable.**
+`render_output` in `graph.py` and `_render` in `get_implicit_inputs` both
+swallow a `ValueError`/`KeyError` and use the path as it stands. That is
+deliberate — one unresolvable dependency path must not fail the whole
+execution order — but it leaves a freshness check globbing a literal
+`{{ ... }}` with no hint of why a task is always or never stale. A
+`logger.trace` there would make it diagnosable; neither function has a
+logger, and `Recipe` carries none, so it would mean threading one through
+two functions with several callers each. Worth doing, not worth doing
+late.
+
 ## 6. Rough sizing
 
 Slices 0–3 are each comfortably a single working session; slice 4 is several
