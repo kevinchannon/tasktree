@@ -21,6 +21,7 @@ describe behaviour v1.3.2 does not have.
 """
 
 import os
+import platform
 import re
 import time
 import unittest
@@ -711,6 +712,102 @@ class TestStatementBlocks(PatternRenderingTestCase):
         result, output = self.run_task()
         self.assert_ran(output, result)
         self.assertEqual((self.project_root / "out.txt").read_text().strip(), "no")
+
+
+class TestHostRunnerFieldsRender(PatternRenderingTestCase):
+    """
+    A containerised runner's fields are rendered before the container is
+    built; a host runner's were never rendered at all (schema pipeline
+    slice 11). So an interpreter preamble naming a template reached the
+    shell verbatim.
+
+    The symptom is worse than an error: `export MARKER={{ env.TT_PROBE }}`
+    word-splits, the shell sets MARKER to `{{`, and the task reports
+    success with the wrong value written. Pre-existing in v1.3.2, and the
+    reason the --runner variable bug fixed in slice 8 was invisible on this
+    path.
+
+    These assert the *rendered content*, which is the point: the slice 7
+    tests covering the same fields pass on the strength of the hash
+    counting the reference, and would pass just as well with no rendering
+    at all.
+    """
+
+    def write_runner_recipe(self, preamble: str, cmd: str) -> None:
+        """A host runner whose interpreter carries a preamble."""
+        if platform.system() == "Windows":
+            interpreter = (
+                "      cmd: cmd.exe /c\n"
+                "      ext: .bat\n"
+                f'      preamble: "set {preamble}"\n'
+            )
+        else:
+            interpreter = (
+                "      cmd: bash\n" f'      preamble: "export {preamble}"\n'
+            )
+        self.write_recipe(
+            "runners:\n  sh:\n    interpreter:\n"
+            + interpreter
+            + "tasks:\n  build:\n"
+            "    runner: sh\n"
+            "    inputs: [srcdir/a.txt]\n"
+            "    outputs: [out.txt]\n"
+            f"    cmd: {cmd}\n"
+        )
+
+    def read_marker(self) -> str:
+        return (self.project_root / "out.txt").read_text().strip()
+
+    def test_an_environment_reference_in_a_preamble_is_rendered(self):
+        self.write_runner_recipe(
+            "MARKER={{ env.TT_PROBE }}",
+            "echo %MARKER% > out.txt" if platform.system() == "Windows"
+            else "echo $MARKER > out.txt",
+        )
+
+        result, output = self.run_task(env={"TT_PROBE": "from-the-environment"})
+
+        self.assert_ran(output, result)
+        self.assertEqual(self.read_marker(), "from-the-environment")
+
+    def test_a_variable_reference_in_a_preamble_is_rendered(self):
+        self.write_recipe(
+            "variables:\n  tag: from-a-variable\n"
+            "runners:\n  sh:\n    interpreter:\n"
+            + (
+                "      cmd: cmd.exe /c\n      ext: .bat\n"
+                '      preamble: "set MARKER={{ var.tag }}"\n'
+                if platform.system() == "Windows"
+                else "      cmd: bash\n"
+                '      preamble: "export MARKER={{ var.tag }}"\n'
+            )
+            + "tasks:\n  build:\n"
+            "    runner: sh\n"
+            "    inputs: [srcdir/a.txt]\n"
+            "    outputs: [out.txt]\n"
+            + (
+                "    cmd: echo %MARKER% > out.txt\n"
+                if platform.system() == "Windows"
+                else "    cmd: echo $MARKER > out.txt\n"
+            )
+        )
+
+        result, output = self.run_task()
+
+        self.assert_ran(output, result)
+        self.assertEqual(self.read_marker(), "from-a-variable")
+
+    def test_a_host_builtin_in_a_preamble_is_rendered(self):
+        self.write_runner_recipe(
+            "MARKER={{ tt.project_root }}",
+            "echo %MARKER% > out.txt" if platform.system() == "Windows"
+            else "echo $MARKER > out.txt",
+        )
+
+        result, output = self.run_task()
+
+        self.assert_ran(output, result)
+        self.assertEqual(self.read_marker(), str(self.project_root.resolve()))
 
 
 if __name__ == "__main__":

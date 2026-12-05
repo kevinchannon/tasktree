@@ -9,7 +9,7 @@ import shlex
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -1062,7 +1062,13 @@ class Executor:
         # shebang check compares against the interpreter and routing follows
         # the resolved runner (host-bypass included).
         resolved = self.resolve_environment(task)
-        interpreter = resolved.interpreter
+        # Rendered here rather than in resolve_environment, which runs before
+        # the task is hashed: the hash holds the unrendered definition plus
+        # the values behind its references (decision 5), so rendering earlier
+        # would fold rendered text into it. A containerised runner's
+        # interpreter is rendered on the way into the container; this is the
+        # same step for the path that stays on the host.
+        interpreter = self._render_interpreter(resolved.interpreter, builtin_vars)
 
         # Warn if the user wrote a shebang in cmd: it has no effect because the
         # interpreter is always invoked explicitly, not by running the script directly.
@@ -1267,8 +1273,6 @@ class Executor:
         Raises:
         ValueError: If builtin variable or environment variable is not defined
         """
-        from dataclasses import replace
-
         # Substitute in volumes
         substituted_volumes = (
             [self._render_runner_field(vol, builtin_vars) for vol in env.volumes]
@@ -1411,8 +1415,6 @@ class Executor:
             self.state.state_path.touch()
 
         # Create modified environment with merged env vars using dataclass replace
-        from dataclasses import replace
-
         modified_env = replace(env, env_vars=docker_env_vars)
 
         # Execute in container
@@ -1692,8 +1694,6 @@ class Executor:
         Raises:
         ValueError: If a pattern and an argument default wait on each other
         """
-        from dataclasses import replace
-
         pending = {spec.name for spec in parsed_specs if self._spec_names_self(spec)}
         if not pending:
             return parsed_specs
@@ -1754,6 +1754,34 @@ class Executor:
                 )
             )
         return resolved
+
+    def _render_interpreter(
+        self, interpreter: Interpreter | None, builtin_vars: dict[str, str]
+    ) -> Interpreter | None:
+        """
+        Render the fields of the interpreter that will run a task.
+
+        An interpreter's ``cmd`` and ``preamble`` are runner fields, so they
+        may name ``env.*`` and the host-global ``tt.*`` like any other. Left
+        unrendered they reach the shell verbatim, and a preamble such as
+        ``export MARKER={{ env.TT_PROBE }}`` does not even fail: the shell
+        word-splits it, sets MARKER to ``{{``, and the task reports success
+        having written the wrong value.
+
+        Args:
+        interpreter: The resolved interpreter, or None
+        builtin_vars: Built-in variable values (the tt namespace)
+
+        Returns:
+        A copy with its fields rendered, or None
+        """
+        if interpreter is None:
+            return None
+        return replace(
+            interpreter,
+            cmd=self._render_runner_field(interpreter.cmd, builtin_vars),
+            preamble=self._render_runner_field(interpreter.preamble, builtin_vars),
+        )
 
     @staticmethod
     def _render_runner_field(text: str, builtin_vars: dict[str, str]) -> str:

@@ -1393,24 +1393,43 @@ One incidental observation: on `main` both cases report the *inline*
 runner's error, because interpreters resolve eagerly there. On this branch
 each case reports its own, which is lazy validation doing its job.
 
-### Slice 11 — host runners never render their fields
-Found while reviewing PR #212. `_substitute_builtin_in_runner` is called
-only from the Docker execution path and from `_current_image_fingerprint`
-(guarded by `isinstance(env, ContainerisedRunner)`). For a host runner,
-`working_dir` and the interpreter's `cmd`/`preamble` reach execution as raw
-text: a preamble of `MARKER={{ env.TT_PROBE }}` makes the shell report
-`env.TT_PROBE: command not found`. **Pre-existing in v1.3.2**, not a branch
-regression, and it is why the `--runner` variable bug fixed during slice 8
-was invisible on the host path.
+### Slice 11 — host runners never render their fields ✅ done (2026-12-05)
+`_substitute_builtin_in_runner` was reached only from the Docker execution
+path and from `_current_image_fingerprint`, both guarded by
+`isinstance(env, ContainerisedRunner)`, so a host runner's interpreter
+reached the shell as raw text. `Executor._render_interpreter` now renders
+`cmd` and `preamble` on the host path too — the same step a containerised
+runner's interpreter already got on its way into the container.
 
-The slice 7 tests `test_env_referenced_by_the_runner_*` pass on the
-strength of the *hash* counting the reference — they do not prove the field
-renders, so this slice must add tests that assert the **rendered content**,
-not just re-run behaviour.
+**It renders at execution, not in `resolve_environment`**, which runs
+before the task is hashed: the hash holds the unrendered definition plus
+the values behind its references (decision 5), so rendering earlier would
+fold rendered text into it.
 
-**Sizing**: one session. Independent of slice 10 — it concerns runner
-fields, not task fields — so it can go first if a smaller piece of work is
-wanted.
+**The symptom was worse than this plan recorded.** Not
+`env.TT_PROBE: command not found` but no error at all: `export
+MARKER={{ env.TT_PROBE }}` word-splits, the shell sets `MARKER` to `{{`,
+and the task reports success having written the wrong value.
+
+**`var.*` already worked on this path** — the parse-time runner
+substitution still handles it, which is the last textual substitution left
+(see slice 10d). Only `env.*` and the host-global `tt.*` were missing, and
+writing the tests is what showed which: the `var` case passed before the
+fix and the other two did not.
+
+**A correction: a host runner's `working_dir` is not rendered late, it is
+ignored entirely.** `runners: {sh: {working_dir: sub}}` leaves a host task
+running in the project root, so there was nothing to render. Whether a host
+runner should set a working directory at all is a design question, not a
+rendering one — honouring it now would change behaviour for anyone who has
+set it and seen it do nothing. Recorded, not taken.
+
+The tests assert the **rendered content**, which was the point: the slice 7
+tests covering these fields pass on the strength of the hash counting the
+reference and would pass with no rendering at all.
+
+**Gate run (2026-12-05):** unit 1604 passed, integration 366 passed +3
+xfailed, e2e 48 passed (Docker not running on this machine; CI covers it).
 
 ### Slice 12 — parse template blocks instead of pattern-matching them
 Found while reviewing PR #212. `rendering.py`'s `_SELF_NAMESPACE` /
