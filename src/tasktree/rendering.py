@@ -69,14 +69,21 @@ _ENVIRONMENT = _build_environment()
 # non-reserved name before rendering. This rewrite is confined to this module;
 # the rest of Tasktree (and the config object) keeps the logical name ``self``.
 _RESERVED_ALIAS = "this"
-_SELF_NAMESPACE = re.compile(r"\bself\.")
+# The lookbehind, not \b: \b matches after a dot, so `{{ arg.self.x }}`
+# had its middle segment rewritten and became `arg.this.x`, which resolves
+# to nothing. A prefix only counts at the start of a path.
+_SELF_NAMESPACE = re.compile(r"(?<![\w.])self\.")
 
 # Dependency task names may be namespaced with dots (e.g. ``build.compile``),
 # which Jinja2 cannot dot-access. Rewrite ``dep.<name>.outputs.<output>`` to
 # subscript form ``dep["<name>"].outputs.<output>`` so the full dotted name is
 # treated as a single key. This also covers simple (un-namespaced) names.
+# Anchored the same way, for the same reason. A path merely passing through
+# a segment called `dep` kept working only because Jinja resolves subscript
+# and attribute access alike, so the rewritten text happened to mean the
+# same thing -- not something to rely on.
 _DEP_OUTPUT = re.compile(
-    r"\bdep\.([a-zA-Z_][a-zA-Z0-9_.-]*)\.outputs\.([a-zA-Z_][a-zA-Z0-9_]*)"
+    r"(?<![\w.])dep\.([a-zA-Z_][a-zA-Z0-9_.-]*)\.outputs\.([a-zA-Z_][a-zA-Z0-9_]*)"
 )
 
 

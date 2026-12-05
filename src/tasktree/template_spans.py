@@ -15,6 +15,21 @@ everything else alone. It deliberately does not use Jinja's own parser: an
 AST can say what a template *means* but not where in the source each name
 sat, and rebuilding source from an AST would rewrite far more than the few
 names in question.
+
+**It is still a scanner, not Jinja**, and the limits that follow from that
+are worth knowing:
+
+- It sees *where* names are, not what they mean, so a name bound to one of
+  the rewritten prefixes escapes the rewrite: ``{% set s = self %}`` and
+  then ``{{ s.inputs.x }}`` is never rewritten, and will not resolve.
+- A block's end is found by scanning past string literals, which is better
+  than a plain regex but not Jinja's lexer; a construct that closes a block
+  some other way would confuse it.
+- It knows the delimiters Jinja is configured with here. Changing them
+  would mean changing this module too.
+
+None of these is reachable from a recipe today, and each would fail loudly
+rather than silently if it were.
 """
 
 import re

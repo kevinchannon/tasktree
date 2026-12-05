@@ -4,6 +4,7 @@ Unit tests for the Jinja2-based rendering module.
 
 import unittest
 
+from tasktree.task_config import build_task_config
 from tasktree.rendering import render
 
 
@@ -159,6 +160,50 @@ class TestSandboxing(unittest.TestCase):
             render("{{ var.a | upper if var.flag else var.b }}",
                    {"var": {"a": "x", "b": "y", "flag": "1"}}),
             "X",
+        )
+
+
+class TestARewrittenPrefixOnlyCountsAtTheStart(unittest.TestCase):
+    """
+    ``self`` and ``dep`` are rewritten because Jinja cannot take them as
+    written. Both patterns began with ``\b``, which matches after a dot, so
+    a path that merely passed through a *segment* called ``self`` or ``dep``
+    was rewritten too -- ``{{ arg.self.x }}`` became ``{{ arg.this.x }}``.
+    Same mistake, and same fix, as the var reference in template_refs.
+
+    Raised in the PR #212 review.
+    """
+
+    def test_a_segment_called_self_is_left_alone(self):
+        self.assertEqual(
+            render("{{ arg.self.x }}", {"arg": {"self": {"x": "kept"}}}), "kept"
+        )
+
+    def test_a_segment_called_dep_is_left_alone(self):
+        """
+        Needs the full dep.<name>.outputs.<key> shape to match the pattern
+        at all, which is why a weaker example proves nothing here.
+        """
+        context = {"var": {"dep": {"a": {"outputs": {"b": "kept"}}}}}
+        self.assertEqual(render("{{ var.dep.a.outputs.b }}", context), "kept")
+
+    def test_a_real_self_reference_still_resolves(self):
+        config = build_task_config(
+            task_name="t", inputs_named={"src": "a.txt"}
+        )
+        self.assertEqual(render("{{ self.inputs.src }}", config), "a.txt")
+
+    def test_a_namespaced_dependency_name_is_one_key(self):
+        """
+        A dotted task name is the whole key, however many segments it has:
+        that is why the rewrite exists, since Jinja would otherwise read it
+        as attribute access.
+        """
+        config = build_task_config(
+            task_name="t", dep_outputs={"a.b.c": {"bin": "out/app"}}
+        )
+        self.assertEqual(
+            render("{{ dep.a.b.c.outputs.bin }}", config), "out/app"
         )
 
 
