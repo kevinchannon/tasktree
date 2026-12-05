@@ -433,6 +433,7 @@ def resolve_dependency_output_references(
                             task_name,
                             dep_task_names,
                             resolved_tasks,
+                            render_output,
                         )
                         for name, path in input_item.items()
                     }
@@ -484,6 +485,7 @@ def resolve_dependency_output_references(
                                     task_name,
                                     dep_task_names,
                                     resolved_tasks,
+                                    render_output,
                                 )
 
         # Mark this task as resolved for future references

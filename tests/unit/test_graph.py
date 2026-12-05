@@ -617,6 +617,71 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
 
         self.assertEqual(seen, [{"config": "release"}])
 
+    def _consumer_recipe(self, consumer_fields: dict):
+        """A parameterised producer and a consumer that names its output."""
+        tasks = {
+            "build": Task(
+                name="build",
+                cmd="build",
+                args=[{"config": {"default": "debug"}}],
+                outputs=[{"bundle": "out/{{ arg.config }}/app"}],
+            ),
+            "package": Task(name="package", cmd="package", deps=["build"],
+                            **consumer_fields),
+        }
+        recipe = Recipe(
+            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
+        )
+        return recipe, tasks
+
+    def test_a_named_input_is_rendered_like_an_anonymous_one(self):
+        """
+        Every place a dependency's output path lands has to go through the
+        renderer, or the path is rendered later in the *consumer's* context
+        with the consumer's arguments -- which is the mistake render_output
+        exists to prevent. The named branch was the one that missed it.
+        """
+        recipe, tasks = self._consumer_recipe(
+            {"inputs": [{"src": "{{ dep.build.outputs.bundle }}"}]}
+        )
+
+        resolve_dependency_output_references(
+            recipe,
+            [("build", None), ("package", None)],
+            render_pattern=lambda pattern, task, args: "out/rendered/app",
+        )
+
+        self.assertEqual(tasks["package"].inputs, [{"src": "out/rendered/app"}])
+
+    def test_an_anonymous_input_is_rendered(self):
+        recipe, tasks = self._consumer_recipe(
+            {"inputs": ["{{ dep.build.outputs.bundle }}"]}
+        )
+
+        resolve_dependency_output_references(
+            recipe,
+            [("build", None), ("package", None)],
+            render_pattern=lambda pattern, task, args: "out/rendered/app",
+        )
+
+        self.assertEqual(tasks["package"].inputs, ["out/rendered/app"])
+
+    def test_an_argument_default_is_rendered(self):
+        """The other site that was passing the path along unrendered."""
+        recipe, tasks = self._consumer_recipe(
+            {"args": [{"target": {"default": "{{ dep.build.outputs.bundle }}"}}]}
+        )
+
+        resolve_dependency_output_references(
+            recipe,
+            [("build", None), ("package", None)],
+            render_pattern=lambda pattern, task, args: "out/rendered/app",
+        )
+
+        self.assertEqual(
+            tasks["package"].args[0]["target"]["default"], "out/rendered/app"
+        )
+
     def test_an_unrenderable_path_is_used_as_it_stands(self):
         """
         One bad path must not fail the whole execution order; the field
