@@ -162,10 +162,6 @@ class TestSandboxing(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStringLiteralsInsideTemplates(unittest.TestCase):
     """
     A string literal in a template block is content, not a reference. The
@@ -199,3 +195,7 @@ class TestStringLiteralsInsideTemplates(unittest.TestCase):
             render('{{ "see dep.build.outputs.x" }}', {}),
             "see dep.build.outputs.x",
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

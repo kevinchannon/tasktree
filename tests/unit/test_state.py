@@ -185,10 +185,6 @@ class TestStateErrors(unittest.TestCase):
             self.assertIsNotNone(state_manager2.get("new_key"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStateWrittenByAnOlderVersion(unittest.TestCase):
     """
     Entries written before task names were recorded carry no ``task_name``.
@@ -237,3 +233,7 @@ class TestStateWrittenByAnOlderVersion(unittest.TestCase):
                           reachable_task_names={"build"})
 
             self.assertIsNone(manager.get("abc123"))
+
+
+if __name__ == "__main__":
+    unittest.main()

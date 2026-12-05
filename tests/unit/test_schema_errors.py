@@ -104,10 +104,6 @@ class TestErrorMessages(unittest.TestCase):
         self.assertLess(len(message.splitlines()), 6)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAdviceIsScopedToWhatItDescribes(unittest.TestCase):
     """
     The args-as-mapping advice is for a *task's* arguments. A runner's
@@ -161,3 +157,7 @@ class TestTheOffendingValueIsNotQuotedAtLength(unittest.TestCase):
         from tasktree.recipe_schema import _short
 
         self.assertEqual(_short("abc"), "'abc'")
+
+
+if __name__ == "__main__":
+    unittest.main()

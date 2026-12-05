@@ -271,10 +271,6 @@ class TestRewriteVarRefs(unittest.TestCase):
         self.assertEqual(rewrite_var_refs({"port": 8080}, "build"), {"port": 8080})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStringLiteralsAreNotNamespaced(unittest.TestCase):
     """
     Importing a file rewrites its ``var.*`` references to the namespace the
@@ -342,3 +338,7 @@ class TestStatementBlocksAreScanned(unittest.TestCase):
             rewrite_var_refs("{% if var.flag %}on{% endif %}", "build"),
             "{% if var.build.flag %}on{% endif %}",
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

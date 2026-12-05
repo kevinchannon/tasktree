@@ -3595,10 +3595,6 @@ tasks:
             self.assertIn("invalid runner", str(context.exception))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPatternRendering(unittest.TestCase):
     """
     Input and output patterns are rendered before they are matched against
@@ -3919,3 +3915,7 @@ class TestResolveArgSpecs(unittest.TestCase):
         specs = self._specs(task)
 
         self.assertIs(executor.resolve_arg_specs(task, specs, {}), specs)
+
+
+if __name__ == "__main__":
+    unittest.main()

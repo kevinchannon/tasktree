@@ -553,10 +553,6 @@ class TestResolveSelfReferences(unittest.TestCase):
         self.assertIn("src", error_msg)  # Available input should be mentioned
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestDependencyOutputsAreRendered(unittest.TestCase):
     """
     A dependency's output path is data by the time it lands in another
@@ -639,3 +635,7 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
         )
 
         self.assertEqual(tasks["package"].cmd, "ship out/{{ arg.gone }}/app")
+
+
+if __name__ == "__main__":
+    unittest.main()

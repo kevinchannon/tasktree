@@ -135,10 +135,6 @@ class TestValidationRespectsExistingTolerance(SchemaValidationTestCase):
         self.assertIn("", recipe._name_errors)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPruningAndValidationAgreeOnDeps(SchemaValidationTestCase):
     """
     The reachability walk ignores a dependency dict with more than one key,
@@ -163,3 +159,7 @@ class TestPruningAndValidationAgreeOnDeps(SchemaValidationTestCase):
         self.assertIn("too many properties", message)
         # Not the confusing error the walk's tolerance might have caused.
         self.assertNotIn("not found", message)
+
+
+if __name__ == "__main__":
+    unittest.main()

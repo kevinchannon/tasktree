@@ -5704,10 +5704,6 @@ class TestRunnerTemplateRefsCheck(unittest.TestCase):
             self.assertIn(allowed, message)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestRenderStaticFields(unittest.TestCase):
     """
     Descriptions and argument specs cannot depend on the invocation, so
@@ -5822,3 +5818,7 @@ class TestRenderStaticFields(unittest.TestCase):
             render_static_value("Builds {{ var.product | upper }}", {"product": "tt"}),
             "Builds TT",
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

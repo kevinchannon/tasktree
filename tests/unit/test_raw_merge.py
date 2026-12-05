@@ -1506,10 +1506,6 @@ class TestParseRecipeMirrorsMergedTree(RawMergeTestCase):
             )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestDepTaskNames(unittest.TestCase):
     """
     One rule for what a deps list mentions, so the reachability walk and the
@@ -1535,3 +1531,7 @@ class TestDepTaskNames(unittest.TestCase):
     def test_shapes_that_are_not_names_contribute_none(self):
         self.assertEqual(dep_task_names(42), [])
         self.assertEqual(dep_task_names([7, None, {3: []}]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

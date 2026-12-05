@@ -220,10 +220,6 @@ class TestFixtureCorpus(unittest.TestCase):
         self.assertFalse([name for name in _recipe_fixtures() if "\\" in name])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSchemaCopiesAgree(unittest.TestCase):
     """
     The schema is authored at the repository root so the raw-GitHub URL in
@@ -292,3 +288,7 @@ class TestTheValidatorIsBuiltOnce(unittest.TestCase):
         errors = list(merged_tree_validator().iter_errors({"tasks": {"a": {}}}))
 
         self.assertTrue(errors, "a task with no cmd should not validate")
+
+
+if __name__ == "__main__":
+    unittest.main()
