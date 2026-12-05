@@ -47,6 +47,6 @@ tasks:
 # Uncomment and modify the examples above to define your tasks
 """
 
-    recipe_path.write_text(template)
+    recipe_path.write_text(template, encoding="utf-8")
     logger.info(f"[green]Created {recipe_path}[/green]")
     logger.info("Edit the file to define your tasks")

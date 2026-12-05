@@ -1,37 +1,46 @@
-# Implementation plan: runtime schema validation pipeline
+# Runtime schema validation pipeline
 
-> **Status:** not started. **Tracking issue:** [#43](https://github.com/kevinchannon/tasktree/issues/43).
-> This document is self-contained: it is written so a fresh contributor (human or
-> Claude) can implement the feature without the conversation that produced it.
-> Read `CLAUDE.md` first — its development philosophy (small incremental commits,
-> test-as-you-go, no unconditional test skips) governs *how* these slices land.
+> **Delivered.** Tracking issue
+> [#43](https://github.com/kevinchannon/tasktree/issues/43); built on branch
+> `schema-validation-pipeline` via
+> [PR #212](https://github.com/kevinchannon/tasktree/pull/212).
+>
+> This was a plan; it is now a record of the decisions behind the code, kept
+> because the reasons are not obvious from reading it. The slice-by-slice
+> worklog it used to carry has been removed — the commit history holds that.
+> What remains is: why the pipeline is shaped this way, the decisions that
+> must not be quietly reversed, the traps that cost real time to find, the
+> behaviour changes users will notice, and the work still outstanding.
 
-## 1. What we're building and why
+## 1. What was built, and why
 
-Today `schema/tasktree-schema.json` is used only by editor tooling; all runtime
-validation is hand-written (~128 `raise ValueError(...)` sites in `parser.py`,
-with ~232 unit-test assertions pinned to the exact message text). This work
-restructures parsing into an explicit pipeline so the JSON schema becomes the
-primary structural validator at runtime:
+`schema/tasktree-schema.json` used to be read only by editors, while every
+runtime check was hand-written. Parsing is now an explicit pipeline, with the
+JSON schema as the structural validator:
 
-1. Read the tasktree YAML from disk (errors: not valid YAML).
+1. Read the recipe YAML from disk (errors: not valid YAML).
 2. Merge all imports into **one raw dict** — namespacing, `run_in` blanket
    overrides and pinned-runner reference rewrites applied as dict transforms
-   (errors: missing import files, circular imports).
+   (errors: missing import files, circular imports, malformed `imports`).
 3. Compute the tasks reachable from the invoked task and prune the rest
-   (errors: reachable task has a non-existent dependency).
-4. Prune runners/interpreters not referenced by any reachable task
-   (errors: reachable task references a non-existent runner/interpreter).
-5. **Schema-validate the pruned merged tree** (JSON schema used here).
-6. Evaluate the variables required by the surviving tasks (errors: variable
-   evaluation failures).
-7. Render runners and interpreters (Jinja) — these render **once**, before tasks.
-8. Render and execute tasks one-by-one in dependency order (outputs of one task
-   flow into later ones, so simultaneous rendering is impossible).
+   (errors: a reachable task has a non-existent dependency).
+4. Prune runners and interpreters no reachable task references.
+5. **Schema-validate the pruned merged tree.** Before anything is evaluated,
+   so an `eval:` variable in a structurally invalid recipe never runs.
+6. Evaluate the variables the surviving tasks require, lazily.
+7. Render runners and interpreters — once, before any task.
+8. Render and execute tasks one by one in dependency order; a task's patterns
+   render where they are matched, its command where it runs.
 
-Checks that are inherently graph- or lifecycle-based stay as Python forever:
+Checks that are inherently graph- or lifecycle-based stay in Python for good:
 circular imports, dependency-name existence (falls out of step 3), variable
-cycles, and lazy pinned-runner resolution.
+cycles, and lazy pinned-runner resolution. So do the ones JSON Schema cannot
+express — identifier rules, duplicate names, argument semantics — and the
+per-file key check, because naming the file an offending key came from is the
+whole value of its message and the merged tree no longer knows.
+
+`CLAUDE.md` describes the same pipeline for day-to-day work; this section is
+the reasoning behind it.
 
 ## 2. Locked design decisions
 
@@ -57,8 +66,8 @@ mid-implementation; if one proves untenable, stop and raise it.
    the transform rewrote the expected number of patterns, so schema edits that
    would silently break the transform fail tests instead.
 4. **Runner/interpreter templates are restricted** to `var.*`, `env.*`, and the
-   global `tt.*` builtins (`project_root`, `recipe_dir`, `user_home`,
-   `user_name`). Forbidden: `arg.*`, `dep.*`, `self.*`, and per-task `tt.*`
+   host-global `tt.*` builtins (`project_root`, `recipe_dir`, `user_home`,
+   `user_name`, `uid`, `gid`). Forbidden: `arg.*`, `dep.*`, `self.*`, and per-task `tt.*`
    (`task_name`, `working_dir`). Enforced by a Python parse-time check (not a
    schema `not`/`pattern`) so the error can explain *why*: runners are shared
    across tasks, so per-task values aren't available. This is what makes
@@ -69,11 +78,11 @@ mid-implementation; if one proves untenable, stop and raise it.
    `tt.timestamp` excluded). Hashing values-not-templates covers
    `eval:`/`read:`/env-sourced indirection automatically: however a value was
    produced, if it changed, the hash changes. Two consequences to preserve:
-   - Today `var.*` is substituted at parse time, so variable values are
-     implicitly baked into the hashed `cmd` — a naive "hash the unrendered
-     fields" would silently *lose* variable-change detection. The referenced
-     values in the hash restore it. Write the "variable value change triggers
-     re-run" test **early** — nothing else catches this regression.
+   - Variable values used to be substituted into `cmd` at parse time, so
+     they were implicitly baked into the hash. A naive "hash the unrendered
+     fields" would silently *lose* variable-change detection; the referenced
+     values restore it. `TestVariableChangesTriggerReruns` is the net —
+     nothing else catches that regression.
    - Including `env.*` values is a deliberate behaviour change: v1.3.2 never
      re-runs on env-var changes (e.g. `PYTHONPATH`). Only *referenced* env vars
      count — implicit environment inheritance still doesn't trigger re-runs.
@@ -93,144 +102,153 @@ mid-implementation; if one proves untenable, stop and raise it.
    definitions (`var.a`'s definition may reference `var.b` or `env.X`);
    existing variable-cycle detection guards termination.
 
-## 3. Process decisions
 
-- **Error wording:** new. Wrap `jsonschema` errors in a friendly formatter
-  (file, path, plain-English reason — raw `oneOf` failures are cryptic). Do
-  **not** build a translation layer reproducing today's exact messages; the
-  ~232 pinned tests are updated as each hand-written check migrates.
-- **State reset:** the hash-input change invalidates every `.tasktree-state`
-  entry, so all tasks re-run once after upgrade. Accepted; changelog note.
-- **Branching:** all slices land on **one feature branch**, merged to `main`
-  at the end. The branch is mergeable after slice 7 (double validation — schema
-  plus not-yet-retired manual checks — is fine); slice 8 can trail.
-- **Local commits:** per `CLAUDE.md`, Claude working locally never commits —
-  each increment passes the reference gate (§4) and then stops for user
-  review and commit.
+7. **Error wording is new, not reproduced.** `jsonschema`'s raw output is
+   wrapped in a formatter that gives the file, a recipe-relative path and a
+   plain-English reason. Deliberately *not* a translation layer reproducing
+   the old hand-written messages: the tests pinned to those were updated as
+   each check migrated, and a few messages that taught the fix (the
+   args-as-mapping advice) had that advice rehomed into the formatter's
+   remediation hints rather than lost.
 
-## 4. Reference arbiter
+## 3. Traps worth knowing
 
-`main` at the start of this work is exactly the v1.3.2 release, and a git
-worktree exists at `~/repos/tasktree-ref` pinned to tag `v1.3.2`
-(commit `36de66d`, detached). `uv run tt …` there gives reference behaviour;
-the source is readable and debuggable for "why does it do that" questions.
+Each of these cost real time to find, and none is apparent from the code.
 
-**The reference gates every increment — it is not only for disputes.** Before
-declaring any change ready for review and commit:
+**`Executor.task_hash` is the only place hash inputs may be listed.** A third
+call site once computed them from a duplicated argument list, so a task was
+looked up under one key, recorded under a second and pruned against a third,
+and every task re-ran forever. Add a hash input there and nowhere else.
 
-1. Run the affected tests in the dev tree as usual.
-2. Run every new or materially changed **behaviour-level** test against the
-   reference: copy the test file(s) into the reference worktree, run just
-   those tests there (`uv run --extra dev python -m pytest <files>`), then
-   restore the worktree to pristine (`git checkout -- . && git clean -fd` in
-   `~/repos/tasktree-ref`). Behaviour-level means integration/e2e tests and
-   any unit test of pre-existing behaviour. Only tests of genuinely new
-   internals with no v1.3.2 counterpart (e.g. the walker's own unit tests)
-   are exempt — anything a user could observe through `tt` is never "new
-   internals".
-3. Record the verdict:
-   - Reference **passes** → parity confirmed for that behaviour; proceed.
-   - Reference **fails** → the test encodes a divergence. It must correspond
-     to an entry in the expected-divergences list below (if it is a
-     newly-intended divergence, add it to the list in the same increment).
-     Otherwise **stop**: reproduce against the reference, write a
-     characterization test capturing the **old** behaviour, and make a
-     conscious keep-or-change decision before anything is committed.
+**`task_hash` must stay invocation-independent.** `State.prune` recomputes it
+per task with no arguments available, so a hash that varied with `arg.*` would
+give one task many valid hashes, only one of which pruning can produce — and
+every other invocation's entry would be pruned on every run. Invocation
+variance belongs in `args_hash`, the other half of the cache key.
 
-The point is that parity evidence is collected continuously, increment by
-increment — by the time the branch merges, every behaviour-level test in the
-suite has a recorded verdict against v1.3.2, rather than the reference having
-been consulted only when something felt dicey.
+**`StrictUndefined` rules out a partial render.** Rendering
+`"{{ var.dir }}/{{ arg.x }}"` with only `var` in context raises rather than
+leaving `arg.x` alone, which is why variable substitution could not simply
+become a Jinja pass in the same place: rendering had to move to the point of
+use, where the whole context exists.
 
-Never point both versions at the same project directory — they fight over
-`.tasktree-state`, and the hash format differs after slice 7. Run comparisons
-in separate copies of a fixture directory.
+**An unrendered pattern is worse than an error.** It is matched literally,
+matches nothing, and the task then looks permanently fresh — correct on its
+first run and silently stale after. That asymmetry is why patterns render
+where they meet the filesystem.
+`tests/integration/test_hash_sensitivity.py::TestVariablesInInputPatterns`
+is the gate.
 
-**Expected divergences** (intended, not regressions — grow this list as slices
-land):
+**A path injected into another field goes in rendered.** A dependency's output
+or a self-reference lands in text that is itself about to be rendered, so an
+unrendered path would be rendered a second time — and a value containing
+`{{ ... }}` executed as a template. Every injection site takes the renderer,
+and it renders against the *dependency's* invocation, not the consumer's.
 
-- env-var changes trigger re-runs (slice 7; v1.3.2 never re-runs on env change)
-- validation error wording is new (slices 6/8)
-- one-time full re-run after the hash format change (slice 7)
-- `arg.*`/`dep.*`/`self.*`/per-task `tt.*` templates in runner or interpreter
-  fields are rejected with an error (slice 3; v1.3.2 silently left most of
-  these unsubstituted)
-- broken-but-unreachable tasks are tolerated when invoking a specific task
-  (slices 5/6; v1.3.2 errors on any parse-time-invalid task anywhere)
+**Discovery over-matches on purpose; rewriting must not.**
+`collect_template_refs` scans whole blocks, because evaluating one variable too
+many is harmless while missing one breaks rendering or hashing. The rewrites
+go through `template_spans.sub_in_code` instead, which touches only what Jinja
+will evaluate — so a string literal or a `{% raw %}` block keeps what the
+author wrote.
 
-## 5. Slices
+**The schema file's location is load-bearing.** It stays at
+`schema/tasktree-schema.json` because the raw-GitHub URL in the READMEs is
+what users point their editors at. The wheel force-includes a copy under the
+package, and `recipe_schema.schema_candidates` checks that first — so a stale
+copy left in a source tree would silently win, which is why
+`src/tasktree/schema/` is gitignored and a test asserts every copy present is
+identical.
 
-Dependency-ordered. Each slice is a run of small, individually-reviewable
-increments (test + implementation per commit).
+**`config.py` is a second, unvalidated entry point.** Machine-level runners are
+built without schema validation and without the decision-4 template
+restriction, which is why several hand-written checks in `runner_from_config`
+and `parse_interpreter_spec` could not retire: the schema does not cover every
+path that reaches them. See *Remaining work*.
 
-### Slice 0 — verifications (findings only, no code)
-Confirm two assumptions empirically before building on them:
-- `rendering.py`'s Jinja engine supports every template prefix the unified
-  rendering path will need.
-- No existing recipe/fixture/test uses `arg.*`/`dep.*`/`self.*` in runner
-  fields (so slice 3's restriction breaks nothing).
+**The v1.3.2 parity gate.** Several test files are deliberately self-contained,
+importing only symbols that existed in v1.3.2, so they can be copied into a
+checkout of that tag and run there to show which assertions are new behaviour
+and which are regressions: `test_hash_sensitivity.py`,
+`test_unreachable_task_tolerance.py`, `test_schema_validation.py` and
+`test_variable_reachability.py`. Keep them that way, or the gate stops working.
 
-### Slice 1 — unify rendering onto Jinja
-Move docker runner field substitution (`volumes`, `ports`, `env_vars`,
-container `working_dir`) off the old regex path (in `executor.py`) onto
-`rendering.py`'s Jinja engine — one field + test per commit; delete the regex
-path last. Independently valuable (fixes the `arg.*`-unsupported inconsistency
-for task-level fields) and a prerequisite for one-mechanism rendering.
+## 4. User-visible behaviour changes, for release notes
 
-### Slice 2 — the reference walker
-Build `collect_template_refs` (decision 6) plus the variable-definition
-transitive closure. Purely additive — nothing calls it yet. Unit tests cover
-all prefixes, nested dicts/lists, Jinja expressions (`{{ var.a if flag else
-var.b }}`), and closure/cycle behaviour. Start with regex extraction
-(over-matching is safe); a Jinja-AST upgrade can come later if fidelity needs
-it.
+Collected here because the repository has no CHANGELOG to put them in, and a
+reviewer asked (rightly) where a release note would come from. Whoever cuts
+the release should lift this list; if a CHANGELOG is added, this section
+should move into it rather than be duplicated.
 
-### Slice 3 — runner variable-class restriction
-Parse-time check (uses the walker) rejecting forbidden prefixes in runner and
-interpreter subtrees, with the "runners are shared across tasks" explanation
-in the error.
+- **Unknown or misspelled fields are now errors.** Previously ignored, so a
+  typo meant a task quietly did the wrong thing.
+- **Templates are rejected in `private`, `pin_runner` and `task_output`.**
+  They never worked; they were silently accepted.
+- **Every task that references a `var.*` or `env.*` value re-runs once** after
+  upgrade, because those values are now part of its hash. One-time.
+- **A change to a referenced environment variable now re-runs a task.** v1.3.2
+  never noticed. Only *referenced* variables count — inherited environment
+  still does not trigger a re-run. The corollary, raised in review and now in
+  `src/tasktree/README.md`: referencing a value that changes every run
+  (`{{ env.CI_JOB_ID }}`) makes the task run every time, and the way to use
+  such a value without that is to read it inside the command instead.
+- **A task with a variable in an output path re-runs once** after upgrade: its
+  hash now holds the unrendered template plus the value behind it.
+- **A dependency named as a bare string now gets its argument defaults**, so
+  such a task re-runs once as its cache key gains the arguments it should
+  always have had. It also stops running twice when reached both directly and
+  as a dependency.
+- **Filters and conditionals now work everywhere a template does** — input and
+  output patterns, argument defaults, descriptions — not only in `cmd`.
+- **Task-independent `tt.*` builtins now resolve in descriptions and argument
+  defaults.** `tt.working_dir`, `tt.timestamp` and `tt.timestamp_unix` are
+  refused there with an error naming what is allowed; previously all of them
+  reached the shell as literal text.
+- **A bad `self.*` reference in a command is reported when the task renders**,
+  not when the execution order is resolved, so earlier tasks in the order run
+  first.
+- **`--show` prints templates** for `cmd`, `inputs` and `outputs` rather than
+  substituted text.
 
-### Slice 4 — raw-dict merge phase *(the big one)*
-Restructure `parser.py` so imports merge into one raw dict **before** any
-`Task`/`Runner` object is constructed (today `_parse_file_with_env` recursively
-builds objects with validation interleaved, and only the main file's raw dict
-is retained). Namespacing, `run_in`, and pin rewrites become dict transforms.
-Build the new path additively alongside the old one and cut over one section at
-a time — runners first (most isolated) — deleting the old path when nothing
-uses it.
+## 5. Remaining work
 
-### Slice 5 — reachability + pruning over raw dicts
-Reimplement reachability over the merged dict (today `collect_reachable_tasks`
-walks constructed `Task` objects): `deps` including parameterized syntax, with
-the decision-2 defensive shape checks. Extend pruning to runners/interpreters
-(new capability — today all are always parsed). `--list`/`--show`/`--tree`
-skip pruning.
+Nothing in the slice plan is outstanding. What is left falls into three
+kinds, none of it blocking a merge:
 
-### Slice 6 — schema wiring
-Three parts, in order:
-1. Loosen the typed-templatable fields in `schema/tasktree-schema.json` per
-   decision 1.
-2. The merged-tree schema generator per decision 3, with its pattern-count
-   regression test.
-3. Wire `jsonschema.validate()` in post-prune (promote `jsonschema` from the
-   `dev` extra to a runtime dependency), additively — no manual checks removed
-   yet — behind the friendly error formatter.
+**Defects found in review, recorded rather than fixed, each with a gate
+that reports itself when addressed:**
+- Imported `interpreter: {use: name}` references are not namespaced, so an
+  imported file cannot use the interpreters it defines. Verified identical
+  on `main`. Gates: `TestImportedInterpreterUseReferences`.
+- A template in an argument's `choices` is rejected before variables are
+  evaluated, because `_parse_arg_dict` validates default-against-choices at
+  recipe-parse time. Gate: `test_a_filter_in_a_choice_is_rendered`.
+- `config.py` builds machine-config runners without schema validation, and
+  without the `var`/`env`/host-`tt` template restriction recipes get. The
+  two entry points can therefore disagree about what a runner may say.
+  Raised repeatedly in review; no gate, since the fix is a design decision
+  about whether machine config is validated at all.
 
-### Slice 7 — hash change
-Hash becomes unrendered templates + referenced `var.*`/`env.*` values via the
-walker (decision 5). **Tests first**: variable change → re-run; env change →
-re-run; one env reference per rendered field type (cmd, working_dir,
-inputs/outputs, runner preamble/volumes/env_vars). Changelog notes the
-one-time state invalidation and the new env sensitivity.
+**Housekeeping:**
+- `CLAUDE.md` states that Claude must never commit locally, which is not what
+  happened on this branch. Whichever is now the rule, the two should agree.
+- This document was trimmed on delivery: the slice-by-slice worklog, the
+  local paths of a reference checkout, and notes about a working arrangement
+  came out, since none of it is durable and review flagged it as content that
+  should not ship. The commit history holds the chronology.
 
-### Slice 8 — retire hand-written checks *(long tail)*
-One manual structural check deleted per commit, its pinned tests updated to
-the new wording as each goes. Only checks now covered by the schema are
-eligible; graph/lifecycle checks (§1) stay. This slice can trail after the
-branch merges.
+**Deliberately not done, with reasons on record:** wrapping the cached
+schema in `MappingProxyType` (a test already pins that nothing mutates it);
+benchmarking schema validation on large recipes; honouring a host runner's
+`working_dir`, which is currently ignored outright.
 
-## 6. Rough sizing
-
-Slices 0–3 are each comfortably a single working session; slice 4 is several
-sessions and the main risk concentration; slices 5–7 are likely a session
-each; slice 8 is piecemeal filler for spare capacity in any session.
+**A fair point not acted on: the silent fallbacks are not traceable.**
+`render_output` in `graph.py` and `_render` in `get_implicit_inputs` both
+swallow a `ValueError`/`KeyError` and use the path as it stands. That is
+deliberate — one unresolvable dependency path must not fail the whole
+execution order — but it leaves a freshness check globbing a literal
+`{{ ... }}` with no hint of why a task is always or never stale. A
+`logger.trace` there would make it diagnosable; neither function has a
+logger, and `Recipe` carries none, so it would mean threading one through
+two functions with several callers each. Worth doing, not worth doing
+late.

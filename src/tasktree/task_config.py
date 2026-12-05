@@ -54,6 +54,38 @@ class _DepNamespace(dict):
         )
 
 
+class _VarNamespace(dict):
+    """
+    The ``var`` namespace.
+
+    Variables merged from an import keep their dotted name
+    (``build.greeting``), which a template writes as ``var.build.greeting``.
+    Jinja resolves that a segment at a time, so a segment that is only a
+    prefix of real variable names returns a namespace scoped to it, and the
+    final segment resolves to the value. Keeping the value map flat (rather
+    than nesting it) is what leaves ``{{ var.name.upper() }}`` working.
+
+    A variable whose own name matches an intermediate segment wins over the
+    namespace: with both ``build`` and ``build.greeting`` defined,
+    ``var.build`` is the value of ``build``.
+    """
+
+    def __init__(self, variables: Mapping[str, Any], prefix: str = ""):
+        super().__init__(variables)
+        self._prefix = prefix
+
+    def __missing__(self, key: str) -> Any:
+        qualified = f"{self._prefix}{key}"
+        if dict.__contains__(self, qualified):
+            return dict.__getitem__(self, qualified)
+        if any(name.startswith(f"{qualified}.") for name in self):
+            return _VarNamespace(self, prefix=f"{qualified}.")
+        raise ValueError(
+            f"Variable '{qualified}' is not defined. "
+            f"Variables must be defined before use."
+        )
+
+
 class _EnvNamespace(dict):
     """
     The ``env`` namespace.
@@ -113,27 +145,63 @@ class _FieldNamespace:
 
     def _by_name(self, name: str) -> str:
         if name not in self._named:
-            available = ", ".join(self._named) if self._named else "(none)"
+            available = (
+                ", ".join(self._named)
+                if self._named
+                else f"(none - all {self._field} are anonymous)"
+            )
             raise ValueError(
                 f"Task '{self._task_name}' references {self._singular} '{name}' "
                 f"but has no {self._singular} named '{name}'.\n"
-                f"Available named {self._field}: {available}"
+                f"Available named {self._field}: {available}\n"
+                f"Hint: Define named {self._field} like: "
+                f"{self._field}: [{{ {name}: 'path/to/file' }}]"
             )
         return self._named[name]
+
+
+def _as_value(value: Any) -> Any:
+    """
+    Reduce an argument to something a template can only read.
+
+    Arguments arrive converted to the type their spec declares, and some of
+    those types are objects with behaviour: ``type: path`` gives a ``Path``,
+    whose public methods the sandbox has no reason to block. That let a
+    template *do* something while merely being rendered --
+    ``{{ arg.p.unlink() }}`` deleted a file, in the tt process, on the host,
+    before any container was launched and whatever runner the task named.
+    An imported recipe can write that as easily as the root one.
+
+    Numbers and booleans are left as they are: arithmetic on an ``int``
+    argument is useful, a ``bool`` has no methods worth reaching, and
+    rendering a bool goes through the environment's own finalize step.
+    Everything else becomes the string it renders as anyway, so nothing
+    documented is lost.
+
+    Args:
+    value: One converted argument value
+
+    Returns:
+    The value, or its string form if it is an object
+    """
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
 
 
 class _ArgNamespace(dict):
     """
     The ``arg`` namespace.
 
-    Behaves like a plain dict for regular arguments, but raises an actionable
-    error when a template references an *exported* argument. Exported arguments
-    are only available to commands as ``$NAME`` environment variables, never via
+    Holds values rather than objects (see _as_value), and behaves like a
+    plain dict for regular arguments -- but raises an actionable error when
+    a template references an *exported* argument. Exported arguments are
+    only available to commands as ``$NAME`` environment variables, never via
     ``{{ arg.name }}`` substitution.
     """
 
     def __init__(self, values: Mapping[str, Any], exported_names: set[str]):
-        super().__init__(values)
+        super().__init__({name: _as_value(v) for name, v in values.items()})
         self._exported_names = set(exported_names)
 
     def __missing__(self, key: str) -> Any:
@@ -145,6 +213,35 @@ class _ArgNamespace(dict):
                 f"variables: ${key}"
             )
         raise KeyError(key)
+
+
+def build_runner_config(
+    *,
+    builtins: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """
+    Assemble the rendering context for runner and interpreter fields.
+
+    Runners are shared across tasks, so only task-independent namespaces are
+    available: ``env`` and the ``tt`` built-ins. Per-task namespaces (``arg``,
+    ``dep``, ``self``) are deliberately absent — referencing one fails the
+    render. ``var`` is absent because recipe variables are already folded into
+    runner fields at parse time.
+
+    Args:
+    builtins: Built-in variable values (the ``tt`` namespace)
+    env: Environment variables (the ``env`` namespace); defaults to a snapshot
+    of ``os.environ``
+
+    Returns:
+    A context dict with ``env`` and ``tt`` keys suitable for passing to
+    ``rendering.render``.
+    """
+    return {
+        "env": _EnvNamespace(env if env is not None else os.environ),
+        "tt": dict(builtins or {}),
+    }
 
 
 def build_task_config(
@@ -203,7 +300,7 @@ def build_task_config(
     }
 
     return {
-        "var": dict(variables or {}),
+        "var": _VarNamespace(variables or {}),
         "arg": _ArgNamespace(args or {}, exported_args or set()),
         "env": env_snapshot,
         "tt": dict(builtins or {}),
