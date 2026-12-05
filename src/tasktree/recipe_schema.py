@@ -80,7 +80,8 @@ def load_file_schema() -> dict[str, Any]:
     transform, ``merged_tree_schema``, deep-copies first. Copy before
     mutating, or the next parse validates against your edit.
     """
-    return json.loads(schema_path().read_text())
+    # Explicit UTF-8: the default is locale-dependent, and cp1252 on Windows
+    return json.loads(schema_path().read_text(encoding="utf-8"))
 
 
 def merged_tree_schema(file_schema: dict[str, Any]) -> dict[str, Any]:

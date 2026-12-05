@@ -84,7 +84,7 @@ class StateManager:
             if self.logger:
                 self.logger.trace(f"Loading state from '{self.state_path}'")
             try:
-                with open(self.state_path, "r") as f:
+                with open(self.state_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self._state = {
                         key: TaskState.from_dict(value) for key, value in data.items()
@@ -108,7 +108,7 @@ class StateManager:
         if self.logger:
             self.logger.trace(f"Saving state to '{self.state_path}' ({len(self._state)} task state(s))")
         data = {key: value.to_dict() for key, value in self._state.items()}
-        with open(self.state_path, "w") as f:
+        with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
     def get(self, cache_key: str) -> TaskState | None:

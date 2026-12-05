@@ -224,7 +224,7 @@ def parse_config_file(path: Path) -> Optional[Runner]:
         return None
 
     try:
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             content = f.read()
     except (IOError, OSError) as e:
         # Permission errors or other I/O issues

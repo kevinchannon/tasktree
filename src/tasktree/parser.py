@@ -1575,7 +1575,12 @@ def _expand_variable_dependencies(
                     from pathlib import Path
 
                     if Path(filepath).exists():
-                        file_content = Path(filepath).read_text()
+                        # Explicit UTF-8, as the read: evaluation itself uses:
+                        # a locale default would fail here on a file that
+                        # reads fine there.
+                        file_content = Path(filepath).read_text(
+                            encoding="utf-8"
+                        )
                         # Extract variable references from file content
                         for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(file_content):
                             referenced_var = match.group(1)
