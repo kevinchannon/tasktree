@@ -1,10 +1,11 @@
 # Implementation plan: runtime schema validation pipeline
 
-> **Status:** **slices 0–9 done**, bar slice 8's residue — which turned out
-> to be far smaller than planned (see its entry: most remaining checks serve
-> a second, unvalidated entry point or are not expressible in JSON Schema).
-> The branch is ready to merge; everything below it is follow-on work that
-> the schema pipeline exposed rather than created.
+> **Status: every slice is done** — 0 through 12, including the ones that
+> grew out of review (10a–10e, 11, 12). Slice 8's residue turned out far
+> smaller than planned: most remaining checks serve a second, unvalidated
+> entry point or are not expressible in JSON Schema (see its entry).
+> What is left is not slice work; it is listed under **Remaining work**
+> below.
 > **Slice 10** (deleting the parse-time substitution pass) was re-planned on
 > 2026-10-16 and split into **10a–10d**: tracing its consumers showed seven
 > of them rather than two, and `StrictUndefined` rules out swapping the pass
@@ -1238,10 +1239,10 @@ small but gated on all three. Two to three sessions in total, full pyramid
 per increment, and it is a freshness-path change — so it wants its own
 session and should not be squeezed into the tail of another slice.
 
-### Slice 10e — an ordered resolver for a task's own fields *(half done)*
-**Family 2 is done (2026-10-18); family 1 is not started.** The two
-families below turned out to need different machinery in different places,
-so they are no longer one slice.
+### Slice 10e — an ordered resolver for a task's own fields ✅ done (2026-10-18)
+**Both families are done (2026-10-18).** They turned out to need
+different machinery in different places, so they are described separately
+below.
 
 **Family 2 — `self.*` between patterns ✅ done.** `src/tasktree/field_order.py`
 decides the order a task's own patterns render in, so each follows the ones
@@ -1474,120 +1475,6 @@ tests, so unit went from 4 xfailed to 0 — unit 1630 passed, integration 369
 passed +3 xfailed (the `choices` gate and the two imported-`use:` gates),
 e2e 48 passed (Docker not running here; CI covers it).
 
-### A pre-existing defect found in review, not fixed: imported `use:` references
-An imported file's own interpreters are namespaced on import, but an
-`interpreter: {use: name}` reference to one is not, so the reference names
-nothing and the recipe fails with `unknown interpreter 'py'`. It affects
-both an inline runner on an imported task and a task-level `interpreter`.
-
-**Verified identical on `main`**, so it predates this branch. Raised in the
-PR #212 review. Whether an imported file should be able to use the
-interpreters it defines is a design question rather than a typo, and the fix
-lands in the import/namespacing code, so it is recorded rather than taken.
-
-Gates: `TestImportedInterpreterUseReferences` in
-`tests/integration/test_imported_variables_and_runners.py`, two
-`expectedFailure` tests that report themselves when this is addressed.
-
-One incidental observation: on `main` both cases report the *inline*
-runner's error, because interpreters resolve eagerly there. On this branch
-each case reports its own, which is lazy validation doing its job.
-
-### Slice 11 — host runners never render their fields ✅ done (2026-12-05)
-`_substitute_builtin_in_runner` was reached only from the Docker execution
-path and from `_current_image_fingerprint`, both guarded by
-`isinstance(env, ContainerisedRunner)`, so a host runner's interpreter
-reached the shell as raw text. `Executor._render_interpreter` now renders
-`cmd` and `preamble` on the host path too — the same step a containerised
-runner's interpreter already got on its way into the container.
-
-**It renders at execution, not in `resolve_environment`**, which runs
-before the task is hashed: the hash holds the unrendered definition plus
-the values behind its references (decision 5), so rendering earlier would
-fold rendered text into it.
-
-**The symptom was worse than this plan recorded.** Not
-`env.TT_PROBE: command not found` but no error at all: `export
-MARKER={{ env.TT_PROBE }}` word-splits, the shell sets `MARKER` to `{{`,
-and the task reports success having written the wrong value.
-
-**`var.*` already worked on this path** — the parse-time runner
-substitution still handles it, which is the last textual substitution left
-(see slice 10d). Only `env.*` and the host-global `tt.*` were missing, and
-writing the tests is what showed which: the `var` case passed before the
-fix and the other two did not.
-
-**A correction: a host runner's `working_dir` is not rendered late, it is
-ignored entirely.** `runners: {sh: {working_dir: sub}}` leaves a host task
-running in the project root, so there was nothing to render. Whether a host
-runner should set a working directory at all is a design question, not a
-rendering one — honouring it now would change behaviour for anyone who has
-set it and seen it do nothing. Recorded, not taken.
-
-The tests assert the **rendered content**, which was the point: the slice 7
-tests covering these fields pass on the strength of the hash counting the
-reference and would pass with no rendering at all.
-
-**Gate run (2026-12-05):** unit 1604 passed, integration 366 passed +3
-xfailed, e2e 48 passed (Docker not running on this machine; CI covers it).
-
-### Slice 12 — parse template blocks instead of pattern-matching them
-Found while reviewing PR #212. `rendering.py`'s `_SELF_NAMESPACE` /
-`_DEP_OUTPUT` and `template_refs.py`'s `rewrite_var_refs` all operate on
-block *text*, so `{{ "note: self.value" }}` renders as `note: this.value`,
-and `{{ "see var.greeting" }}` is namespaced to `var.build.greeting` on
-import. Silent mutation, narrow in practice (a string literal that happens
-to contain `self.`/`dep.`/`var.`). Verified in both places.
-
-The durable fix is to parse the block rather than pattern-match it —
-Jinja's own parser can supply the AST, and rewriting on the AST cannot
-touch a literal.
-
-**A second symptom of the same cause is fixed (2026-10-25):** `\b` in
-`_REFERENCE` matched after a dot, so `{{ foo.var.bar }}` read as a
-reference to `var.bar` and, on import, had its text rewritten as though
-`var` were the namespace prefix. A `(?<![\w.])` lookbehind expresses the
-actual rule — a prefix counts only at the start of a path — and that case
-is now a passing test rather than a gate.
-
-**What is left for the AST rewrite is text Jinja treats as literal**, which
-no lookbehind can distinguish from code:
-
-- a string literal — a quote is not a word character, so
-  `{{ "see var.greeting" }}` still matches;
-- a `{% raw %}` block's contents — `{% raw %}{{ var.x }}{% endraw %}` is
-  rewritten to `var.<ns>.x` although Jinja renders it verbatim (found in a
-  later review, 2026-12-05, and gated).
-
-Correct already, and now pinned so it stays that way: a Jinja comment
-(`{# var.x #}`) is not scanned at all, so nothing in one is discovered or
-rewritten; and a reference passed to a filter (`{{ a | default(var.x) }}`)
-*is* discovered, which the lookbehind could have broken.
-
-**Gates added 2026-10-25** (from the PR #212 review's own request for a
-regression test), three `expectedFailure` tests that will report the moment
-this lands: `TestStringLiteralsInsideTemplates` in
-`tests/unit/test_rendering.py` for the `self.` and `dep.` rewrites, and
-`TestStringLiteralsAreNotNamespaced` in `tests/unit/test_template_refs.py`
-for the import-side `var.` rewrite.
-
-**One correction to the description above:** only the `self.` case is
-silent. `{{ "see dep.build.outputs.x" }}` has the subscript rewrite applied
-*inside the quotes*, producing text that will not parse, so a correctly
-written template is reported as `Malformed template (line 1): expected
-token 'end of print statement', got 'build'`. That is arguably the worse
-symptom of the two, since it accuses the user's own template.
-
-**Sequence with slice 10.** These are the same work seen from two sides:
-slice 10 moves rendering to point of use, and slice 12 makes the rewrites
-that rendering depends on trustworthy. Doing 12 **first** is tempting, but
-10a is the piece that removes a silent-wrong-answer risk and lands with no
-behaviour change, so the recommended order is 10a → 12 → 10b → 10c → 10d,
-with 11 droppable in anywhere.
-
-**Sizing**: one session, concentrated in `rendering.py` and
-`template_refs.py` plus their unit tests.
-
 ## 5a. User-visible behaviour changes, for release notes
 
 Collected here because the repository has no CHANGELOG to put them in, and a
@@ -1624,6 +1511,38 @@ should move into it rather than be duplicated.
   first.
 - **`--show` prints templates** for `cmd`, `inputs` and `outputs` rather than
   substituted text.
+
+## 5b. Remaining work (not slices)
+
+Nothing in the slice plan is outstanding. What is left falls into three
+kinds, none of it blocking a merge:
+
+**Defects found in review, recorded rather than fixed, each with a gate
+that reports itself when addressed:**
+- Imported `interpreter: {use: name}` references are not namespaced, so an
+  imported file cannot use the interpreters it defines. Verified identical
+  on `main`. Gates: `TestImportedInterpreterUseReferences`.
+- A template in an argument's `choices` is rejected before variables are
+  evaluated, because `_parse_arg_dict` validates default-against-choices at
+  recipe-parse time. Gate: `test_a_filter_in_a_choice_is_rendered`.
+- `config.py` builds machine-config runners without schema validation, and
+  without the `var`/`env`/host-`tt` template restriction recipes get. The
+  two entry points can therefore disagree about what a runner may say.
+  Raised repeatedly in review; no gate, since the fix is a design decision
+  about whether machine config is validated at all.
+
+**Housekeeping this document cannot do for itself:**
+- It still contains local paths (`~/repos/tasktree-ref`) and notes about a
+  working arrangement (per-increment local commits, pushing on request).
+  Review flagged both as things that should not ship; they are Kevin's to
+  keep or cut.
+- `CLAUDE.md` still states that Claude must never commit locally, which is
+  not what has been happening. Whichever is now true, they should agree.
+
+**Deliberately not done, with reasons on record:** wrapping the cached
+schema in `MappingProxyType` (a test already pins that nothing mutates it);
+benchmarking schema validation on large recipes; honouring a host runner's
+`working_dir`, which is currently ignored outright.
 
 ## 6. Rough sizing
 
