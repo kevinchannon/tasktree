@@ -42,9 +42,18 @@ class _Slot:
         return f"self.{self.field}.{self.name if self.name else self.position}"
 
     def aliases(self) -> tuple[str, ...]:
-        """The reference forms that resolve to this slot."""
+        """
+        The reference forms that resolve to this slot.
+
+        A name made only of digits is not one of them. The renderer reads
+        ``{{ self.inputs.1 }}`` as position 1 whatever an input happens to
+        be called, so an input named ``1`` cannot be reached by name at
+        all -- and treating it as addressable here would have this module
+        disagree with the renderer, silently and depending on declaration
+        order, about which slot that reference means.
+        """
         positional = f"{self.field}.{self.position}"
-        if self.name is None:
+        if self.name is None or self.name.isdigit():
             return (positional,)
         return (positional, f"{self.field}.{self.name}")
 

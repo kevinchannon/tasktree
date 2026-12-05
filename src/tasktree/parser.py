@@ -14,6 +14,7 @@ from pathlib import Path
 from collections.abc import Callable, KeysView
 from typing import Any, Iterable, Optional
 
+import click
 import typer
 
 from tasktree.logging import Logger
@@ -1865,10 +1866,13 @@ def host_builtin_variables(project_root: Path, recipe_path: Path) -> dict[str, s
     # {{ tt.user_home }} - Current user's home directory (cross-platform)
     try:
         builtins["user_home"] = str(Path.home())
-    except Exception as e:
+    except (RuntimeError, OSError, KeyError) as e:
+        # What Path.home() actually raises when it cannot find one: no
+        # HOME and no password-database entry. Chained, so the cause is
+        # still in the traceback.
         raise ValueError(
             f"Failed to get user home directory for {{{{ tt.user_home }}}}: {e}"
-        )
+        ) from e
 
     # {{ tt.user_name }} - Current username (with fallback)
     try:
@@ -3366,7 +3370,12 @@ def _convert_arg_value(
             spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
         )
         converted = click_type.convert(raw, None, None)
-    except Exception as e:
+    except (click.ClickException, ValueError) as e:
+        # Only the two a bad *value* produces: a Click param type reports one
+        # through self.fail, and get_click_type raises ValueError for a type
+        # name it does not know. Anything else is a fault in Tasktree, and
+        # dressing it up as "invalid value" would send the user looking in
+        # their recipe for a bug that is not there.
         logger.error(f"[red]Invalid {what} for {spec.name}: {e}[/red]")
         raise typer.Exit(1)
 

@@ -112,9 +112,36 @@ class TestRenderOwnPatterns(unittest.TestCase):
         self.assertIn("no input named", str(cm.exception))
 
     def test_patterns_that_are_not_strings_pass_through(self):
+        """A non-string pattern is handed back as it is, never rendered."""
+        seen = []
+        result = render_own_patterns("build", [42, None], [], record_order(seen))
+
+        self.assertEqual(result["inputs_indexed"], [42, None])
+        self.assertEqual(seen, [], "nothing non-string should reach the renderer")
+
+    def test_no_patterns_at_all_is_fine(self):
         result = render_own_patterns("build", [], [], record_order([]))
 
         self.assertEqual(result["inputs_indexed"], [])
+        self.assertEqual(result["outputs_indexed"], [])
+
+    def test_a_numeric_name_does_not_shadow_that_position(self):
+        """
+        The renderer reads {{ self.inputs.1 }} as position 1 whatever the
+        input is called, so an input named "1" must not capture it here --
+        which it did, depending on where it was declared.
+        """
+        seen = []
+        render_own_patterns(
+            "build",
+            ["first", "second", {"1": "{{ self.inputs.1 }}"}],
+            [],
+            record_order(seen),
+        )
+
+        # The reference resolved against position 1, not against the input
+        # that happens to be named "1" -- which would be a loop.
+        self.assertEqual(seen, ["first", "second", "{{ self.inputs.1 }}"])
 
 
 if __name__ == "__main__":
