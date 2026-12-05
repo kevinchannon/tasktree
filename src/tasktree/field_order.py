@@ -14,7 +14,7 @@ the namespaces.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
@@ -34,7 +34,12 @@ class _Slot:
     field: str  # "inputs" or "outputs"
     position: int
     name: str | None
-    text: Any
+    # Out of the hash and equality: a slot is a graph node, so it is hashed,
+    # and the pattern it carries need not be hashable -- a malformed recipe
+    # can put a list here. Field, position and name identify a slot on their
+    # own, so excluding the text costs nothing and stops TopologicalSorter
+    # raising TypeError ahead of the schema's own, better, complaint.
+    text: Any = field(compare=False)
 
     @property
     def key(self) -> str:

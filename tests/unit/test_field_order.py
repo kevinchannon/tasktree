@@ -119,6 +119,24 @@ class TestRenderOwnPatterns(unittest.TestCase):
         self.assertEqual(result["inputs_indexed"], [42, None])
         self.assertEqual(seen, [], "nothing non-string should reach the renderer")
 
+    def test_an_unhashable_pattern_passes_through_too(self):
+        """
+        The slots are graph nodes, so they were hashed -- and a slot held
+        the pattern itself, which made an unhashable one (a list, or a named
+        entry whose value is a list) raise TypeError from inside
+        TopologicalSorter instead of being handed back. The schema rejects
+        these shapes first today, so it took a direct call to see; the test
+        above missed it by using non-strings that happen to be hashable.
+
+        Raised in the PR #212 review.
+        """
+        result = render_own_patterns(
+            "build", [["a", "b"], {"named": ["c"]}], [], record_order([])
+        )
+
+        self.assertEqual(result["inputs_indexed"], [["a", "b"], ["c"]])
+        self.assertEqual(result["inputs_named"], {"named": ["c"]})
+
     def test_no_patterns_at_all_is_fine(self):
         result = render_own_patterns("build", [], [], record_order([]))
 
