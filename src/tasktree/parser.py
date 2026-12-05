@@ -2241,7 +2241,7 @@ def _build_tasks_from_merged(merged: MergedRecipe) -> dict[str, Task]:
             interpreter_def=interpreter_def,
             private=task_data.get("private", False),
             pin_runner=task_data.get("pin_runner", False),
-            task_output=task_data.get("task_output", None),
+            task_output=_parse_task_output(task_name, task_data.get("task_output")),
         )
 
         if task.args:
@@ -2480,6 +2480,39 @@ def _validate_task_interpreter_refs(recipe: Recipe) -> None:
                 f"Task '{task.name}': unknown interpreter '{task.interpreter}'. "
                 f"Defined interpreters: {known}"
             )
+
+
+def _parse_task_output(task_name: str, value: object) -> TaskOutputTypes | None:
+    """
+    Convert a recipe's ``task_output`` value to the enum member it names.
+
+    Left as a string it reaches the executor as the wrong type. Came from
+    main (issue #223); the construction site it was written against is gone,
+    so it is applied where this branch builds a task instead.
+
+    The schema already restricts the value to the members' names, so the
+    error here is for the paths that do not go through it -- and it costs
+    one branch to keep.
+
+    Args:
+    task_name: Named in the error, since the recipe may define many tasks
+    value: The raw ``task_output`` value, or None when unset
+
+    Returns:
+    The matching TaskOutputTypes member, or None
+
+    Raises:
+    ValueError: If the value names no member
+    """
+    if value is None:
+        return None
+    try:
+        return TaskOutputTypes(value)
+    except ValueError:
+        valid = ", ".join(t.value for t in TaskOutputTypes)
+        raise ValueError(
+            f"Task '{task_name}': invalid task_output {value!r}. Valid values: {valid}"
+        ) from None
 
 
 def _check_case_sensitive_arg_collisions(args: list[str], task_name: str) -> None:

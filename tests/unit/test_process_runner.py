@@ -194,6 +194,17 @@ class TestSilentProcessRunner(unittest.TestCase):
         # stdout should be None (not captured) since we used DEVNULL
         self.assertIsNone(result.stdout)
 
+    def test_run_accepts_capture_output_kwarg(self):
+        """
+        run() tolerates capture_output=True instead of conflicting with DEVNULL.
+        """
+        result = self.runner.run(
+            [sys.executable, "-c", "print('x')"], capture_output=True
+        )
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIsNone(result.stdout)
+
     def test_run_suppresses_stderr(self):
         """
         run() suppresses stderr output.
