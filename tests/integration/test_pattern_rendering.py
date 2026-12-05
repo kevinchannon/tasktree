@@ -815,6 +815,11 @@ class TestLiteralsSurviveRendering(PatternRenderingTestCase):
     What the author wrote inside quotes is output, not code (schema
     pipeline slice 12). The rewrites that make Tasktree's spellings valid
     Jinja used to work on whole blocks and reach inside the quotes.
+
+    The commands quote nothing: a single quote is shell quoting to bash and
+    an ordinary character to cmd.exe, so wrapping the echoed text in them
+    made Windows keep the quotes and the assertion fail on a difference
+    that had nothing to do with what is under test.
     """
 
     def test_a_literal_naming_self_reaches_the_command(self):
@@ -822,7 +827,7 @@ class TestLiteralsSurviveRendering(PatternRenderingTestCase):
             "tasks:\n  build:\n"
             "    inputs:\n      - src: srcdir/a.txt\n"
             "    outputs: [out.txt]\n"
-            '    cmd: echo \'{{ "see self.inputs.src for the source" }}\' > out.txt\n'
+            '    cmd: echo {{ "see self.inputs.src for the source" }} > out.txt\n'
         )
         result, output = self.run_task()
 
@@ -838,7 +843,7 @@ class TestLiteralsSurviveRendering(PatternRenderingTestCase):
             "tasks:\n  build:\n"
             "    inputs: [srcdir/a.txt]\n"
             "    outputs: [out.txt]\n"
-            '    cmd: echo \'{{ "try dep.build.outputs.thing" }}\' > out.txt\n'
+            '    cmd: echo {{ "try dep.build.outputs.thing" }} > out.txt\n'
         )
         result, output = self.run_task()
 
@@ -854,7 +859,7 @@ class TestLiteralsSurviveRendering(PatternRenderingTestCase):
             "tasks:\n  build:\n"
             "    inputs: [srcdir/a.txt]\n"
             "    outputs: [out.txt]\n"
-            "    cmd: \"echo '{% raw %}{{ var.tag }}{% endraw %}' > out.txt\"\n"
+            "    cmd: echo {% raw %}{{ var.tag }}{% endraw %} > out.txt\n"
         )
         result, output = self.run_task()
 
