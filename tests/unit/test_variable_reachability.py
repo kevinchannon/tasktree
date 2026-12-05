@@ -71,5 +71,62 @@ class TestWalkerCoverageDivergence(VariableReachabilityTestCase):
         )
 
 
+class TestEveryPlaceAReferenceCanHide(VariableReachabilityTestCase):
+    """
+    Pruning keeps only the variables a reachable task references, so the
+    walk has to find a reference wherever one can be written. Miss a form
+    and the variable is pruned, then the render fails on a variable the
+    recipe plainly defines -- silent until someone uses that form.
+
+    The PR #212 review asked for these forms specifically. All four already
+    worked; these pin them, since the cost of a miss is a working recipe
+    that stops working.
+    """
+
+    def evaluated_for(self, recipe: str) -> list[str]:
+        path = self.write_recipe(recipe)
+        parsed = parse_recipe(path, prune_unreachable=True, root_task="t")
+        parsed.evaluate_variables("t")
+        return sorted(parsed.evaluated_variables)
+
+    def test_a_reference_only_in_a_description(self):
+        self.assertEqual(
+            self.evaluated_for(
+                "variables:\n  d: described\n"
+                'tasks:\n  t:\n    desc: "is {{ var.d }}"\n    cmd: echo hi\n'
+            ),
+            ["d"],
+        )
+
+    def test_a_reference_only_in_an_argument_default(self):
+        self.assertEqual(
+            self.evaluated_for(
+                "variables:\n  a: defaulted\n"
+                "tasks:\n  t:\n    args:\n"
+                '      - x: { default: "{{ var.a }}" }\n'
+                "    cmd: echo {{ arg.x }}\n"
+            ),
+            ["a"],
+        )
+
+    def test_a_reference_inside_a_nested_expression(self):
+        self.assertEqual(
+            self.evaluated_for(
+                "variables:\n  n: nested\n"
+                "tasks:\n  t:\n    cmd: \"echo {{ (var.n ~ '!') | upper }}\"\n"
+            ),
+            ["n"],
+        )
+
+    def test_a_reference_inside_a_control_block(self):
+        self.assertEqual(
+            self.evaluated_for(
+                "variables:\n  c: yes\n"
+                'tasks:\n  t:\n    cmd: "{% if var.c %}echo on{% endif %}"\n'
+            ),
+            ["c"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
