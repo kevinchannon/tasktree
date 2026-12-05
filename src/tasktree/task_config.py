@@ -160,18 +160,48 @@ class _FieldNamespace:
         return self._named[name]
 
 
+def _as_value(value: Any) -> Any:
+    """
+    Reduce an argument to something a template can only read.
+
+    Arguments arrive converted to the type their spec declares, and some of
+    those types are objects with behaviour: ``type: path`` gives a ``Path``,
+    whose public methods the sandbox has no reason to block. That let a
+    template *do* something while merely being rendered --
+    ``{{ arg.p.unlink() }}`` deleted a file, in the tt process, on the host,
+    before any container was launched and whatever runner the task named.
+    An imported recipe can write that as easily as the root one.
+
+    Numbers and booleans are left as they are: arithmetic on an ``int``
+    argument is useful, a ``bool`` has no methods worth reaching, and
+    rendering a bool goes through the environment's own finalize step.
+    Everything else becomes the string it renders as anyway, so nothing
+    documented is lost.
+
+    Args:
+    value: One converted argument value
+
+    Returns:
+    The value, or its string form if it is an object
+    """
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
 class _ArgNamespace(dict):
     """
     The ``arg`` namespace.
 
-    Behaves like a plain dict for regular arguments, but raises an actionable
-    error when a template references an *exported* argument. Exported arguments
-    are only available to commands as ``$NAME`` environment variables, never via
+    Holds values rather than objects (see _as_value), and behaves like a
+    plain dict for regular arguments -- but raises an actionable error when
+    a template references an *exported* argument. Exported arguments are
+    only available to commands as ``$NAME`` environment variables, never via
     ``{{ arg.name }}`` substitution.
     """
 
     def __init__(self, values: Mapping[str, Any], exported_names: set[str]):
-        super().__init__(values)
+        super().__init__({name: _as_value(v) for name, v in values.items()})
         self._exported_names = set(exported_names)
 
     def __missing__(self, key: str) -> Any:

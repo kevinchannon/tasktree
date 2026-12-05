@@ -3,6 +3,8 @@ Unit tests for the Jinja2-based rendering module.
 """
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from tasktree.task_config import build_task_config
 from tasktree.rendering import render
@@ -217,6 +219,47 @@ class TestARewrittenPrefixOnlyCountsAtTheStart(unittest.TestCase):
         self.assertEqual(
             render("{{ dep.a.b.c.outputs.bin }}", config), "out/app"
         )
+
+
+class TestTheContextExposesValuesNotObjects(unittest.TestCase):
+    """
+    The sandbox stops a template reaching Python's internals, but it cannot
+    stop it calling the public methods of whatever the context holds. An
+    argument declared ``type: path`` arrived as a ``Path``, so
+    ``{{ arg.p.unlink() }}`` deleted a file *while rendering* -- in the tt
+    process, on the host, before any container is launched and whatever
+    runner the task names. An imported recipe is as able to write that as
+    the root one, which is the case the sandbox exists for.
+
+    The fix is to hand the renderer values rather than objects. Raised in
+    the PR #212 review.
+    """
+
+    def test_a_path_argument_cannot_be_called(self):
+        with TemporaryDirectory() as tmp:
+            victim = Path(tmp) / "victim.txt"
+            victim.write_text("data")
+            config = build_task_config(args={"p": victim})
+
+            with self.assertRaises(ValueError):
+                render("{{ arg.p.unlink() }}", config)
+
+            self.assertTrue(victim.exists(), "rendering deleted the file")
+
+    def test_a_path_argument_still_renders_as_its_path(self):
+        config = build_task_config(args={"p": Path("/tmp/x")})
+
+        self.assertEqual(render("{{ arg.p }}", config), str(Path("/tmp/x")))
+
+    def test_numbers_keep_their_type_for_arithmetic(self):
+        config = build_task_config(args={"n": 2})
+
+        self.assertEqual(render("{{ arg.n + 1 }}", config), "3")
+
+    def test_a_boolean_still_renders_lowercase(self):
+        config = build_task_config(args={"flag": False})
+
+        self.assertEqual(render("{{ arg.flag }}", config), "false")
 
 
 class TestStringLiteralsInsideTemplates(unittest.TestCase):
