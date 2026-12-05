@@ -284,6 +284,33 @@ class TestStringLiteralsAreNotNamespaced(unittest.TestCase):
     """
 
     @unittest.expectedFailure
+    def test_a_raw_block_is_left_alone(self):
+        """
+        Jinja renders a {% raw %} block's contents as literal text, so a
+        reference inside one is not a reference. The rewrite works on block
+        text and reaches in anyway, changing what the author wrote. Same
+        root cause as the literal below; same fix.
+        """
+        self.assertEqual(
+            rewrite_var_refs("{% raw %}{{ var.x }}{% endraw %}", "build"),
+            "{% raw %}{{ var.x }}{% endraw %}",
+        )
+
+    def test_a_jinja_comment_is_left_alone(self):
+        """
+        Already correct, and worth pinning: {# ... #} is not scanned, so a
+        reference inside a comment is neither discovered nor rewritten.
+        """
+        self.assertEqual(rewrite_var_refs("{# var.x #}", "build"), "{# var.x #}")
+        self.assertEqual(collect_template_refs("{# var.x #}")["var"], set())
+
+    def test_a_reference_passed_to_a_filter_is_found(self):
+        """Explicit, since the lookbehind could have blocked it."""
+        self.assertEqual(
+            collect_template_refs("{{ a | default(var.x) }}")["var"], {"x"}
+        )
+
+    @unittest.expectedFailure
     def test_a_literal_mentioning_a_variable_is_left_alone(self):
         self.assertEqual(
             rewrite_var_refs('{{ "see var.greeting" }}', "build"),

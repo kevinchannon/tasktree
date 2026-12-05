@@ -1450,10 +1450,19 @@ reference to `var.bar` and, on import, had its text rewritten as though
 actual rule — a prefix counts only at the start of a path — and that case
 is now a passing test rather than a gate.
 
-**What is left for the AST rewrite is string literals**, which no
-lookbehind can distinguish from code: a quote is not a word character, so
-`{{ "see var.greeting" }}` still matches. That is the remaining scope of
-this slice, and it is smaller than it was.
+**What is left for the AST rewrite is text Jinja treats as literal**, which
+no lookbehind can distinguish from code:
+
+- a string literal — a quote is not a word character, so
+  `{{ "see var.greeting" }}` still matches;
+- a `{% raw %}` block's contents — `{% raw %}{{ var.x }}{% endraw %}` is
+  rewritten to `var.<ns>.x` although Jinja renders it verbatim (found in a
+  later review, 2026-12-05, and gated).
+
+Correct already, and now pinned so it stays that way: a Jinja comment
+(`{# var.x #}`) is not scanned at all, so nothing in one is discovered or
+rewritten; and a reference passed to a filter (`{{ a | default(var.x) }}`)
+*is* discovered, which the lookbehind could have broken.
 
 **Gates added 2026-10-25** (from the PR #212 review's own request for a
 regression test), three `expectedFailure` tests that will report the moment
