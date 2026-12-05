@@ -118,6 +118,7 @@ class SilentProcessRunner(ProcessRunner):
         subprocess.CalledProcessError: If check=True and process exits non-zero
         subprocess.TimeoutExpired: If timeout is exceeded
         """
+        kwargs.pop("capture_output", None)  # Conflicts with explicit stdout/stderr
         kwargs["stdout"] = subprocess.DEVNULL
         kwargs["stderr"] = subprocess.DEVNULL
         return subprocess.run(*args, **kwargs)

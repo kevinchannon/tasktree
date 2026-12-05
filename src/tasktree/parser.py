@@ -1011,6 +1011,19 @@ def _rewrite_args_variable_references(
     return rewritten
 
 
+def _parse_task_output(task_name: str, value: object) -> TaskOutputTypes | None:
+    """Convert a recipe 'task_output' value to a TaskOutputTypes member."""
+    if value is None:
+        return None
+    try:
+        return TaskOutputTypes(value)
+    except ValueError:
+        valid = ", ".join(t.value for t in TaskOutputTypes)
+        raise ValueError(
+            f"Task '{task_name}': invalid task_output {value!r}. Valid values: {valid}"
+        ) from None
+
+
 def _rewrite_task_variable_references(task: "Task", namespace: str) -> None:
     """
     Rewrite {{ var.X }} references in all fields of a task to {{ var.namespace.X }}.
@@ -2990,7 +3003,7 @@ def _parse_file(
             interpreter_def=interpreter_def,
             private=task_data.get("private", False),
             pin_runner=task_data.get("pin_runner", False),
-            task_output=task_data.get("task_output", None),
+            task_output=_parse_task_output(task_name, task_data.get("task_output")),
         )
 
         # Apply blanket runner to non-pinned tasks from imports (an inline
