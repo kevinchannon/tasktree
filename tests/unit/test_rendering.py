@@ -193,6 +193,18 @@ class TestARewrittenPrefixOnlyCountsAtTheStart(unittest.TestCase):
         )
         self.assertEqual(render("{{ self.inputs.src }}", config), "a.txt")
 
+    def test_a_hyphenated_dependency_name_is_one_key(self):
+        """
+        Task names may contain hyphens, so `dep.a-b.outputs.x` names the
+        task `a-b` -- it is not the subtraction a reader of the raw text
+        might see. The rewrite to subscript form is what settles that, and
+        this pins which reading wins.
+        """
+        config = build_task_config(
+            task_name="t", dep_outputs={"a-b": {"bin": "out/app"}}
+        )
+        self.assertEqual(render("{{ dep.a-b.outputs.bin }}", config), "out/app")
+
     def test_a_namespaced_dependency_name_is_one_key(self):
         """
         A dotted task name is the whole key, however many segments it has:

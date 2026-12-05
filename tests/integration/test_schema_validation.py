@@ -161,5 +161,54 @@ class TestPruningAndValidationAgreeOnDeps(SchemaValidationTestCase):
         self.assertNotIn("not found", message)
 
 
+class TestMalformedShapesAreReportedNotCrashed(SchemaValidationTestCase):
+    """
+    The merge and the reachability walk run *before* schema validation, by
+    design: a mistake in a part of the file nobody is invoking stays
+    tolerated (decision 2). The cost is that they read unvalidated dicts,
+    so every level they touch needs to refuse a wrong shape in Tasktree's
+    words rather than fail on a dict operation in Python's.
+
+    Two levels did leak -- a recipe whose root was not a mapping, and a
+    malformed `imports` section -- and both were fixed. This covers every
+    level at once so the next one does not go unnoticed. Raised in the PR
+    #212 review, which asked for exactly this sweep.
+    """
+
+    SHAPES = {
+        "tasks is a list": "tasks: [a, b]\n",
+        "tasks is a scalar": "tasks: nope\n",
+        "a task is a scalar": "tasks:\n  t: nope\n",
+        "deps is a number": "tasks:\n  t:\n    cmd: x\n    deps: 42\n",
+        "a dep entry is a number": "tasks:\n  t:\n    cmd: x\n    deps: [42]\n",
+        "variables is a list": "variables: [a]\ntasks:\n  t:\n    cmd: x\n",
+        "runners is a list": "runners: [a]\ntasks:\n  t:\n    cmd: x\n",
+        "interpreters is a list": "interpreters: [a]\ntasks:\n  t:\n    cmd: x\n",
+        "a runner is a number": (
+            "runners:\n  r: 42\ntasks:\n  t:\n    cmd: x\n    runner: r\n"
+        ),
+        "the recipe root is a list": "- nope\n",
+        "imports is a scalar": "imports: nope\ntasks:\n  t:\n    cmd: x\n",
+        "an import entry is a scalar": (
+            "imports:\n  - nope\ntasks:\n  t:\n    cmd: x\n"
+        ),
+    }
+
+    def test_every_level_refuses_a_wrong_shape_cleanly(self):
+        for label, recipe in self.SHAPES.items():
+            with self.subTest(shape=label):
+                try:
+                    self.parse(recipe, prune_unreachable=True, root_task="t")
+                except ValueError:
+                    continue  # Tasktree's own words: what we want
+                except Exception as e:
+                    self.fail(
+                        f"{label}: raised {type(e).__name__} rather than a "
+                        f"ValueError the user can act on: {e}"
+                    )
+                else:
+                    self.fail(f"{label}: was accepted")
+
+
 if __name__ == "__main__":
     unittest.main()
