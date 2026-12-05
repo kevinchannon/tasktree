@@ -249,6 +249,24 @@ class TestSchemaCopiesAgree(unittest.TestCase):
         """Its location is load-bearing for the editor-integration URL."""
         self.assertTrue((Path(__file__).parents[2] / "schema" / "tasktree-schema.json").exists())
 
+    def test_a_source_or_editable_install_resolves_the_authored_copy(self):
+        """
+        An editable install has no packaged copy -- nothing force-includes
+        one into a source tree -- so the second candidate is what makes
+        `tt` work there. Every test run in this repository depends on that
+        fallback; nothing said so (raised in the PR #212 review, which
+        asked for the editable case to be covered).
+        """
+        from tasktree.recipe_schema import schema_candidates, schema_path
+
+        packaged, authored = schema_candidates()
+        self.assertFalse(
+            packaged.exists(),
+            "a packaged copy in the source tree would shadow the authored one",
+        )
+        self.assertEqual(schema_path(), authored)
+        self.assertTrue(authored.exists())
+
 
 class TestTheCachedSchemaIsNotMutated(unittest.TestCase):
     """
