@@ -749,7 +749,7 @@ class Recipe:
         reachable_tasks: set[str] | KeysView,
         reachable_variables: set[str],
     ) -> None:
-        """Raise ValueError if any reachable variable or runner has a name error, or if any reachable task references a non-existent runner."""
+        """Raise ValueError if any reachable variable, runner or interpreter has a name error, or if any reachable task references a non-existent runner."""
         errors = []
 
         # Check for name errors on reachable variables
@@ -759,8 +759,35 @@ class Recipe:
         reachable_runners = self._collect_reachable_runners(reachable_tasks)
         errors.extend(self._collect_runner_errors(reachable_runners, reachable_tasks))
 
+        errors.extend(self._collect_interpreter_name_errors())
+
         if errors:
             raise ValueError("; ".join(errors))
+
+    def _collect_interpreter_name_errors(self) -> list[str]:
+        """
+        Collect name errors for the interpreters that survived pruning.
+
+        Pruning removes the interpreters nothing references, so whatever is
+        left is reachable -- and on the paths that do not prune
+        (``--list``, ``--show``, ``--tree``) everything is checked, which is
+        what those commands do anyway.
+
+        The merge records these errors for every named section; this was the
+        one section nothing read them back for, so a locally defined
+        interpreter whose name contained a dot -- the spelling reserved for
+        import namespacing -- was accepted.
+
+        Returns:
+        One message per interpreter with an invalid name
+        """
+        if not self._name_errors:
+            return []
+        return [
+            self._name_errors[name]
+            for name in self.interpreters
+            if name in self._name_errors
+        ]
 
 
 def find_recipe_file(start_dir: Path | None = None) -> Path | None:

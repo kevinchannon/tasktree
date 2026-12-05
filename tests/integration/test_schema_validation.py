@@ -20,6 +20,7 @@ class SchemaValidationTestCase(unittest.TestCase):
             return parse_recipe(recipe_path, **kwargs)
 
 
+
 class TestStructuralMistakesAreCaught(SchemaValidationTestCase):
     """
     Mistakes no hand-written check looks for. Each of these parsed happily
@@ -208,6 +209,54 @@ class TestMalformedShapesAreReportedNotCrashed(SchemaValidationTestCase):
                     )
                 else:
                     self.fail(f"{label}: was accepted")
+
+
+class TestDottedLocalNamesAreRefused(SchemaValidationTestCase):
+    """
+    A dot is how an import namespace is spelled, so a locally defined name
+    may not contain one. The merged-tree schema cannot enforce this -- its
+    name patterns are widened precisely so namespaced names validate -- so
+    the merge's own check is the only guard, and it has to cover every
+    named section.
+
+    Tasks, runners and variables were covered. Interpreters were recorded
+    and never reported, so a dotted interpreter name was accepted (PR #212
+    review asked which sections were covered).
+    """
+
+    def test_a_dotted_task_name_is_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            self.parse("tasks:\n  a.b:\n    cmd: x\n")
+        self.assertIn("must not contain dots", str(cm.exception))
+
+    def test_a_dotted_runner_name_is_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            self.parse(
+                "runners:\n  a.b:\n    interpreter: bash\n"
+                "tasks:\n  t:\n    cmd: x\n    runner: a.b\n",
+                prune_unreachable=True,
+                root_task="t",
+            )
+        self.assertIn("must not contain dots", str(cm.exception))
+
+    def test_a_dotted_variable_name_is_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            self.parse(
+                "variables:\n  a.b: v\ntasks:\n  t:\n    cmd: echo {{ var.a.b }}\n",
+                prune_unreachable=True,
+                root_task="t",
+            )
+        self.assertIn("must not contain dots", str(cm.exception))
+
+    def test_a_dotted_interpreter_name_is_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            self.parse(
+                "interpreters:\n  a.b: { cmd: bash }\n"
+                "tasks:\n  t:\n    cmd: x\n    interpreter: { use: a.b }\n",
+                prune_unreachable=True,
+                root_task="t",
+            )
+        self.assertIn("must not contain dots", str(cm.exception))
 
 
 if __name__ == "__main__":

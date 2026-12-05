@@ -1325,6 +1325,29 @@ class TestNameErrorCollection(RawMergeTestCase):
         )
         self.assertEqual(merge_recipe_files(recipe).name_errors, {})
 
+    def test_root_interpreter_with_dots_gets_deferred_error(self):
+        """
+        Interpreters are namespaced on import like runners, so a local name
+        containing a dot collides with that spelling. The merged-tree
+        schema cannot catch it -- its name patterns are widened precisely
+        because dots are how a namespace is written -- so this check is the
+        only guard (PR #212 review asked which sections were covered;
+        interpreters were recorded but never reported).
+        """
+        recipe = self.write(
+            "tt.yaml",
+            "interpreters:\n  bad.name: { cmd: bash }\n"
+            "tasks:\n  t:\n    cmd: x\n",
+        )
+
+        errors = merge_recipe_files(recipe).name_errors
+
+        self.assertIn("bad.name", errors)
+        self.assertIn(
+            "Interpreter name 'bad.name' must not contain dots",
+            errors["bad.name"],
+        )
+
     def test_root_runner_with_dots_gets_deferred_error(self):
         recipe = self.write(
             "tt.yaml",
