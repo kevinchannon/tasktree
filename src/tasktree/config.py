@@ -15,6 +15,7 @@ from tasktree.parser import (
     parse_interpreter_spec,
     runner_from_config,
 )
+from tasktree.recipe_schema import config_runner_validator, schema_error_message
 
 __all__ = [
     "get_user_config_path",
@@ -279,6 +280,8 @@ def parse_config_file(path: Path) -> Optional[Runner]:
             f"Error in config file '{path}': Runner 'default' must be a dictionary"
         )
 
+    _check_runner_definition(runner_config, path)
+
     # Parse the optional interpreter (inline definition only in config files)
     interpreter_value = runner_config.get("interpreter")
     interpreter = None
@@ -298,3 +301,18 @@ def parse_config_file(path: Path) -> Optional[Runner]:
         return runner_from_config("default", runner_config, interpreter=interpreter)
     except ValueError as e:
         raise ConfigError(f"Error in config file '{path}': {e}") from e
+
+
+def _check_runner_definition(runner_config: dict, path: Path) -> None:
+    """
+    Check a config file's runner against the recipe schema.
+
+    Raises:
+        ConfigError: If the definition does not match it
+    """
+    from jsonschema.exceptions import best_match
+
+    document = {"runners": {"default": runner_config}}
+    error = best_match(config_runner_validator().iter_errors(document))
+    if error is not None:
+        raise ConfigError(f"Error in config file: {schema_error_message(error, path)}")

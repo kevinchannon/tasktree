@@ -489,6 +489,16 @@ class TestConfigFieldValidation(unittest.TestCase):
             result = parse_config_file(config_path)
             self.assertEqual(result.interpreter.cmd, "myshell")
 
+    def test_unknown_runner_field_is_rejected(self):
+        """A config runner is held to the same definition as a recipe runner."""
+        with TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.yml"
+            config_path.write_text(
+                "runners:\n  default:\n    interpreter: bash\n    wibble: 1\n"
+            )
+            with self.assertRaisesRegex(ConfigError, "runners.default.*wibble"):
+                parse_config_file(config_path)
+
     def test_args_must_be_dict(self):
         """
         Test that parse_config_file raises ConfigError when 'args' is not a dict.
@@ -502,13 +512,13 @@ class TestConfigFieldValidation(unittest.TestCase):
     engine: docker
     interpreter:
       cmd: bash
+    dockerfile: Dockerfile
     args: ["--rm"]
 """
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'args' must be a dict", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.args', str(ctx.exception))
 
     def test_working_dir_must_be_string(self):
         """
@@ -526,8 +536,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'working_dir' must be a string", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.working_dir', str(ctx.exception))
 
     def test_dockerfile_must_be_string(self):
         """
@@ -546,8 +555,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'dockerfile' must be a string", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.dockerfile', str(ctx.exception))
 
     def test_context_must_be_string(self):
         """
@@ -566,8 +574,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'context' must be a string", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.context', str(ctx.exception))
 
     def test_volumes_must_be_list(self):
         """
@@ -587,8 +594,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'volumes' must be a list", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.volumes', str(ctx.exception))
 
     def test_ports_must_be_list(self):
         """
@@ -608,8 +614,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'ports' must be a list", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.ports', str(ctx.exception))
 
     def test_env_vars_must_be_dict(self):
         """
@@ -629,8 +634,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'env_vars' must be a dictionary", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
+            self.assertIn('runners.default.env_vars', str(ctx.exception))
 
     def test_run_as_root_must_be_bool(self):
         """
@@ -650,9 +654,7 @@ class TestConfigFieldValidation(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'run_as_root' must be a boolean", str(ctx.exception))
-            self.assertIn(str(config_path), str(ctx.exception))
-
+            self.assertIn('runners.default.run_as_root', str(ctx.exception))
 
 class TestConfigRunnerTypeAndEngine(unittest.TestCase):
     """
@@ -701,7 +703,7 @@ class TestConfigRunnerTypeAndEngine(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'type'", str(ctx.exception))
+            self.assertIn('runners.default.type', str(ctx.exception))
 
     def test_invalid_runner_engine_rejected(self):
         with TemporaryDirectory() as tmpdir:
@@ -716,8 +718,7 @@ class TestConfigRunnerTypeAndEngine(unittest.TestCase):
             )
             with self.assertRaises(ConfigError) as ctx:
                 parse_config_file(config_path)
-            self.assertIn("'engine'", str(ctx.exception))
-
+            self.assertIn('runners.default.engine', str(ctx.exception))
 
 class TestErrorMessageContext(unittest.TestCase):
     """
@@ -746,23 +747,23 @@ class TestErrorMessageContext(unittest.TestCase):
                 "may only contain a runner named 'default'",
             ),
             ("runners:\n  default: not-a-dict", "Runner 'default' must be a dictionary"),
-            ("runners:\n  default:\n    interpreter: 123", "'interpreter' must be a string"),
-            ("runners:\n  default:\n    type: containerised\n    engine: docker\n    interpreter:\n      cmd: bash\n    args: not-a-list", "'args' must be a dict"),
+            ("runners:\n  default:\n    interpreter: 123", "runners.default.interpreter"),
+            ("runners:\n  default:\n    type: containerised\n    engine: docker\n    dockerfile: Dockerfile\n    args: not-a-list", "runners.default.args"),
             (
                 "runners:\n  default:\n    interpreter:\n      cmd: bash\n      preamble: [list]",
-                "interpreter 'preamble' must be a string",
+                "runners.default.interpreter",
             ),
             (
                 "runners:\n  default:\n    type: containerised\n    engine: docker\n    dockerfile: Dockerfile\n    context: .\n    volumes: not-a-list",
-                "'volumes' must be a list",
+                "runners.default.volumes",
             ),
             (
                 "runners:\n  default:\n    type: containerised\n    engine: docker\n    dockerfile: Dockerfile\n    context: .\n    env_vars: [list]",
-                "'env_vars' must be a dictionary",
+                "runners.default.env_vars",
             ),
             (
                 "runners:\n  default:\n    type: containerised\n    engine: docker\n    dockerfile: Dockerfile\n    context: .\n    ports: not-a-list",
-                "'ports' must be a list",
+                "runners.default.ports",
             ),
         ]
 

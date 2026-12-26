@@ -148,6 +148,27 @@ def merged_tree_validator() -> Any:
     return jsonschema.Draft7Validator(merged_tree_schema(load_file_schema()))
 
 
+@lru_cache(maxsize=1)
+def config_runner_validator() -> Any:
+    """
+    The validator for the default runner a machine config file declares.
+
+    A config file is not a recipe, but the runner in it is a runner, so it is
+    held to the same definition. The wrapper keeps error locations spelled as
+    the file spells them ('runners.default.volumes').
+    """
+    import jsonschema
+
+    return jsonschema.Draft7Validator(
+        {
+            "properties": {
+                "runners": {"properties": {"default": {"$ref": "#/$defs/runnerDef"}}}
+            },
+            "$defs": load_file_schema()["$defs"],
+        }
+    )
+
+
 def schema_error_message(error: "ValidationError", recipe_path: Path) -> str:
     """
     Render a schema validation failure as something a recipe author can act on.
