@@ -327,12 +327,14 @@ class TestInterpreterReferencesCount(HashSensitivityTestCase):
     """
 
     def recipe_with_named_interpreter(self) -> str:
+        # cmd.exe does not expand $NAME, so the command is spelled per shell.
+        tag = "%BUILD_TAG%" if platform.system() == "Windows" else "$BUILD_TAG"
         return (
             "interpreters:\n  sh:\n"
             + interpreter_yaml("    ", preamble="BUILD_TAG={{ env.TT_TAG }}")
             + "tasks:\n  build:\n    inputs: [src.txt]\n    outputs: [out.txt]\n"
             "    interpreter: sh\n"
-            "    cmd: echo $BUILD_TAG > out.txt\n"
+            f"    cmd: echo {tag} > out.txt\n"
         )
 
     def test_env_referenced_by_a_named_interpreter_preamble_reruns(self):
