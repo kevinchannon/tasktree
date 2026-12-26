@@ -332,5 +332,45 @@ class TestFileDescription(ListTestCase):
         )
 
 
+class TestNameSharedByTaskAndImport(ListTestCase):
+    """
+    Test a name that is both a task and an import label.
+    """
+
+    FILES = {
+        "tasktree.yaml": """
+imports:
+  - file: foo.yaml
+    as: foo
+tasks:
+  foo:
+    cmd: echo ran > ran.txt
+""",
+        "foo.yaml": "tasks:\n  x:\n    cmd: echo x\n",
+    }
+
+    def test_the_task_runs(self):
+        result = self.tt("foo")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertTrue(Path("ran.txt").exists())
+
+
+class TestDescriptionWithMarkup(ListTestCase):
+    """
+    Test that an import's description is not read as Rich markup.
+    """
+
+    FILES = {
+        "tasktree.yaml": "imports:\n  - file: foo.yaml\n    as: foo\n",
+        "foo.yaml": 'description: "[red]hot[/red]"\ntasks:\n  x:\n    cmd: echo x\n',
+    }
+
+    def test_brackets_are_printed_as_written(self):
+        result = self.tt("-l")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertIn("[red]hot[/red]", result.stdout)
+
 if __name__ == "__main__":
     unittest.main()
