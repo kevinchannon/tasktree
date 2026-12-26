@@ -713,17 +713,8 @@ class Recipe:
         names = [name for name in task_names if name in self.tasks]
         raw_tasks = self._original_yaml_data.get("tasks") or {}
         printed = [raw_tasks[name].get(f) for name in names for f in fields]
-        variables = self.raw_variables
-        if self.schema_problem():
-            # An eval: is a shell command, and a recipe that is not even the
-            # right shape does not get to run one
-            variables = {
-                name: value
-                for name, value in variables.items()
-                if not _is_eval_reference(value)
-            }
         self.evaluated_variables = _evaluate_variable_subset(
-            variables,
+            self.raw_variables,
             collect_template_refs(printed)["var"],
             self.recipe_path,
             self._original_yaml_data,
@@ -2285,9 +2276,9 @@ def _schema_validate(merged_data: dict, recipe_path: Path) -> None:
     Runs on the pruned tree, so defects in tasks this invocation never
     reaches stay tolerated, and before anything is built from it: the
     construction code reads fields the schema has just guaranteed, which is
-    what lets the hand-written shape checks retire (slice 8). Variables are
-    evaluated later still, so no 'eval:' command runs on the strength of a
-    structurally broken recipe.
+    what lets the hand-written shape checks retire (slice 8). When a task is
+    run, variables are evaluated later still, so no 'eval:' command runs on
+    the strength of a structurally broken recipe.
 
     Raises:
     ValueError: If the merged tree does not match the schema

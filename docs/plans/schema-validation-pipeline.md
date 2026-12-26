@@ -26,7 +26,8 @@ JSON schema as the structural validator:
    (errors: a reachable task has a non-existent dependency).
 4. Prune runners and interpreters no reachable task references.
 5. **Schema-validate the pruned merged tree.** Before anything is evaluated,
-   so an `eval:` variable in a structurally invalid recipe never runs.
+   so running a task never runs an `eval:` variable in a structurally invalid
+   recipe.
 6. Evaluate the variables the surviving tasks require, lazily.
 7. Render runners and interpreters — once, before any task.
 8. Render and execute tasks one by one in dependency order; a task's patterns
@@ -65,8 +66,9 @@ mid-implementation; if one proves untenable, stop and raise it.
    then dropped, including a `default:` runner nothing falls back on.
    `--list`, `--show` and `--tree` print rather than vet: the schema does not
    fail them unless the recipe cannot be built, and it is then what explains
-   why. A recipe it rejects runs no `eval:` for them, so step 5's guarantee
-   holds.
+   why. They
+   evaluate what they print, `eval:` included, whether or not the recipe
+   matches it.
 3. **The merged-tree schema is generated on the fly** from the user-facing file
    schema: load the JSON, rewrite the name-key patterns (`^[^.]+$` →
    `^[^.]+(\.[^.]+)*$` and the `^(?!default$)…` variants likewise), and

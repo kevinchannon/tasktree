@@ -56,6 +56,14 @@ class TestInvalidRecipesStillPrint(DisplayTestCase):
     def test_description_that_is_not_a_string(self):
         self.assert_prints("tasks:\n  main:\n    desc: [1]\n    cmd: x\n")
 
+    def test_eval_variables_are_still_filled_in(self):
+        document = (
+            "variables:\n  v: { eval: 'echo filled' }\n"
+            "tasks:\n  main:\n    desc: '{{ var.v }}'\n    wibble: 1\n"
+            "    cmd: x\n"
+        )
+        self.assertIn("filled", self.invoke(document, "--list").output)
+
     def test_variables_that_are_not_a_mapping(self):
         self.assert_prints("variables: [1]\n" + MAIN)
 
