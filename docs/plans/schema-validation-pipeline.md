@@ -235,6 +235,24 @@ should move into it rather than be duplicated.
 - **A bad `self.*` reference in a command is reported when the task renders**,
   not when the execution order is resolved, so earlier tasks in the order run
   first.
+- **On the first run after upgrading, saved state for tasks outside that run is
+  dropped** when it was written by an older version, so each of those tasks
+  re-runs once.
+- **Some templates that reached the shell or matched nothing are now errors:**
+  an input or output pattern naming an unset environment variable or holding
+  other `{{ }}` text, `{{ var.* }}` in an interpreter defined in the
+  `interpreters` section
+  ([#226](https://github.com/kevinchannon/tasktree/issues/226)), and
+  `{{ arg.* }}` in a runner or interpreter definition.
+- **`--list`, `--show` and `--tree` print what they cannot evaluate** as
+  written, in red, instead of failing, and do not fail on a schema error.
+- **A variable whose value holds other braces**, such as a Go template passed
+  to `docker --format`, now works in a command.
+- **`parse_arg_spec`, part of the public API, no longer checks the shape of a
+  spec.** The schema does that for recipes. A caller passing its own dict may
+  have an unknown key ignored, or get an `AttributeError` where it used to get
+  a `ValueError`.
+- **`jsonschema` is now a runtime dependency.**
 
 ## 5. Remaining work
 
@@ -279,7 +297,8 @@ so the source is bigger than before.
 **Deliberately not done, with reasons on record:** wrapping the cached
 schema in `MappingProxyType` (a test already pins that nothing mutates it);
 benchmarking schema validation on large recipes; honouring a host runner's
-`working_dir`, which is currently ignored outright.
+`working_dir`, which is currently ignored outright
+([#237](https://github.com/kevinchannon/tasktree/issues/237)).
 
 **A fair point not acted on: the silent fallbacks are not traceable.**
 `render_output` in `graph.py` and `_render` in `get_implicit_inputs` both
