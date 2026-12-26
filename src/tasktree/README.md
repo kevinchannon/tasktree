@@ -2184,6 +2184,37 @@ tasks:
 
 Imported tasks are namespaced and can be referenced as dependencies. Each imported file is self-contained—it cannot depend on tasks in the importing file.
 
+### Listing Imported Tasks
+
+`tt --list` does not expand imports. Each import gets one row, above your own tasks:
+
+```
+$ tt --list
+  build     Compile and package
+  deploy    deploy-related tasks
+  test      Run the tests
+```
+
+Here `test` is a task in this file, while `build` and `deploy` are import labels. Give a label to list what is inside it, joining nested labels with dots:
+
+```bash
+tt --list build          # tasks in the file imported as 'build'
+tt --list build.docker   # tasks in the file that one imports as 'docker'
+```
+
+A label's row reads `<label>-related tasks` unless the imported file has a top-level `description`:
+
+```yaml
+# build/tasks.yml
+description: Compile and package
+
+tasks:
+  compile:
+    cmd: make
+```
+
+The description is printed as written; `{{ ... }}` expressions in it are not substituted. An import with no public tasks anywhere beneath it is left out.
+
 ### Runner Overrides with Imports
 
 You can override the runner for all non-pinned tasks in an imported file using the `run_in` option:
