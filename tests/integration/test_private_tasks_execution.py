@@ -170,6 +170,10 @@ class TestPrivateTasksExecution(unittest.TestCase):
                 # Private task should NOT appear
                 self.assertNotIn("base.helper", output)
 
+                listing = self.runner.invoke(app, ["-l", "base"], env=self.env)
+                self.assertIn("base.main", listing.stdout)
+                self.assertNotIn("base.helper", listing.stdout)
+
                 # But private task can still be executed
                 result = self.runner.invoke(app, ["base.helper"], env=self.env)
                 self.assertEqual(result.exit_code, 0)

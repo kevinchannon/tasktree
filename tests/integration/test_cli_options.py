@@ -532,6 +532,16 @@ class TestListOptionWithImports(unittest.TestCase):
                 self.assertIn("Build the project", output)
                 self.assertIn("Run tests", output)
 
+                result = self.runner.invoke(app, ["-l", "common"], env=self.env)
+                output = strip_ansi_codes(result.stdout)
+                self.assertIn("common.prepare", output)
+                self.assertIn("common.base-related tasks", output)
+
+                result = self.runner.invoke(app, ["-l", "common.base"], env=self.env)
+                output = strip_ansi_codes(result.stdout)
+                self.assertIn("common.base.setup", output)
+                self.assertIn("common.base.configure", output)
+
             finally:
                 os.chdir(original_cwd)
 
