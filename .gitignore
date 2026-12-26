@@ -164,3 +164,8 @@ requirements/*
 
 .claude/settings.local.json
 
+# A wheel build force-includes the authored schema here. If a copy is ever
+# left behind in a source tree it would win over schema/tasktree-schema.json,
+# which recipe_schema.schema_candidates checks second, and recipes would be
+# validated against whatever that stale copy said.
+src/tasktree/schema/

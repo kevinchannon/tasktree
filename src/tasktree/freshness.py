@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 
 class FreshnessProbe(ABC):
@@ -60,12 +60,30 @@ class HostProbe(FreshnessProbe):
         result: dict[str, dict[str, float]] = {}
         for pattern in patterns:
             matches: dict[str, float] = {}
-            for match in self._base_dir.glob(pattern):
+            for match in self._glob(pattern):
                 if match.is_file():
-                    rel_path = match.relative_to(self._base_dir).as_posix()
-                    matches[rel_path] = match.stat().st_mtime
+                    matches[self._key(match)] = match.stat().st_mtime
             result[pattern] = matches
         return result
+
+    def _glob(self, pattern: str) -> Iterable[Path]:
+        path = Path(pattern)
+        if not path.is_absolute():
+            return self._base_dir.glob(pattern)
+
+        # pathlib refuses an absolute pattern. Search from its literal prefix
+        # and no higher: listing the parents would miss a Windows short name
+        # and needs permission to read each of them.
+        parts = path.parts
+        wild = next((i for i, part in enumerate(parts) if set("*?[") & set(part)), None)
+        if wild is None:
+            return [path]
+        return Path(*parts[:wild]).glob(Path(*parts[wild:]).as_posix())
+
+    def _key(self, match: Path) -> str:
+        if match.is_relative_to(self._base_dir):
+            match = match.relative_to(self._base_dir)
+        return match.as_posix()
 
 
 class RunnerProbe(FreshnessProbe):

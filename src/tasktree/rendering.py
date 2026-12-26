@@ -10,15 +10,20 @@ messages. Users should never see a raw Jinja2 traceback.
 """
 
 import re
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from jinja2 import (
-    Environment,
     StrictUndefined,
     TemplateError,
     TemplateSyntaxError,
     UndefinedError,
 )
+from jinja2.exceptions import SecurityError
+from jinja2.sandbox import SandboxedEnvironment
+
+from tasktree.template_refs import collect_template_refs
+from tasktree.template_spans import sub_expressions, sub_in_code
 
 
 def _finalize(value: Any) -> Any:
@@ -33,9 +38,25 @@ def _finalize(value: Any) -> Any:
     return value
 
 
-def _build_environment() -> Environment:
-    """Create the Jinja2 environment used for all task rendering."""
-    return Environment(
+def _build_environment() -> SandboxedEnvironment:
+    """
+    Create the Jinja2 environment used for all task rendering.
+
+    Sandboxed: rendering happens inside the tt process, on the host, before
+    any container is launched, so a template that could reach Python's
+    object graph would be running code with tt's own privileges -- from an
+    imported recipe too, and for a task whose command would have run in a
+    container. The runner-field prefix check cannot cover this, since a
+    payload like ``{{ ''.__class__.__mro__ }}`` names no prefix for it to
+    match.
+
+    It bounds reach, not resources: ``{{ 'a' * 10**10 }}`` is still a
+    template this will happily try to render, so the sandbox is not a
+    denial-of-service boundary. A recipe that can make tt render arbitrary
+    text can make it allocate, and an imported recipe is as able to do that
+    as the root one.
+    """
+    return SandboxedEnvironment(
         undefined=StrictUndefined,
         finalize=_finalize,
         autoescape=False,
@@ -50,33 +71,37 @@ _ENVIRONMENT = _build_environment()
 # non-reserved name before rendering. This rewrite is confined to this module;
 # the rest of Tasktree (and the config object) keeps the logical name ``self``.
 _RESERVED_ALIAS = "this"
-_TEMPLATE_BLOCK = re.compile(r"\{\{.*?}}", re.DOTALL)
-_SELF_NAMESPACE = re.compile(r"\bself\.")
+# The lookbehind, not \b: \b matches after a dot, so `{{ arg.self.x }}`
+# had its middle segment rewritten and became `arg.this.x`, which resolves
+# to nothing. A prefix only counts at the start of a path.
+_SELF_NAMESPACE = re.compile(r"(?<![\w.])self\.")
 
 # Dependency task names may be namespaced with dots (e.g. ``build.compile``),
 # which Jinja2 cannot dot-access. Rewrite ``dep.<name>.outputs.<output>`` to
 # subscript form ``dep["<name>"].outputs.<output>`` so the full dotted name is
 # treated as a single key. This also covers simple (un-namespaced) names.
+# Anchored the same way, for the same reason. A path merely passing through
+# a segment called `dep` kept working only because Jinja resolves subscript
+# and attribute access alike, so the rewritten text happened to mean the
+# same thing -- not something to rely on.
 _DEP_OUTPUT = re.compile(
-    r"\bdep\.([a-zA-Z_][a-zA-Z0-9_.-]*)\.outputs\.([a-zA-Z_][a-zA-Z0-9_]*)"
+    r"(?<![\w.])dep\.([a-zA-Z_][a-zA-Z0-9_.-]*)\.outputs\.([a-zA-Z_][a-zA-Z0-9_]*)"
 )
-
-
-def _translate_block(block: str) -> str:
-    """Apply all reserved-syntax rewrites within a single ``{{ ... }}`` block."""
-    block = _SELF_NAMESPACE.sub(f"{_RESERVED_ALIAS}.", block)
-    block = _DEP_OUTPUT.sub(r'dep["\1"].outputs.\2', block)
-    return block
 
 
 def _translate_reserved(text: str) -> str:
     """
     Rewrite recipe-facing syntax into valid Jinja2.
 
-    Only ``{{ ... }}`` expression blocks are rewritten, so literal text elsewhere
-    in a command is left untouched.
+    Only what Jinja will evaluate is rewritten, so a string literal that
+    happens to contain ``self.`` or ``dep.`` -- and anything inside a
+    ``{% raw %}`` block -- reaches the renderer as the author wrote it.
+    Rewriting whole blocks as text used to turn ``{{ "note: self.value" }}``
+    into ``note: this.value``, and a literal naming a dependency output into
+    a template that would not parse at all.
     """
-    return _TEMPLATE_BLOCK.sub(lambda m: _translate_block(m.group(0)), text)
+    text = sub_in_code(_SELF_NAMESPACE, f"{_RESERVED_ALIAS}.", text)
+    return sub_in_code(_DEP_OUTPUT, r'dep["\1"].outputs.\2', text)
 
 
 def _alias_reserved(context: dict[str, Any]) -> dict[str, Any]:
@@ -117,6 +142,11 @@ def render(text: str, context: dict[str, Any], task_name: str | None = None) -> 
         raise ValueError(
             f"Undefined variable{where}: {_clean_message(str(e))}"
         ) from e
+    except SecurityError as e:
+        raise ValueError(
+            f"Template{where} is not permitted to access Python internals: "
+            f"{_clean_message(str(e))}"
+        ) from e
     except TemplateSyntaxError as e:
         raise ValueError(
             f"Malformed template{where} (line {e.lineno}): {_clean_message(e.message or str(e))}"
@@ -125,6 +155,49 @@ def render(text: str, context: dict[str, Any], task_name: str | None = None) -> 
         raise ValueError(
             f"Template error{where}: {_clean_message(str(e))}"
         ) from e
+
+
+def map_strings(value: Any, fill: Callable[[str], str]) -> Any:
+    """Apply ``fill`` to the strings of a field, whatever shape it has."""
+    if isinstance(value, str):
+        return fill(value)
+    if isinstance(value, list):
+        return [map_strings(item, fill) for item in value]
+    if isinstance(value, dict):
+        return {k: map_strings(v, fill) for k, v in value.items()}
+    return value
+
+
+_EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+
+
+def render_variables(text: str, variables: Mapping[str, Any]) -> str:
+    """
+    Fill in the expressions that need only variables, for display.
+
+    Anything else is left as written: it depends on a run that isn't
+    happening. A whole-template render cannot do that, because an undefined
+    name anywhere fails all of it.
+
+    Args:
+    text: Template text
+    variables: The ``var`` namespace, as built for a task's context
+
+    Returns:
+    The text with each expression it could evaluate replaced by its value
+    """
+
+    def fill(match: re.Match) -> str:
+        expression = match.group(0)
+        if not collect_template_refs(expression)["var"]:
+            return expression
+        try:
+            return render(expression, {"var": variables})
+        except Exception:
+            # Displaying a task must not fail on what running it would report
+            return expression
+
+    return sub_expressions(_EXPRESSION, fill, text)
 
 
 def _clean_message(message: str) -> str:

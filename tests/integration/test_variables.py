@@ -718,6 +718,73 @@ class TestVariablesIntegration(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
+class TestReadVariablesAreDecodedAsUtf8(unittest.TestCase):
+    """
+    A `read:` variable decodes a file the user wrote. The evaluation said
+    utf-8; the scan that looks for variable references *inside* that file
+    did not, so it used the platform default -- cp1252 on Windows. A file
+    that read fine on Linux could therefore fail during reference discovery
+    on Windows, before its value was ever used.
+
+    Raised in the PR #212 review. On a UTF-8 machine this passes either
+    way; the Windows CI leg is where it earns its place.
+    """
+
+    def test_a_file_with_non_ascii_content_is_read(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            original_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                (root / "note.txt").write_text(
+                    "naïve £ measurements — 20°C\n", encoding="utf-8"
+                )
+                (root / "tasktree.yaml").write_text(
+                    "variables:\n  note: { read: note.txt }\n"
+                    "tasks:\n  show:\n"
+                    "    outputs: [out.txt]\n"
+                    "    cmd: echo {{ var.note }} > out.txt\n",
+                    encoding="utf-8",
+                )
+
+                result = CliRunner().invoke(app, ["show"], env={"NO_COLOR": "1"})
+
+                self.assertEqual(result.exit_code, 0, result.stdout)
+                written = (root / "out.txt").read_text(encoding="utf-8")
+                self.assertIn("naïve", written)
+                self.assertIn("20°C", written)
+            finally:
+                os.chdir(original_cwd)
+
+    def test_a_reference_inside_such_a_file_is_still_found(self):
+        """The discovery scan is the path that lacked the encoding."""
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            original_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                (root / "note.txt").write_text(
+                    "naïve: {{ var.who }}\n", encoding="utf-8"
+                )
+                (root / "tasktree.yaml").write_text(
+                    "variables:\n"
+                    "  who: wholly\n"
+                    "  note: { read: note.txt }\n"
+                    "tasks:\n  show:\n"
+                    "    outputs: [out.txt]\n"
+                    "    cmd: echo {{ var.note }} > out.txt\n",
+                    encoding="utf-8",
+                )
+
+                result = CliRunner().invoke(app, ["show"], env={"NO_COLOR": "1"})
+
+                self.assertEqual(result.exit_code, 0, result.stdout)
+                self.assertIn(
+                    "wholly", (root / "out.txt").read_text(encoding="utf-8")
+                )
+            finally:
+                os.chdir(original_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -62,20 +62,6 @@ class TestDockerArgs(unittest.TestCase):
 class TestParseDockerArgs(unittest.TestCase):
     """Tests for the parse_docker_args function (item-type validation)."""
 
-    def test_non_string_build_item_raises_value_error(self):
-        """Test that a non-string item in args.build raises ValueError."""
-        with self.assertRaises(ValueError) as cm:
-            parse_docker_args({"build": [123]}, "test-runner")
-        self.assertIn("args.build[0]", str(cm.exception))
-        self.assertIn("must be a string", str(cm.exception))
-
-    def test_non_string_run_item_raises_value_error(self):
-        """Test that a non-string item in args.run raises ValueError."""
-        with self.assertRaises(ValueError) as cm:
-            parse_docker_args({"run": [None]}, "test-runner")
-        self.assertIn("args.run[0]", str(cm.exception))
-        self.assertIn("must be a string", str(cm.exception))
-
     def test_valid_string_items_pass(self):
         """Test that valid string items are accepted."""
         args = parse_docker_args({"build": ["--no-cache"], "run": ["--rm"]}, "test-runner")

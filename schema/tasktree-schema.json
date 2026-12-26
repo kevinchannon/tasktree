@@ -78,12 +78,8 @@
               "description": "Simple string value"
             },
             {
-              "type": "integer",
-              "description": "Integer value"
-            },
-            {
               "type": "number",
-              "description": "Floating-point number value"
+              "description": "Numeric value (integer or floating-point)"
             },
             {
               "type": "boolean",
@@ -99,11 +95,7 @@
                   "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
                 },
                 "default": {
-                  "oneOf": [
-                    {"type": "string"},
-                    {"type": "number"},
-                    {"type": "boolean"}
-                  ],
+                  "type": "string",
                   "description": "Value to use if the environment variable is not defined"
                 }
               },
@@ -265,6 +257,7 @@
                   {
                     "type": "object",
                     "description": "Argument with configuration (single key: argument name, value: config object)",
+                    "propertyNames": {"minLength": 1},
                     "minProperties": 1,
                     "maxProperties": 1,
                     "additionalProperties": {
@@ -307,14 +300,23 @@
             "runner": {
               "description": "Runner to use for this task (overrides default): the name of a runner from the 'runners' section, or an inline runner definition",
               "oneOf": [
-                { "type": "string" },
-                { "$ref": "#/$defs/runnerDef" }
+                {
+                  "type": "string",
+                  "description": "The name of a runner defined in the 'runners' section"
+                },
+                {
+                  "$ref": "#/$defs/runnerDef",
+                  "description": "An inline runner definition (a host runner, or 'type: containerised' with an 'engine', or 'type: nix')"
+                }
               ]
             },
             "interpreter": {
               "description": "Interpreter used to run this task's command (overrides the runner's interpreter): the name of an interpreter from the top-level 'interpreters' section, an inline definition ({cmd, ext?, preamble?}), or a reference ({use: name})",
               "oneOf": [
-                { "type": "string" },
+                {
+                  "type": "string",
+                  "description": "The name of an interpreter from the top-level 'interpreters' section"
+                },
                 {
                   "type": "object",
                   "description": "Reference to an interpreter from the top-level 'interpreters' section",
@@ -324,7 +326,10 @@
                   "required": ["use"],
                   "additionalProperties": false
                 },
-                { "$ref": "#/$defs/interpreterDef" }
+                {
+                  "$ref": "#/$defs/interpreterDef",
+                  "description": "An inline interpreter definition ({cmd, ext?, preamble?})"
+                }
               ]
             },
             "pin_runner": {

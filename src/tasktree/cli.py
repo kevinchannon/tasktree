@@ -199,7 +199,9 @@ def main(
             task_output=task_output,
         )
     else:
-        recipe = get_recipe(logger, tasks_file)
+        recipe = get_recipe(
+            logger, tasks_file, prune_unreachable=True, for_display=True
+        )
         if recipe is None:
             logger.error(
                 "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",

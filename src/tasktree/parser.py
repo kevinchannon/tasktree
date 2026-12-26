@@ -11,32 +11,31 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from collections.abc import KeysView
-from typing import Any, Optional
+from collections.abc import Callable, KeysView
+from typing import Any, Iterable, Optional
 
+import click
 import typer
-import yaml
 
 from tasktree.logging import Logger
 from tasktree.types import get_click_type
 from tasktree.process_runner import TaskOutputTypes
 from tasktree.interpreter import Interpreter, InterpreterError
+from tasktree.raw_merge import (
+    CircularImportError,
+    MergedRecipe,
+    collect_reachable_task_names,
+    merge_recipe_files,
+    prune_unreferenced_interpreters,
+    prune_unreferenced_runners,
+)
+from tasktree.rendering import map_strings, render_variables
+from tasktree.template_refs import TEMPLATE_PREFIXES, collect_template_refs
+from tasktree.template_spans import sub_expressions
 
-
-# Regex patterns for variable references
-# Pattern for rewriting variable references (captures groups for substitution)
-VAR_REFERENCE_REWRITE_PATTERN = re.compile(r"(\{\{\s*var\.)([^\s}]+)(\s*}})")
 
 # Pattern for extracting variable names from references (single capture group)
 VAR_REFERENCE_EXTRACT_PATTERN = re.compile(r"\{\{\s*var\s*\.\s*([^\s}]+)\s*}}")
-
-
-class CircularImportError(Exception):
-    """
-    Raised when a circular import is detected.
-    """
-
-    pass
 
 
 def platform_default_interpreter() -> Interpreter:
@@ -82,23 +81,9 @@ class DockerArgs:
     run: list[str] = field(default_factory=list)  # Arguments for 'docker run'
 
 
-@dataclass
-class ParsedFileResult:
-    """
-    Result of parsing a single YAML file, including tasks, runners, and raw variables.
-    """
-
-    tasks: dict[str, Any] = field(default_factory=dict)
-    runners: dict[str, Any] = field(default_factory=dict)
-    raw_variables: dict[str, Any] = field(default_factory=dict)
-    name_errors: dict[str, str] = field(default_factory=dict)
-
-
 CONTAINERISED_RUNNER_TYPE = "containerised"
 DOCKER_RUNNER_ENGINE = "docker"
 NIX_RUNNER_TYPE = "nix"
-VALID_RUNNER_TYPES = {CONTAINERISED_RUNNER_TYPE, NIX_RUNNER_TYPE}
-VALID_RUNNER_ENGINES = {DOCKER_RUNNER_ENGINE}
 
 
 @dataclass
@@ -285,17 +270,7 @@ class Task:
         for idx, output in enumerate(self.outputs):
             if isinstance(output, dict):
                 # Named output: validate and store
-                if len(output) != 1:
-                    raise ValueError(
-                        f"Task '{self.name}': Named output at index {idx} must have exactly one key-value pair, got {len(output)}: {output}"
-                    )
-
                 name, path = next(iter(output.items()))
-
-                if not isinstance(path, str):
-                    raise ValueError(
-                        f"Task '{self.name}': Named output '{name}' must have a string path, got {type(path).__name__}: {path}"
-                    )
 
                 if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name):
                     raise ValueError(
@@ -310,14 +285,10 @@ class Task:
 
                 self._output_map[name] = path
                 self._indexed_outputs.append(path)
-            elif isinstance(output, str):
-                # Anonymous output: just store
+            else:
+                # Anonymous output
                 self._anonymous_outputs.append(output)
                 self._indexed_outputs.append(output)
-            else:
-                raise ValueError(
-                    f"Task '{self.name}': Output at index {idx} must be a string or dict, got {type(output).__name__}: {output}"
-                )
 
         # Build input maps for efficient lookup
         self._input_map = {}
@@ -327,17 +298,7 @@ class Task:
         for idx, input_item in enumerate(self.inputs):
             if isinstance(input_item, dict):
                 # Named input: validate and store
-                if len(input_item) != 1:
-                    raise ValueError(
-                        f"Task '{self.name}': Named input at index {idx} must have exactly one key-value pair, got {len(input_item)}: {input_item}"
-                    )
-
                 name, path = next(iter(input_item.items()))
-
-                if not isinstance(path, str):
-                    raise ValueError(
-                        f"Task '{self.name}': Named input '{name}' must have a string path, got {type(path).__name__}: {path}"
-                    )
 
                 if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name):
                     raise ValueError(
@@ -352,14 +313,10 @@ class Task:
 
                 self._input_map[name] = path
                 self._indexed_inputs.append(path)
-            elif isinstance(input_item, str):
-                # Anonymous input: just store
+            else:
+                # Anonymous input
                 self._anonymous_inputs.append(input_item)
                 self._indexed_inputs.append(input_item)
-            else:
-                raise ValueError(
-                    f"Task '{self.name}': Input at index {idx} must be a string or dict, got {type(input_item).__name__}: {input_item}"
-                )
 
 
 @dataclass
@@ -427,6 +384,8 @@ class ArgSpec:
     min_val: Minimum value for numeric arguments (None if not specified)
     max_val: Maximum value for numeric arguments (None if not specified)
     choices: List of valid choices for the argument (None if not specified)
+    default_error: Why the default could not be rendered, if it could not.
+    'default' then holds it as written, and must be taken with usable_default
     """
 
     name: str
@@ -436,6 +395,20 @@ class ArgSpec:
     min_val: int | float | None = None
     max_val: int | float | None = None
     choices: list[Any] | None = None
+    default_error: str | None = None
+
+    def usable_default(self) -> str | None:
+        """
+        The default, for a caller about to give the argument that value.
+
+        Raises:
+        ValueError: If the default could not be rendered
+        """
+        if self.default_error is not None:
+            raise ValueError(
+                f"Default for argument '{self.name}': {self.default_error}"
+            )
+        return self.default
 
 
 @dataclass
@@ -471,6 +444,89 @@ class Recipe:
     _name_errors: dict[str, str] = field(
         default_factory=dict
     )  # Deferred name validation errors (checked when items are reachable)
+    override_runners: frozenset[str] = frozenset()
+    # Runner names the CLI selected (--runner). Nothing in the recipe
+    # references them, so variable reachability has to be told.
+    defined_task_names: frozenset[str] = frozenset()
+    # Every task name in the merged recipe, captured before any pruning.
+    # State pruning uses this to tell a deleted task's stale entry from
+    # the entry of a task that simply wasn't part of this run.
+
+    def referenced_values(
+        self,
+        task_name: str,
+        runner_name: str = "",
+        interpreter: Interpreter | None = None,
+    ) -> dict[str, str]:
+        """
+        The resolved values behind a task's ``var.*`` and ``env.*`` references.
+
+        These go into the task hash (see the schema validation plan,
+        decision 5), so that a task re-runs when a value it depends on
+        changes, however that value was produced -- a literal edit, a
+        different ``eval:`` result, a changed environment variable. Only
+        *referenced* names count: an unrelated variable or environment
+        change must not re-run anything.
+
+        References are read from the raw merged tree rather than the built
+        Task, because variable references are substituted out of the Task at
+        parse time, and taken transitively, since one variable's definition
+        may reference another.
+
+        The runner the task resolves to is included: its fields are part of
+        how the task runs, so an env var referenced by a preamble or a
+        working_dir counts like one in the command. So is the interpreter,
+        for the same reason -- and it comes in as the resolved object rather
+        than a name, because the name is not the whole story: an interpreter
+        may be the task's, the runner's, the section default or the
+        platform's, and only the object is the same whichever. Its raw
+        subtree would not do either, since a *named* interpreter's
+        definition lives in the 'interpreters' section, which neither the
+        task's nor the runner's subtree reaches. Left out, a preamble such
+        as ``export TAG={{ env.TT_TAG }}`` never reached the hash: the
+        value changed, the task was declared up to date, and its output
+        kept the tag from the first run.
+
+        Args:
+        task_name: Name of the task, as it appears in the merged tree
+        runner_name: Name of the runner the task resolves to, if any
+        interpreter: The interpreter the task resolves to, if known
+
+        Returns:
+        Mapping of qualified reference ('var.x', 'env.HOME') to its value,
+        omitting names that resolve to nothing (an unset environment
+        variable is absent here, so setting it later changes the hash)
+        """
+        from tasktree.template_refs import collect_template_refs, expand_variable_refs
+
+        raw_task = (self._original_yaml_data.get("tasks") or {}).get(task_name)
+        if raw_task is None:
+            return {}
+
+        subtrees: list[Any] = [raw_task]
+        raw_runner = (self._original_yaml_data.get("runners") or {}).get(runner_name)
+        if raw_runner is not None:
+            subtrees.append(raw_runner)
+        if interpreter is not None:
+            # Exactly the fields Executor._render_interpreter renders: what
+            # is rendered is what the hash has to cover.
+            subtrees.append([interpreter.cmd, interpreter.preamble])
+
+        refs = expand_variable_refs(collect_template_refs(subtrees), self.raw_variables)
+
+        values = {
+            f"var.{name}": self.evaluated_variables[name]
+            for name in sorted(refs["var"])
+            if name in self.evaluated_variables
+        }
+        values.update(
+            {
+                f"env.{name}": os.environ[name]
+                for name in sorted(refs["env"])
+                if name in os.environ
+            }
+        )
+        return values
 
     def get_task(self, name: str) -> Task | None:
         """
@@ -531,22 +587,19 @@ class Recipe:
         if self._variables_evaluated:
             return  # Already evaluated, skip (idempotent)
 
-        # Determine which variables to evaluate
-        if root_task:
-            # Lazy path: only evaluate reachable variables
-            # If root_task doesn't exist, fall back to eager evaluation
-            # (CLI will provide its own "Task not found" error)
-            try:
-                reachable_tasks = collect_reachable_tasks(self.tasks, root_task)
-                variables_to_eval = collect_reachable_variables(
-                    self.tasks, self.runners, reachable_tasks
-                )
-            except ValueError:
-                # Root task not found - fall back to eager evaluation
-                # This allows the recipe to be parsed even with invalid task names
-                # so the CLI can provide its own error message
-                reachable_tasks = self.tasks.keys()
-                variables_to_eval = set(self.raw_variables.keys())
+        # Determine which variables to evaluate. Reachability and reference
+        # discovery both run on the merged raw tree (which task invocation
+        # has already pruned; --show/--tree parse unpruned but still
+        # evaluate lazily). If root_task doesn't exist, fall back to eager
+        # evaluation (CLI will provide its own "Task not found" error).
+        tasks_data = self._original_yaml_data.get("tasks") or {}
+        if root_task and isinstance(tasks_data, dict) and root_task in tasks_data:
+            reachable_tasks = collect_reachable_task_names(tasks_data, root_task)
+            variables_to_eval = _collect_referenced_variable_names(
+                self._original_yaml_data,
+                reachable_tasks,
+                extra_runners=self.override_runners,
+            )
         else:
             # Eager path: evaluate all variables (for --list command)
             reachable_tasks = self.tasks.keys()
@@ -566,105 +619,36 @@ class Recipe:
         # Also update the deprecated 'variables' field for backward compatibility
         self.variables = self.evaluated_variables
 
-        # Substitute evaluated variables into all tasks
+        # Runner fields below are still substituted textually; only tasks
+        # have moved to the renderer.
         from tasktree.substitution import substitute_variables
+
+        # Variables reach a task's command, working directory and patterns
+        # through the renderer, at the point each is used: the command and
+        # working directory when the task runs, the patterns when they are
+        # matched against the filesystem. Only the fields that cannot wait
+        # for a point of use are rendered here -- a description is printed
+        # by --list with nothing running, and an argument's value is settled
+        # before the task starts.
+        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
 
         for task_name, task in self.tasks.items():
             if task_name not in reachable_tasks:
                 continue
 
-            task.cmd = substitute_variables(task.cmd, self.evaluated_variables)
-            task.desc = substitute_variables(task.desc, self.evaluated_variables)
-            task.working_dir = substitute_variables(
-                task.working_dir, self.evaluated_variables
+            # Descriptions and argument specs belong to one known task, so
+            # tt.task_name is available to them even though nothing is running.
+            static_builtins = {**host_builtins, "task_name": task_name}
+            where = f"Task '{task_name}'"
+
+            task.desc = _render_if_possible(
+                task.desc, self.evaluated_variables, static_builtins
             )
-
-            # Substitute variables in inputs (handle both string and dict inputs)
-            resolved_inputs = []
-            for inp in task.inputs:
-                if isinstance(inp, str):
-                    resolved_inputs.append(
-                        substitute_variables(inp, self.evaluated_variables)
-                    )
-                elif isinstance(inp, dict):
-                    # Named input: substitute the path value
-                    resolved_dict = {}
-                    for name, path in inp.items():
-                        resolved_dict[name] = substitute_variables(
-                            path, self.evaluated_variables
-                        )
-                    resolved_inputs.append(resolved_dict)
-                else:
-                    resolved_inputs.append(inp)
-            task.inputs = resolved_inputs
-
-            # Substitute variables in outputs (handle both string and dict outputs)
-            resolved_outputs = []
-            for out in task.outputs:
-                if isinstance(out, str):
-                    resolved_outputs.append(
-                        substitute_variables(out, self.evaluated_variables)
-                    )
-                elif isinstance(out, dict):
-                    # Named output: substitute the path value
-                    resolved_dict = {}
-                    for name, path in out.items():
-                        resolved_dict[name] = substitute_variables(
-                            path, self.evaluated_variables
-                        )
-                    resolved_outputs.append(resolved_dict)
-                else:
-                    resolved_outputs.append(out)
-            task.outputs = resolved_outputs
-
-            # Rebuild output maps after variable substitution
-            task.__post_init__()
-
-            # Substitute in argument default values (handle both string and dict args)
-            resolved_args = []
-            for arg in task.args:
-                if isinstance(arg, str):
-                    resolved_args.append(
-                        substitute_variables(arg, self.evaluated_variables)
-                    )
-                elif isinstance(arg, dict):
-                    # Dict arg: substitute in nested values (like default values)
-                    resolved_dict = {}
-                    for arg_name, arg_spec in arg.items():
-                        if isinstance(arg_spec, dict):
-                            # Substitute in the nested dict values (e.g., default, help, choices)
-                            resolved_spec = {}
-                            for key, value in arg_spec.items():
-                                if isinstance(value, str):
-                                    resolved_spec[key] = substitute_variables(
-                                        value, self.evaluated_variables
-                                    )
-                                elif isinstance(value, list):
-                                    # Handle lists like 'choices'
-                                    resolved_spec[key] = [
-                                        (
-                                            substitute_variables(
-                                                v, self.evaluated_variables
-                                            )
-                                            if isinstance(v, str)
-                                            else v
-                                        )
-                                        for v in value
-                                    ]
-                                else:
-                                    resolved_spec[key] = value
-                            resolved_dict[arg_name] = resolved_spec
-                        else:
-                            # Simple value
-                            resolved_dict[arg_name] = (
-                                substitute_variables(arg_spec, self.evaluated_variables)
-                                if isinstance(arg_spec, str)
-                                else arg_spec
-                            )
-                    resolved_args.append(resolved_dict)
-                else:
-                    resolved_args.append(arg)
-            task.args = resolved_args
+            task.args = [
+                render_arg_spec(arg, self.evaluated_variables, static_builtins, where)
+                for arg in task.args
+            ]
+            _write_out_templated_variables(task, self.evaluated_variables)
 
         # Substitute evaluated variables into reachable runners only
         reachable_runner_names = self._collect_reachable_runners(reachable_tasks)
@@ -723,6 +707,46 @@ class Recipe:
         # Mark as evaluated
         self._variables_evaluated = True
 
+    def schema_problem(self) -> str | None:
+        """What the schema objects to, if anything."""
+        try:
+            _schema_validate(self._original_yaml_data, self.recipe_path)
+        except ValueError as e:
+            return str(e)
+        return None
+
+    def evaluate_for_display(
+        self, task_names: Iterable[str], fields: Iterable[str]
+    ) -> None:
+        """
+        Evaluate what a command that only prints needs, as far as it can.
+
+        Only the variables the named tasks' fields reference are evaluated,
+        and one that cannot be is left as written: reporting it is for a run.
+
+        Args:
+        task_names: The tasks being printed
+        fields: The task fields being printed, as spelled in the recipe
+        """
+        names = [name for name in task_names if name in self.tasks]
+        raw_tasks = self._original_yaml_data.get("tasks") or {}
+        printed = [raw_tasks[name].get(f) for name in names for f in fields]
+        self.evaluated_variables = _evaluate_variable_subset(
+            self.raw_variables,
+            collect_template_refs(printed)["var"],
+            self.recipe_path,
+            self._original_yaml_data,
+            tolerate_failures=True,
+        )
+
+        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
+        for name in names:
+            _render_for_display(
+                self.tasks[name],
+                self.evaluated_variables,
+                {**host_builtins, "task_name": name},
+            )
+
     def _collect_variable_name_errors(
         self, reachable_variables: set[str]
     ) -> list[str]:
@@ -748,13 +772,16 @@ class Recipe:
         """
         Collect all runner names referenced by reachable tasks.
 
+        A runner named only by the CLI's --runner override counts: nothing
+        in the recipe mentions it, but it is the one the run will use.
+
         Args:
             reachable_tasks: Set or KeysView of task names that are reachable from target tasks
 
         Returns:
             Set of runner names that are referenced by the reachable tasks
         """
-        return {
+        return set(self.override_runners) | {
             self.tasks[t].runner
             for t in reachable_tasks
             if t in self.tasks and self.tasks[t].runner
@@ -797,7 +824,7 @@ class Recipe:
         reachable_tasks: set[str] | KeysView,
         reachable_variables: set[str],
     ) -> None:
-        """Raise ValueError if any reachable variable or runner has a name error, or if any reachable task references a non-existent runner."""
+        """Raise ValueError if any reachable variable, runner or interpreter has a name error, or if any reachable task references a non-existent runner."""
         errors = []
 
         # Check for name errors on reachable variables
@@ -807,8 +834,35 @@ class Recipe:
         reachable_runners = self._collect_reachable_runners(reachable_tasks)
         errors.extend(self._collect_runner_errors(reachable_runners, reachable_tasks))
 
+        errors.extend(self._collect_interpreter_name_errors())
+
         if errors:
             raise ValueError("; ".join(errors))
+
+    def _collect_interpreter_name_errors(self) -> list[str]:
+        """
+        Collect name errors for the interpreters that survived pruning.
+
+        Pruning removes the interpreters nothing references, so whatever is
+        left is reachable -- and on the paths that do not prune
+        (``--list``, ``--show``, ``--tree``) everything is checked, which is
+        what those commands do anyway.
+
+        The merge records these errors for every named section; this was the
+        one section nothing read them back for, so a locally defined
+        interpreter whose name contained a dot -- the spelling reserved for
+        import namespacing -- was accepted.
+
+        Returns:
+        One message per interpreter with an invalid name
+        """
+        if not self._name_errors:
+            return []
+        return [
+            self._name_errors[name]
+            for name in self.interpreters
+            if name in self._name_errors
+        ]
 
 
 def find_recipe_file(start_dir: Path | None = None) -> Path | None:
@@ -895,177 +949,6 @@ def find_recipe_file(start_dir: Path | None = None) -> Path | None:
 
 
 
-def _validate_local_item_name(name: str, kind: str) -> str | None:
-    """Return an error message if the local name is invalid, None otherwise."""
-    if not name:
-        return f"{kind} name must not be empty"
-    if "." in name:
-        return f"{kind} name '{name}' must not contain dots (reserved for import namespacing)"
-    return None
-
-
-def _rewrite_variable_references(text: str, namespace: str) -> str:
-    """
-    Rewrite {{ var.X }} references in text to {{ var.namespace.X }}.
-
-    Args:
-    text: Text containing {{ var.* }} placeholders
-    namespace: Namespace prefix to prepend to variable names
-
-    Returns:
-    Text with variable references rewritten
-    """
-    assert namespace, "namespace must not be empty"
-    return VAR_REFERENCE_REWRITE_PATTERN.sub(
-        rf"\g<1>{namespace}.\2\3",
-        text,
-    )
-
-
-def _rewrite_variable_references_in_raw_value(
-    raw_value: Any, namespace: str
-) -> Any:
-    """
-    Rewrite {{ var.X }} references within a raw variable value.
-
-    Handles string values, and dict values (env with default, read, eval).
-
-    Args:
-    raw_value: Raw variable value from YAML
-    namespace: Namespace prefix to prepend to variable names
-
-    Returns:
-    Raw value with variable references rewritten
-    """
-    assert namespace, "namespace must not be empty"
-    if isinstance(raw_value, str):
-        return _rewrite_variable_references(raw_value, namespace)
-    elif isinstance(raw_value, dict):
-        rewritten = {}
-        for key, val in raw_value.items():
-            if isinstance(val, str):
-                rewritten[key] = _rewrite_variable_references(val, namespace)
-            else:
-                rewritten[key] = val
-        return rewritten
-    return raw_value
-
-
-def _rewrite_io_variable_references(
-    items: list[str | dict[str, str]], namespace: str
-) -> list[str | dict[str, str]]:
-    """
-    Rewrite {{ var.X }} references in a list of inputs or outputs.
-
-    Items can be strings (anonymous) or single-key dicts (named).
-    """
-    assert namespace, "namespace must not be empty"
-    rewritten = []
-    for item in items:
-        if isinstance(item, str):
-            rewritten.append(_rewrite_variable_references(item, namespace))
-        elif isinstance(item, dict):
-            rewritten.append(
-                {k: _rewrite_variable_references(v, namespace) if isinstance(v, str) else v
-                 for k, v in item.items()}
-            )
-        else:
-            rewritten.append(item)
-    return rewritten
-
-
-def _rewrite_args_variable_references(
-    args: list[str | dict[str, Any]], namespace: str
-) -> list[str | dict[str, Any]]:
-    """
-    Rewrite {{ var.X }} references in a list of argument specs.
-
-    Args can be strings or single-key dicts with nested config dicts.
-    """
-    assert namespace, "namespace must not be empty"
-    rewritten = []
-    for arg in args:
-        if isinstance(arg, str):
-            rewritten.append(_rewrite_variable_references(arg, namespace))
-        elif isinstance(arg, dict):
-            rewritten_arg = {}
-            for arg_name, config in arg.items():
-                if isinstance(config, dict):
-                    rewritten_config = {}
-                    for key, val in config.items():
-                        if isinstance(val, str):
-                            rewritten_config[key] = _rewrite_variable_references(val, namespace)
-                        elif isinstance(val, list) and key == "choices":
-                            rewritten_config[key] = [
-                                _rewrite_variable_references(c, namespace) if isinstance(c, str) else c
-                                for c in val
-                            ]
-                        else:
-                            rewritten_config[key] = val
-                    rewritten_arg[arg_name] = rewritten_config
-                else:
-                    rewritten_arg[arg_name] = config
-            rewritten.append(rewritten_arg)
-        else:
-            rewritten.append(arg)
-    return rewritten
-
-
-def _parse_task_output(task_name: str, value: object) -> TaskOutputTypes | None:
-    """Convert a recipe 'task_output' value to a TaskOutputTypes member."""
-    if value is None:
-        return None
-    try:
-        return TaskOutputTypes(value)
-    except ValueError:
-        valid = ", ".join(t.value for t in TaskOutputTypes)
-        raise ValueError(
-            f"Task '{task_name}': invalid task_output {value!r}. Valid values: {valid}"
-        ) from None
-
-
-def _rewrite_task_variable_references(task: "Task", namespace: str) -> None:
-    """
-    Rewrite {{ var.X }} references in all fields of a task to {{ var.namespace.X }}.
-    Modifies the task in place.
-    """
-    assert namespace, "namespace must not be empty"
-    task.cmd = _rewrite_variable_references(task.cmd, namespace)
-    task.desc = _rewrite_variable_references(task.desc, namespace)
-    task.working_dir = _rewrite_variable_references(task.working_dir, namespace)
-    task.inputs = _rewrite_io_variable_references(task.inputs, namespace)
-    task.outputs = _rewrite_io_variable_references(task.outputs, namespace)
-    task.args = _rewrite_args_variable_references(task.args, namespace)
-    # Rebuild internal maps after modifying inputs/outputs
-    task.__post_init__()
-
-
-def _rewrite_runner_variable_references(runner: "Runner", namespace: str) -> None:
-    """
-    Rewrite {{ var.X }} references in all fields of a runner to {{ var.namespace.X }}.
-    Modifies the runner in place.
-    """
-    assert namespace, "namespace must not be empty"
-    if runner.interpreter is not None:
-        runner.interpreter = replace(
-            runner.interpreter,
-            cmd=_rewrite_variable_references(runner.interpreter.cmd, namespace),
-            preamble=_rewrite_variable_references(runner.interpreter.preamble, namespace),
-        )
-    runner.working_dir = _rewrite_variable_references(runner.working_dir, namespace)
-    if isinstance(runner, ContainerisedRunner):
-        runner.volumes = [_rewrite_variable_references(v, namespace) for v in runner.volumes]
-        runner.ports = [_rewrite_variable_references(p, namespace) for p in runner.ports]
-        runner.env_vars = {
-            k: _rewrite_variable_references(v, namespace) for k, v in runner.env_vars.items()
-        }
-        runner.args.build = [_rewrite_variable_references(a, namespace) for a in runner.args.build]
-        runner.args.run = [_rewrite_variable_references(a, namespace) for a in runner.args.run]
-    if isinstance(runner, DockerRunner):
-        runner.dockerfile = _rewrite_variable_references(runner.dockerfile, namespace)
-        runner.context = _rewrite_variable_references(runner.context, namespace)
-
-
 def _infer_variable_type(value: Any) -> str:
     """
     Infer type name from Python value.
@@ -1100,73 +983,6 @@ def _is_env_variable_reference(value: Any) -> bool:
     True if value is { env: VAR_NAME } dict
     """
     return isinstance(value, dict) and "env" in value
-
-
-def _validate_env_variable_reference(
-    var_name: str, value: dict
-) -> tuple[str, str | None]:
-    """
-    Validate and extract environment variable name and optional default from reference.
-
-    Args:
-    var_name: Name of the variable being defined
-    value: Dict that should be { env: ENV_VAR_NAME } or { env: ENV_VAR_NAME, default: "value" }
-
-    Returns:
-    Tuple of (environment variable name, default value or None)
-
-    Raises:
-    ValueError: If reference is invalid
-    """
-    # Validate dict structure - allow 'env' and optionally 'default'
-    valid_keys = {"env", "default"}
-    invalid_keys = set(value.keys()) - valid_keys
-    if invalid_keys:
-        raise ValueError(
-            f"Invalid environment variable reference in variable '{var_name}'.\n"
-            f'Expected: {{ env: VARIABLE_NAME }} or {{ env: VARIABLE_NAME, default: "value" }}\n'
-            f"Found invalid keys: {', '.join(invalid_keys)}"
-        )
-
-    # Validate 'env' key is present
-    if "env" not in value:
-        raise ValueError(
-            f"Invalid environment variable reference in variable '{var_name}'.\n"
-            f"Missing required 'env' key.\n"
-            f'Expected: {{ env: VARIABLE_NAME }} or {{ env: VARIABLE_NAME, default: "value" }}'
-        )
-
-    env_var_name = value["env"]
-
-    # Validate env var name is provided
-    if not env_var_name or not isinstance(env_var_name, str):
-        raise ValueError(
-            f"Invalid environment variable reference in variable '{var_name}'.\n"
-            f'Expected: {{ env: VARIABLE_NAME }} or {{ env: VARIABLE_NAME, default: "value" }}'
-            f"Found: {{ env: {env_var_name!r} }}"
-        )
-
-    # Validate env var name format (allow both uppercase and mixed case for flexibility)
-    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", env_var_name):
-        raise ValueError(
-            f"Invalid environment variable name '{env_var_name}' in variable '{var_name}'.\n"
-            f"Environment variable names must start with a letter or underscore,\n"
-            f"and contain only alphanumerics and underscores."
-        )
-
-    # Extract and validate default if present
-    default = value.get("default")
-    if default is not None:
-        # Default must be a string (env vars are always strings)
-        if not isinstance(default, str):
-            raise ValueError(
-                f"Invalid default value in variable '{var_name}'.\n"
-                f"Environment variable defaults must be strings.\n"
-                f"Got: {default!r} (type: {type(default).__name__})\n"
-                f'Use a quoted string: {{ env: {env_var_name}, default: "{default}" }}'
-            )
-
-    return env_var_name, default
 
 
 def _resolve_env_variable(
@@ -1212,43 +1028,6 @@ def _is_file_read_reference(value: Any) -> bool:
     True if value is { read: filepath } dict
     """
     return isinstance(value, dict) and "read" in value
-
-
-def _validate_file_read_reference(var_name: str, value: dict) -> str:
-    """
-    Validate and extract filepath from file read reference.
-
-    Args:
-    var_name: Name of the variable being defined
-    value: Dict that should be { read: filepath }
-
-    Returns:
-    Filepath string
-
-    Raises:
-    ValueError: If reference is invalid
-    """
-    # Validate dict structure (only "read" key allowed)
-    if len(value) != 1:
-        extra_keys = [k for k in value.keys() if k != "read"]
-        raise ValueError(
-            f"Invalid file read reference in variable '{var_name}'.\n"
-            f"Expected: {{ read: filepath }}\n"
-            f"Found extra keys: {', '.join(extra_keys)}"
-        )
-
-    filepath = value["read"]
-
-    # Validate filepath is provided and is a string
-    if not filepath or not isinstance(filepath, str):
-        raise ValueError(
-            f"Invalid file read reference in variable '{var_name}'.\n"
-            f"Expected: {{ read: filepath }}\n"
-            f"Found: {{ read: {filepath!r} }}\n\n"
-            f"Filepath must be a non-empty string."
-        )
-
-    return filepath
 
 
 def _resolve_file_path(filepath: str, recipe_file_path: Path) -> Path:
@@ -1347,43 +1126,6 @@ def _is_eval_reference(value: Any) -> bool:
     True if value is { eval: command } dict
     """
     return isinstance(value, dict) and "eval" in value
-
-
-def _validate_eval_reference(var_name: str, value: dict) -> str:
-    """
-    Validate and extract command from eval reference.
-
-    Args:
-    var_name: Name of the variable being defined
-    value: Dict that should be { eval: command }
-
-    Returns:
-    Command string
-
-    Raises:
-    ValueError: If reference is invalid
-    """
-    # Validate dict structure (only "eval" key allowed)
-    if len(value) != 1:
-        extra_keys = [k for k in value.keys() if k != "eval"]
-        raise ValueError(
-            f"Invalid eval reference in variable '{var_name}'.\n"
-            f"Expected: {{ eval: command }}\n"
-            f"Found extra keys: {', '.join(extra_keys)}"
-        )
-
-    command = value["eval"]
-
-    # Validate command is provided and is a string
-    if not command or not isinstance(command, str):
-        raise ValueError(
-            f"Invalid eval reference in variable '{var_name}'.\n"
-            f"Expected: {{ eval: command }}\n"
-            f"Found: {{ eval: {command!r} }}\n\n"
-            f"Command must be a non-empty string."
-        )
-
-    return command
 
 
 def _eval_interpreter(recipe_data: dict) -> Interpreter:
@@ -1544,8 +1286,7 @@ def _resolve_variable_value(
     try:
         # Check if this is an eval reference
         if _is_eval_reference(raw_value):
-            # Validate and extract command
-            command = _validate_eval_reference(name, raw_value)
+            command = raw_value["eval"]
 
             # Execute command and capture output
             string_value = _resolve_eval_variable(name, command, file_path, recipe_data)
@@ -1574,8 +1315,7 @@ def _resolve_variable_value(
 
         # Check if this is a file read reference
         if _is_file_read_reference(raw_value):
-            # Validate and extract filepath
-            filepath = _validate_file_read_reference(name, raw_value)
+            filepath = raw_value["read"]
 
             # Resolve path (handles tilde, absolute, relative)
             resolved_path = _resolve_file_path(filepath, file_path)
@@ -1607,8 +1347,7 @@ def _resolve_variable_value(
 
         # Check if this is an environment variable reference
         if _is_env_variable_reference(raw_value):
-            # Validate and extract env var name and optional default
-            env_var_name, default = _validate_env_variable_reference(name, raw_value)
+            env_var_name, default = raw_value["env"], raw_value.get("default")
 
             # Resolve from os.environ (with optional default)
             string_value = _resolve_env_variable(name, env_var_name, default)
@@ -1676,41 +1415,6 @@ def _resolve_variable_value(
         resolution_stack.pop()
 
 
-def _parse_variables_section(data: dict, file_path: Path) -> dict[str, str]:
-    """
-    Parse and resolve the variables section from YAML data.
-
-    Variables are resolved in order, allowing variables to reference
-    previously-defined variables using {{ var.name }} syntax.
-
-    Args:
-    data: Parsed YAML data (root level)
-    file_path: Path to the recipe file (for resolving relative file paths)
-
-    Returns:
-    Dictionary mapping variable names to resolved string values
-
-    Raises:
-    ValueError: For validation errors, undefined refs, or circular refs
-    """
-    if "variables" not in data:
-        return {}
-
-    vars_data = data["variables"]
-    if not isinstance(vars_data, dict):
-        raise ValueError("'variables' must be a dictionary")
-
-    resolved = {}  # name -> resolved string value
-    resolution_stack = []  # For circular detection
-
-    for var_name, raw_value in vars_data.items():
-        resolved[var_name] = _resolve_variable_value(
-            var_name, raw_value, resolved, resolution_stack, file_path, data
-        )
-
-    return resolved
-
-
 def _expand_variable_dependencies(
     variable_names: set[str], raw_variables: dict[str, Any]
 ) -> set[str]:
@@ -1767,7 +1471,12 @@ def _expand_variable_dependencies(
                     from pathlib import Path
 
                     if Path(filepath).exists():
-                        file_content = Path(filepath).read_text()
+                        # Explicit UTF-8, as the read: evaluation itself uses:
+                        # a locale default would fail here on a file that
+                        # reads fine there.
+                        file_content = Path(filepath).read_text(
+                            encoding="utf-8"
+                        )
                         # Extract variable references from file content
                         for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(file_content):
                             referenced_var = match.group(1)
@@ -1796,15 +1505,78 @@ def _expand_variable_dependencies(
     return expanded
 
 
+def _write_out_templated_variables(task: Task, variables: dict[str, str]) -> None:
+    """
+    Put each variable whose value is itself a template into the task's fields.
+
+    ``"{{ tt.project_root }}/dist"`` means what it would mean written in the
+    field, but the renderer inserts a value as it is. Written out first, it is
+    rendered, and has its self and dep references resolved, along with the
+    text around it. Any other value stays data, braces and all.
+    """
+    templated = {
+        name: value
+        for name, value in variables.items()
+        if any(
+            names
+            for prefix, names in collect_template_refs(value).items()
+            if prefix != "var"
+        )
+    }
+
+    def written_out(text: str) -> str:
+        return sub_expressions(
+            VAR_REFERENCE_EXTRACT_PATTERN,
+            lambda match: templated.get(match[1], match[0]),
+            text,
+        )
+
+    for field_name in ("cmd", "working_dir", "inputs", "outputs"):
+        setattr(task, field_name, map_strings(getattr(task, field_name), written_out))
+    task.__post_init__()  # the named-path maps are built from inputs and outputs
+
+
+def _render_if_possible(
+    value: Any, variables: dict[str, str], builtins: dict[str, str]
+) -> Any:
+    """
+    Render a field that is only printed, as far as it can be.
+
+    A description is never used to run anything, so one that cannot be
+    rendered must not stop a task.
+    """
+    if not isinstance(value, str):
+        return value
+    try:
+        rendered = render_static_value(value, variables, builtins)
+    except Exception:
+        rendered = value
+    # Left whole because of one part: still fill in the variables
+    return render_variables(value, variables) if rendered == value else rendered
+
+
+def _render_for_display(
+    task: Task, variables: dict[str, str], builtins: dict[str, str]
+) -> None:
+    """Render a task's description and argument specs, as far as they can be."""
+    task.desc = _render_if_possible(task.desc, variables, builtins)
+    task.args = map_strings(
+        task.args, lambda value: _render_if_possible(value, variables, builtins)
+    )
+
+
 def _evaluate_variable_subset(
-    raw_variables: dict[str, Any], variable_names: set[str], file_path: Path, data: dict
+    raw_variables: dict[str, Any],
+    variable_names: set[str],
+    file_path: Path,
+    data: dict,
+    tolerate_failures: bool = False,
 ) -> dict[str, str]:
     """
     Evaluate only specified variables from raw specs (for lazy evaluation).
 
-    This function is similar to _parse_variables_section but only evaluates
-    a subset of variables. This enables lazy evaluation where only reachable
-    variables are evaluated, improving performance and security.
+    Only the variables asked for are evaluated, so that an expensive or
+    sensitive one runs only when something reachable needs it.
 
     Transitive dependencies are automatically included: if variable A references
     variable B, both will be evaluated even if only A was explicitly requested.
@@ -1814,6 +1586,8 @@ def _evaluate_variable_subset(
     variable_names: Set of variable names to evaluate
     file_path: Recipe file path (for relative file resolution)
     data: Full YAML data (for context in _resolve_variable_value)
+    tolerate_failures: Leave out a variable that cannot be evaluated, rather
+    than raising
 
     Returns:
     Dictionary of evaluated variable values (for specified variables and their dependencies)
@@ -1826,8 +1600,6 @@ def _evaluate_variable_subset(
     >>> _evaluate_variable_subset(raw_vars, {"a"}, path, data)
     {"a": "value", "b": "value"}  # "a" and its dependency "b", but not "c"
     """
-    if not isinstance(raw_variables, dict):
-        raise ValueError("'variables' must be a dictionary")
 
     # Expand variable set to include transitive dependencies
     variables_to_eval = _expand_variable_dependencies(variable_names, raw_variables)
@@ -1838,9 +1610,13 @@ def _evaluate_variable_subset(
     # Evaluate variables in order (to handle references between variables)
     for var_name, raw_value in raw_variables.items():
         if var_name in variables_to_eval:
-            resolved[var_name] = _resolve_variable_value(
-                var_name, raw_value, resolved, resolution_stack, file_path, data
-            )
+            try:
+                resolved[var_name] = _resolve_variable_value(
+                    var_name, raw_value, resolved, resolution_stack, file_path, data
+                )
+            except Exception:
+                if not tolerate_failures:
+                    raise
 
     return resolved
 
@@ -1850,21 +1626,12 @@ def _parse_inline_interpreter(value: str | dict[str, Any], context: str) -> Inte
 
     A bare string is shorthand for ``{cmd: <string>}``.
     """
+    check_runner_template_refs(value, context)
     if isinstance(value, str):
         value = {"cmd": value}
-    allowed = {"cmd", "ext", "preamble"}
-    unknown = set(value) - allowed
-    if unknown:
-        raise ValueError(
-            f"{context}: unknown interpreter field(s): {', '.join(sorted(unknown))}. "
-            f"Allowed: cmd, ext, preamble"
-        )
     cmd = value.get("cmd", "")
     ext = value.get("ext", "")
     preamble = value.get("preamble", "")
-    for field_name, field_value in (("cmd", cmd), ("ext", ext), ("preamble", preamble)):
-        if not isinstance(field_value, str):
-            raise ValueError(f"{context}: interpreter '{field_name}' must be a string")
     try:
         return Interpreter(cmd=cmd, ext=ext, preamble=preamble)
     except InterpreterError as e:
@@ -1882,20 +1649,8 @@ def parse_interpreter_spec(
     """
     if isinstance(value, str):
         return _parse_inline_interpreter(value, context)
-    if not isinstance(value, dict):
-        raise ValueError(
-            f"{context}: 'interpreter' must be a string (shorthand for cmd), or "
-            f"a mapping with either 'cmd' (inline) or 'use' (reference to the "
-            f"interpreters section)"
-        )
     if "use" in value:
-        if set(value) != {"use"}:
-            raise ValueError(
-                f"{context}: an interpreter reference must contain only 'use'"
-            )
         name = value["use"]
-        if not isinstance(name, str):
-            raise ValueError(f"{context}: interpreter 'use' must be a string")
         if name not in interpreters:
             known = ", ".join(sorted(interpreters)) or "(none defined)"
             raise ValueError(
@@ -1920,26 +1675,12 @@ def _parse_interpreters_section(
     section = data.get("interpreters") if data else None
     if section is None:
         return interpreters, ""
-    if not isinstance(section, dict):
-        raise ValueError("'interpreters' must be a mapping of name to definition")
 
     default_interpreter = section.get("default", "")
-    if not isinstance(default_interpreter, str):
-        raise ValueError(
-            "'interpreters: default:' must be a string naming an interpreter "
-            "from the same section"
-        )
 
     for name, spec in section.items():
         if name == "default":
             continue  # Skip the default key itself
-        if not isinstance(spec, (str, dict)):
-            raise ValueError(f"Interpreter '{name}' must be a string or a mapping")
-        if isinstance(spec, dict) and "use" in spec:
-            raise ValueError(
-                f"Interpreter '{name}': 'use' is only valid inside a runner's "
-                f"'interpreter' field, not in the interpreters section"
-            )
         interpreters[name] = _parse_inline_interpreter(spec, f"Interpreter '{name}'")
 
     if default_interpreter and default_interpreter not in interpreters:
@@ -1968,33 +1709,9 @@ def parse_docker_args(args_value: Any, runner_name: str) -> DockerArgs:
     if args_value is None:
         return DockerArgs()
 
-    if not isinstance(args_value, dict):
-        raise ValueError(
-            f"Runner '{runner_name}': 'args' must be a dict with 'build' and/or 'run' keys"
-        )
-
-    build = args_value.get("build", [])
-    run = args_value.get("run", [])
-
-    if not isinstance(build, list):
-        raise ValueError(f"Runner '{runner_name}': 'args.build' must be a list of strings")
-    if not isinstance(run, list):
-        raise ValueError(f"Runner '{runner_name}': 'args.run' must be a list of strings")
-
-    for i, item in enumerate(build):
-        if not isinstance(item, str):
-            raise ValueError(
-                f"Runner '{runner_name}': 'args.build[{i}]' must be a string, "
-                f"got {type(item).__name__}: {item!r}"
-            )
-    for i, item in enumerate(run):
-        if not isinstance(item, str):
-            raise ValueError(
-                f"Runner '{runner_name}': 'args.run[{i}]' must be a string, "
-                f"got {type(item).__name__}: {item!r}"
-            )
-
-    return DockerArgs(build=build, run=run)
+    return DockerArgs(
+        build=args_value.get("build", []), run=args_value.get("run", [])
+    )
 
 
 def _parse_runners_from_data(
@@ -2033,14 +1750,117 @@ def _parse_runners_from_data(
         if env_name == "default":
             continue  # Skip the default key itself
 
-        if not isinstance(env_config, dict):
-            raise ValueError(f"Runner '{env_name}' must be a dictionary")
-
         runners[env_name] = build_recipe_runner(
             env_name, env_config, interpreters, project_root
         )
 
     return runners, default_runner, interpreters, default_interpreter
+
+
+# Runners and interpreters are shared across tasks and render once, before any
+# task runs, so only task-independent template namespaces may appear in their
+# definitions (see docs/plans/schema-validation-pipeline.md, decision 4).
+_RUNNER_ALLOWED_TT_NAMES = frozenset(
+    {"project_root", "recipe_dir", "user_home", "user_name", "uid", "gid"}
+)
+_RUNNER_FORBIDDEN_PREFIXES = ("arg", "dep", "self")
+
+
+def host_builtin_variables(project_root: Path, recipe_path: Path) -> dict[str, str]:
+    """
+    The built-in variables that describe the host and the project.
+
+    These are the ``tt.*`` values that need neither a task nor an
+    invocation, so they can be resolved in any phase: runner definitions,
+    descriptions, argument specs, and task fields alike. The per-task
+    values (``task_name``, ``working_dir``) and the volatile ones
+    (``timestamp``, ``timestamp_unix``) are the executor's to add, since
+    only it knows which task is running and when it started.
+
+    Args:
+    project_root: Root directory of the project
+    recipe_path: Path to the recipe file
+
+    Returns:
+    Built-in variable names mapped to their values. ``uid``/``gid`` are
+    absent on Windows, where the underlying calls do not exist.
+
+    Raises:
+    ValueError: If the user's home directory cannot be determined
+    """
+    builtins = {
+        # {{ tt.project_root }} - Absolute path to project root
+        "project_root": str(project_root.resolve()),
+        # {{ tt.recipe_dir }} - Absolute path to directory containing the recipe file
+        "recipe_dir": str(recipe_path.parent.resolve()),
+    }
+
+    # {{ tt.user_home }} - Current user's home directory (cross-platform)
+    try:
+        builtins["user_home"] = str(Path.home())
+    except (RuntimeError, OSError, KeyError) as e:
+        # What Path.home() actually raises when it cannot find one: no
+        # HOME and no password-database entry. Chained, so the cause is
+        # still in the traceback.
+        raise ValueError(
+            f"Failed to get user home directory for {{{{ tt.user_home }}}}: {e}"
+        ) from e
+
+    # {{ tt.user_name }} - Current username (with fallback)
+    try:
+        builtins["user_name"] = os.getlogin()
+    except OSError:
+        # Fallback to environment variables if os.getlogin() fails
+        builtins["user_name"] = (
+            os.environ.get("USER") or os.environ.get("USERNAME") or "unknown"
+        )
+
+    # {{ tt.uid }} / {{ tt.gid }} - Host numeric UID/GID, for matching a
+    # containerised runner's --user mapping to a passwd entry in the image.
+    # Not defined on Windows, where os.getuid()/os.getgid() don't exist;
+    # referencing them there hits the usual "not defined" error rather than
+    # a platform-specific one.
+    if platform.system() != "Windows":
+        builtins["uid"] = str(os.getuid())
+        builtins["gid"] = str(os.getgid())
+
+    return builtins
+
+
+def check_runner_template_refs(subtree: Any, where: str) -> None:
+    """
+    Reject per-task template references in a runner/interpreter definition.
+
+    Args:
+    subtree: The raw definition dict (or any node of it) to check
+    where: Prefix for the error message, e.g. "Runner 'docker'"
+
+    Raises:
+    ValueError: If the definition references a per-task namespace (arg, dep,
+    self) or a tt builtin that is not host-global
+    """
+    from tasktree.template_refs import collect_template_refs
+
+    refs = collect_template_refs(subtree)
+    offenders = [
+        f"{prefix}.{name}"
+        for prefix in _RUNNER_FORBIDDEN_PREFIXES
+        for name in sorted(refs[prefix])
+    ]
+    offenders += [
+        f"tt.{name}"
+        for name in sorted(refs["tt"])
+        if name not in _RUNNER_ALLOWED_TT_NAMES
+    ]
+    if offenders:
+        allowed_tt = ", ".join(f"tt.{name}" for name in sorted(_RUNNER_ALLOWED_TT_NAMES))
+        raise ValueError(
+            f"{where}: {', '.join(offenders)} cannot be used in a runner or "
+            f"interpreter definition. Runners and interpreters are shared "
+            f"across tasks and are rendered once, before any task runs, so "
+            f"per-task values are not available here. "
+            f"Allowed: var.*, env.*, {allowed_tt}."
+        )
 
 
 def build_recipe_runner(
@@ -2054,6 +1874,14 @@ def build_recipe_runner(
     and validating Dockerfile/context paths on disk (config runners defer
     path validation to execution time).
     """
+    # This walk covers the whole raw config, including any inline
+    # 'interpreter' subtree, which _parse_inline_interpreter will check again.
+    # The overlap is intentional: the inner check is what protects
+    # interpreters defined outside a runner (the interpreters section and
+    # task-level overrides), and skipping the key here to avoid a re-walk
+    # would tie this function to that call graph for no measurable saving.
+    check_runner_template_refs(config, f"Runner '{name}'")
+
     # Parse the optional interpreter (inline definition or {use: name}).
     interpreter_value = config.get("interpreter")
     runner_interpreter = (
@@ -2099,17 +1927,6 @@ def build_recipe_runner(
     return runner
 
 
-# Keys that only make sense on a containerised runner; their presence without a
-# 'type' is a configuration error. runner_from_config needs only this boundary,
-# not any engine-specific knowledge.
-_CONTAINER_CONFIG_KEYS = frozenset(
-    {"engine", "dockerfile", "context", "volumes", "ports", "env_vars", "run_as_root", "args"}
-)
-
-# Keys that only make sense on a Nix runner; rejected on any other runner kind.
-_NIX_CONFIG_KEYS = frozenset({"flake", "devshell"})
-
-
 def runner_from_config(
     name: str,
     config: dict,
@@ -2120,59 +1937,26 @@ def runner_from_config(
     Build a Runner from its definition dict, dispatching on the 'type' field.
 
     A definition with no 'type' is a host runner; 'type: containerised' is
-    dispatched to containerised_runner_from_config, which selects the concrete
-    containerised runner from its 'engine'; 'type: nix' is dispatched to
-    nix_runner_from_config. This function knows nothing about any specific
-    container engine. Raises ValueError on invalid configuration.
+    dispatched to containerised_runner_from_config and 'type: nix' to
+    nix_runner_from_config. The definition is taken to have passed schema
+    validation, which is what keeps each kind's fields to that kind.
 
     The interpreter is resolved by the caller (it needs the interpreters
     registry, which differs between recipe and machine-config contexts) and
     passed in; every other field is read from ``config``.
     """
     runner_type = config.get("type", "")
-    if not isinstance(runner_type, str):
-        raise ValueError(f"Runner '{name}': 'type' must be a string")
-
-    working_dir = config.get("working_dir", "")
-    if not isinstance(working_dir, str):
-        raise ValueError(f"Runner '{name}': 'working_dir' must be a string")
-
-    container_fields = sorted(set(config) & _CONTAINER_CONFIG_KEYS)
-    nix_fields = sorted(set(config) & _NIX_CONFIG_KEYS)
 
     if not runner_type:
-        if container_fields:
-            raise ValueError(
-                f"Runner '{name}': fields {container_fields} require a containerised "
-                f"runner ('type: {CONTAINERISED_RUNNER_TYPE}', "
-                f"'engine: {DOCKER_RUNNER_ENGINE}')"
-            )
-        if nix_fields:
-            raise ValueError(
-                f"Runner '{name}': fields {nix_fields} require a Nix runner "
-                f"('type: {NIX_RUNNER_TYPE}')"
-            )
-        return HostRunner(name=name, interpreter=interpreter, working_dir=working_dir)
-
-    if runner_type not in VALID_RUNNER_TYPES:
-        raise ValueError(
-            f"Runner '{name}': 'type' must be one of "
-            f"{sorted(VALID_RUNNER_TYPES)}, got {runner_type!r}"
+        return HostRunner(
+            name=name,
+            interpreter=interpreter,
+            working_dir=config.get("working_dir", ""),
         )
 
     if runner_type == NIX_RUNNER_TYPE:
-        if container_fields:
-            raise ValueError(
-                f"Runner '{name}': fields {container_fields} are not valid for "
-                f"'type: {NIX_RUNNER_TYPE}' runners"
-            )
         return nix_runner_from_config(name, config, interpreter=interpreter)
 
-    if nix_fields:
-        raise ValueError(
-            f"Runner '{name}': fields {nix_fields} are not valid for "
-            f"'type: {CONTAINERISED_RUNNER_TYPE}' runners"
-        )
     return containerised_runner_from_config(name, config, interpreter=interpreter)
 
 
@@ -2183,63 +1967,20 @@ def containerised_runner_from_config(
     interpreter: Interpreter | None = None,
 ) -> ContainerisedRunner:
     """
-    Build a ContainerisedRunner from its definition dict, dispatching on the
-    'engine' field. Currently the only supported engine is docker, producing a
-    DockerRunner. Raises ValueError on invalid configuration.
+    Build a ContainerisedRunner from its definition dict. Docker is the only
+    engine the schema admits, so the result is always a DockerRunner.
     """
-    engine = config.get("engine", "")
-    if not isinstance(engine, str):
-        raise ValueError(f"Runner '{name}': 'engine' must be a string")
-    if engine not in VALID_RUNNER_ENGINES:
-        raise ValueError(
-            f"Runner '{name}': 'engine' must be one of "
-            f"{sorted(VALID_RUNNER_ENGINES)}, got {engine!r}"
-        )
-
-    # Docker is the only supported engine today.
-    dockerfile = config.get("dockerfile", "")
-    if not isinstance(dockerfile, str):
-        raise ValueError(f"Runner '{name}': 'dockerfile' must be a string")
-
-    context = config.get("context", "")
-    if not isinstance(context, str):
-        raise ValueError(f"Runner '{name}': 'context' must be a string")
-
-    volumes = config.get("volumes", [])
-    if not isinstance(volumes, list):
-        raise ValueError(f"Runner '{name}': 'volumes' must be a list")
-
-    ports = config.get("ports", [])
-    if not isinstance(ports, list):
-        raise ValueError(f"Runner '{name}': 'ports' must be a list")
-
-    env_vars = config.get("env_vars", {})
-    if not isinstance(env_vars, dict):
-        raise ValueError(f"Runner '{name}': 'env_vars' must be a dictionary")
-
-    run_as_root = config.get("run_as_root", False)
-    if not isinstance(run_as_root, bool):
-        raise ValueError(f"Runner '{name}': 'run_as_root' must be a boolean")
-
-    args = parse_docker_args(config.get("args"), name)
-
-    if not dockerfile:
-        raise ValueError(
-            f"Runner '{name}': 'dockerfile' is required for "
-            f"'engine: {DOCKER_RUNNER_ENGINE}' runners"
-        )
-
     return DockerRunner(
         name=name,
         interpreter=interpreter,
         working_dir=config.get("working_dir", ""),
-        args=args,
-        dockerfile=dockerfile,
-        context=context,
-        volumes=volumes,
-        ports=ports,
-        env_vars=env_vars,
-        run_as_root=run_as_root,
+        args=parse_docker_args(config.get("args"), name),
+        dockerfile=config.get("dockerfile", ""),
+        context=config.get("context", ""),
+        volumes=config.get("volumes", []),
+        ports=config.get("ports", []),
+        env_vars=config.get("env_vars", {}),
+        run_as_root=config.get("run_as_root", False),
     )
 
 
@@ -2259,18 +2000,14 @@ def nix_runner_from_config(
     interpreter: Interpreter | None = None,
 ) -> NixRunner:
     """
-    Build a NixRunner from its definition dict. Requires a 'flake' that is a
-    local path flakeref; remote flakerefs are rejected until supported.
-    Raises ValueError on invalid configuration.
+    Build a NixRunner from its definition dict.
+
+    Raises:
+    ValueError: If the flake is a remote flakeref, which is not supported
+    yet. That is checked here rather than in the schema so the message can
+    say so.
     """
-    flake = config.get("flake", "")
-    if not isinstance(flake, str):
-        raise ValueError(f"Runner '{name}': 'flake' must be a string")
-    if not flake:
-        raise ValueError(
-            f"Runner '{name}': 'flake' is required for "
-            f"'type: {NIX_RUNNER_TYPE}' runners"
-        )
+    flake = config["flake"]
     if not _is_local_flakeref(flake):
         raise ValueError(
             f"Runner '{name}': remote flakerefs are not yet supported (planned); "
@@ -2278,334 +2015,193 @@ def nix_runner_from_config(
             f"got {flake!r}"
         )
 
-    devshell = config.get("devshell", "default")
-    if not isinstance(devshell, str):
-        raise ValueError(f"Runner '{name}': 'devshell' must be a string")
-
     return NixRunner(
         name=name,
         interpreter=interpreter,
         working_dir=config.get("working_dir", ""),
         flake=flake,
-        devshell=devshell,
+        devshell=config.get("devshell", "default"),
     )
 
 
-def _extract_and_validate_variables(
-    data: dict[str, Any] | None,
-) -> tuple[dict[str, Any], dict[str, str]]:
+def _build_tasks_from_merged(merged: MergedRecipe) -> dict[str, Task]:
     """
-    Extract raw variables from YAML data and validate their names.
+    Construct Task objects from the merged raw tree.
 
-    Args:
-        data: Parsed YAML data
-
-    Returns:
-        Tuple of (raw_variables, name_errors)
+    The merge has already applied every cross-file transform (namespacing,
+    dep rewriting, run_in blankets, runner-name prefixing, var-reference
+    rewriting) and validated task names, so this only shape-checks each
+    definition and builds the object.
     """
-    raw_variables: dict[str, Any] = {}
-    name_errors: dict[str, str] = {}
+    tasks: dict[str, Task] = {}
+    tasks_data = merged.data.get("tasks") or {}
 
-    if data and "variables" in data:
-        raw_variables = data["variables"]
-        for var_name in raw_variables:
-            error = _validate_local_item_name(var_name, "Variable")
-            if error:
-                name_errors[var_name] = error
+    for task_name, task_data in tasks_data.items():
+        deps = task_data.get("deps", [])
+        if isinstance(deps, str):
+            deps = [deps]
 
-    return raw_variables, name_errors
+        # The task's runner is either the name of a runner (already
+        # namespaced for imported tasks) or an inline definition dict
+        # (materialised into a named runner in parse_recipe, once the
+        # interpreters registry exists).
+        runner_value = task_data.get("runner", "")
+        runner_def = None
+        if isinstance(runner_value, dict):
+            runner = ""
+            runner_def = runner_value
+        else:
+            runner = runner_value
 
+        # Task interpreter is the NAME of an interpreter from the 'interpreters'
+        # section (existence validated post-parse, see _validate_task_interpreter_refs)
+        # or an inline definition dict (materialised in parse_recipe).
+        interpreter_value = task_data.get("interpreter", "")
+        interpreter_def = None
+        if isinstance(interpreter_value, dict):
+            interpreter = ""
+            interpreter_def = interpreter_value
+        else:
+            interpreter = interpreter_value
 
-def _extract_and_validate_runners(
-    data: dict[str, Any] | None, project_root: Path
-) -> tuple[dict[str, Runner], str, dict[str, Interpreter], str, dict[str, str]]:
-    """
-    Extract runners and interpreters from YAML data and validate their names.
-
-    Args:
-        data: Parsed YAML data
-        project_root: Root directory of the project
-
-    Returns:
-        Tuple of (runners, default_runner_name, interpreters,
-        default_interpreter_name, name_errors)
-    """
-    name_errors: dict[str, str] = {}
-    runners, default_runner, interpreters, default_interpreter = _parse_runners_from_data(
-        data, project_root
-    )
-
-    for runner_name in runners:
-        error = _validate_local_item_name(runner_name, "Runner")
-        if error:
-            name_errors[runner_name] = error
-
-    for interpreter_name in interpreters:
-        error = _validate_local_item_name(interpreter_name, "Interpreter")
-        if error:
-            name_errors[interpreter_name] = error
-
-    return runners, default_runner, interpreters, default_interpreter, name_errors
-
-
-def _parse_file_with_env(
-    file_path: Path,
-    namespace: str | None,
-    project_root: Path,
-    import_stack: list[Path] | None = None,
-) -> tuple[dict[str, Task], dict[str, Runner], dict[str, Interpreter], str, str, dict[str, Any], dict[str, Any], dict[str, str]]:
-    """
-    Parse file and extract tasks, runners, interpreters, and variables.
-
-    Args:
-    file_path: Path to YAML file
-    namespace: Optional namespace prefix for tasks
-    project_root: Root directory of the project
-    import_stack: Stack of files being imported (for circular detection)
-
-    Returns:
-    Tuple of (tasks, runners, interpreters, default_runner_name,
-    default_interpreter_name, raw_variables, YAML_data, name_errors)
-    Note: Variables are NOT evaluated here - they're stored as raw specs for lazy evaluation
-    """
-    # Parse tasks normally
-    parsed = _parse_file(file_path, namespace, project_root, import_stack)
-    tasks = parsed.tasks
-    name_errors: dict[str, str] = dict(parsed.name_errors)
-
-    # Load YAML again to extract runners and variables (only from root file)
-    runners: dict[str, Runner] = {}
-    interpreters: dict[str, Interpreter] = {}
-    default_runner = ""
-    default_interpreter = ""
-    raw_variables: dict[str, Any] = {}
-    yaml_data: dict[str, Any] = {}
-
-    # Only parse runners and variables from the root file (namespace is None)
-    if namespace is None:
-        with open(file_path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-            yaml_data = data or {}
-
-        # Extract and validate variables
-        raw_variables, var_errors = _extract_and_validate_variables(data)
-        name_errors.update(var_errors)
-
-        # Extract and validate runners and interpreters
-        runners, default_runner, interpreters, default_interpreter, runner_errors = (
-            _extract_and_validate_runners(data, project_root)
+        task = Task(
+            name=task_name,
+            cmd=task_data["cmd"],
+            desc=task_data.get("desc", ""),
+            deps=deps,
+            inputs=task_data.get("inputs", []),
+            outputs=task_data.get("outputs", []),
+            # Default working directory is the project root (where tt is
+            # invoked), NOT the directory of the file defining the task
+            working_dir=task_data.get("working_dir", "."),
+            args=task_data.get("args", []),
+            source_file=merged.task_sources.get(task_name, ""),
+            runner=runner,
+            runner_def=runner_def,
+            interpreter=interpreter,
+            interpreter_def=interpreter_def,
+            private=task_data.get("private", False),
+            pin_runner=task_data.get("pin_runner", False),
+            task_output=_parse_task_output(task_name, task_data.get("task_output")),
         )
-        name_errors.update(runner_errors)
 
-    # Merge runners and variables from imported files
-    runners.update(parsed.runners)
-    raw_variables.update(parsed.raw_variables)
+        if task.args:
+            _check_case_sensitive_arg_collisions(task.args, task_name)
 
-    return tasks, runners, interpreters, default_runner, default_interpreter, raw_variables, yaml_data, name_errors
+        tasks[task_name] = task
 
-
-def collect_reachable_tasks(tasks: dict[str, Task], root_task: str) -> set[str]:
-    """
-    Collect all tasks reachable from the root task via dependencies.
-
-    Uses BFS to traverse the dependency graph and collect all task names
-    that could potentially be executed when running the root task.
-
-    Args:
-    tasks: Dictionary mapping task names to Task objects
-    root_task: Name of the root task to start traversal from
-
-    Returns:
-    Set of task names reachable from root_task (includes root_task itself)
-
-    Raises:
-    ValueError: If root_task doesn't exist
-
-    Example:
-    >>> tasks = {"a": Task("a", deps=["b"]), "b": Task("b", deps=[]), "c": Task("c", deps=[])}
-    >>> collect_reachable_tasks(tasks, "a")
-    {"a", "b"}
-    """
-    if root_task not in tasks:
-        raise ValueError(f"Root task '{root_task}' not found in recipe")
-
-    reachable = set()
-    queue = [root_task]
-
-    while queue:
-        task_name = queue.pop(0)
-
-        if task_name in reachable:
-            continue  # Already processed
-
-        reachable.add(task_name)
-
-        # Get task and process its dependencies
-        task = tasks.get(task_name)
-        if task is None:
-            # Task not found - will be caught during graph construction
-            continue
-
-        # Add dependency task names to queue
-        for dep_spec in task.deps:
-            # Extract task name from dependency specification
-            if isinstance(dep_spec, str):
-                dep_name = dep_spec
-            elif isinstance(dep_spec, dict) and len(dep_spec) == 1:
-                dep_name = next(iter(dep_spec.keys()))
-            else:
-                # Invalid format - will be caught during graph construction
-                continue
-
-            if dep_name not in reachable:
-                queue.append(dep_name)
-
-    return reachable
+    return tasks
 
 
-def collect_reachable_variables(
-    tasks: dict[str, Task],
-    runners: dict[str, Runner],
-    reachable_task_names: set[str],
+def _collect_referenced_variable_names(
+    data: dict[str, Any],
+    reachable_task_names: Iterable[str],
+    extra_runners: Iterable[str] = (),
 ) -> set[str]:
     """
-    Extract variable names used by reachable tasks.
+    Discover the {{ var.* }} names the reachable subtree references.
 
-    Searches for {{ var.* }} placeholders in task and runner definitions to determine
-    which variables are actually needed for execution.
-
-    Args:
-    tasks: Dictionary mapping task names to Task objects
-    runners: Dictionary mapping runner names to Runner objects
-    reachable_task_names: Set of task names that will be executed
-
-    Returns:
-    Set of variable names referenced by reachable tasks
-
-    Example:
-    >>> task = Task("build", cmd="echo {{ var.version }}")
-    >>> collect_reachable_variables({"build": task}, {"build"})
-    {"version"}
+    Uses the generic template-reference walker over the merged raw tree:
+    every string in a reachable task's definition (inline runner and
+    interpreter definitions included) plus the definitions of the runners
+    those tasks reference (and the default runner). Deliberately biased
+    toward over-matching - evaluating an extra variable is harmless,
+    missing one breaks rendering.
     """
-    import re
+    tasks_data = data.get("tasks")
+    if not isinstance(tasks_data, dict):
+        return set()
+    task_nodes = [
+        tasks_data[name] for name in reachable_task_names if name in tasks_data
+    ]
+    nodes: list[Any] = list(task_nodes)
 
-    variables = set()
+    referenced_runners = set(extra_runners) | {
+        task["runner"]
+        for task in task_nodes
+        if isinstance(task, dict)
+        and isinstance(task.get("runner"), str)
+        and task["runner"]
+    }
+    runners_data = data.get("runners")
+    if isinstance(runners_data, dict):
+        default_name = runners_data.get("default")
+        if isinstance(default_name, str):
+            referenced_runners.add(default_name)
+        nodes.extend(
+            config
+            for name, config in runners_data.items()
+            if name != "default" and name in referenced_runners
+        )
 
-    for task_name in reachable_task_names:
-        task = tasks.get(task_name)
-        if task is None:
-            continue
+    return collect_template_refs(nodes)["var"]
 
-        # Search in command
-        if task.cmd:
-            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(task.cmd):
-                variables.add(match.group(1))
 
-        # Search in description
-        if task.desc:
-            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(task.desc):
-                variables.add(match.group(1))
+def _variables_used(data: dict[str, Any], extra_runners: Iterable[str]) -> set[str]:
+    """The variables the tree's tasks would evaluate, directly or indirectly."""
+    tasks = data.get("tasks")
+    referenced = _collect_referenced_variable_names(
+        data, tasks if isinstance(tasks, dict) else (), extra_runners
+    )
+    return _expand_variable_dependencies(referenced, data.get("variables") or {})
 
-        # Search in working_dir
-        if task.working_dir:
-            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(task.working_dir):
-                variables.add(match.group(1))
 
-        # Search in inputs
-        if task.inputs:
-            for input_pattern in task.inputs:
-                if isinstance(input_pattern, str):
-                    for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(input_pattern):
-                        variables.add(match.group(1))
-                elif isinstance(input_pattern, dict):
-                    # Named input - check the path value
-                    for input_path in input_pattern.values():
-                        if isinstance(input_path, str):
-                            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(input_path):
-                                variables.add(match.group(1))
+def _default_runner_is_used(data: dict[str, Any], overrides: Iterable[str]) -> bool:
+    """
+    Whether anything falls back on 'runners: default:'. A task naming no
+    runner does, unless the CLI overrides every task's runner; so does an
+    'eval:' variable, whose command runs in the default runner's shell.
+    """
+    tasks = data.get("tasks")
+    if not overrides and isinstance(tasks, dict):
+        if any(isinstance(t, dict) and not t.get("runner") for t in tasks.values()):
+            return True
 
-        # Search in outputs
-        if task.outputs:
-            for output_pattern in task.outputs:
-                if isinstance(output_pattern, str):
-                    for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(output_pattern):
-                        variables.add(match.group(1))
-                elif isinstance(output_pattern, dict):
-                    # Named output - check the path value
-                    for output_path in output_pattern.values():
-                        if isinstance(output_path, str):
-                            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(output_path):
-                                variables.add(match.group(1))
+    runners = {k: v for k, v in data["runners"].items() if k != "default"}
+    variables = data.get("variables")
+    if not isinstance(variables, dict):
+        return False
+    return any(
+        isinstance(variables.get(name), dict) and "eval" in variables[name]
+        for name in _variables_used({**data, "runners": runners}, overrides)
+    )
 
-        # Search in argument defaults
-        if task.args:
-            for arg_spec in task.args:
-                if isinstance(arg_spec, dict):
-                    for arg_dict in arg_spec.values():
-                        if isinstance(arg_dict, dict) and "default" in arg_dict:
-                            default = arg_dict["default"]
-                            if isinstance(default, str):
-                                for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(default):
-                                    variables.add(match.group(1))
 
-        # Search in dependency argument templates
-        if task.deps:
-            for dep_spec in task.deps:
-                if isinstance(dep_spec, dict):
-                    for arg_spec in dep_spec.values():
-                        # Positional args (list)
-                        if isinstance(arg_spec, list):
-                            for val in arg_spec:
-                                if isinstance(val, str):
-                                    for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(val):
-                                        variables.add(match.group(1))
-                        # Named args (dict)
-                        elif isinstance(arg_spec, dict):
-                            for val in arg_spec.values():
-                                if isinstance(val, str):
-                                    for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(val):
-                                        variables.add(match.group(1))
+def _prune_unused_definitions(
+    data: dict[str, Any],
+    keep_runners: Iterable[str],
+    keep_interpreters: Iterable[str],
+) -> None:
+    """
+    Drop, in place, every runner, interpreter and variable the tree's tasks
+    do not use, so that a defect in one of them cannot fail the request.
+    """
+    runners = data.get("runners")
+    if (
+        isinstance(runners, dict)
+        and "default" in runners
+        and not _default_runner_is_used(data, keep_runners)
+    ):
+        del runners["default"]
 
-        if task.runner:
-            if task.runner in runners:
-                env = runners[task.runner]
+    # Runners first: only the survivors contribute references to the others
+    prune_unreferenced_runners(data, keep=keep_runners)
+    prune_unreferenced_interpreters(data, keep=keep_interpreters)
 
-                if isinstance(env, DockerRunner) and env.dockerfile:
-                    for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(env.dockerfile):
-                        variables.add(match.group(1))
-
-                    if env.context != "":
-                        for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(env.context):
-                            variables.add(match.group(1))
-
-                    if 0 != len(env.volumes):
-                        for v in env.volumes:
-                            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(v):
-                                variables.add(match.group(1))
-
-                    if 0 != len(env.ports):
-                        for p in env.ports:
-                            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(p):
-                                variables.add(match.group(1))
-
-                    if 0 != len(env.env_vars):
-                        for k, v in env.env_vars.items():
-                            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(v):
-                                variables.add(match.group(1))
-
-                    if env.working_dir != "":
-                        for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(env.working_dir):
-                            variables.add(match.group(1))
-
-                    for arg in env.args.build + env.args.run:
-                        for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(arg):
-                            variables.add(match.group(1))
-
-    return variables
+    variables = data.get("variables")
+    if isinstance(variables, dict):
+        used = _variables_used(data, keep_runners)
+        data["variables"] = {k: v for k, v in variables.items() if k in used}
 
 
 def parse_recipe(
-    recipe_path: Path, project_root: Path | None = None, root_task: str | None = None
+    recipe_path: Path,
+    project_root: Path | None = None,
+    root_task: str | None = None,
+    prune_unreachable: bool = False,
+    keep_runners: Iterable[str] = (),
+    keep_interpreters: Iterable[str] = (),
+    for_display: bool = False,
 ) -> Recipe:
     """
     Parse a recipe file and handle imports recursively.
@@ -2621,6 +2217,18 @@ def parse_recipe(
     root_task: Optional root task for lazy variable evaluation. If provided, only variables
     used by tasks reachable from root_task will be evaluated (optimization).
     If None, all variables will be evaluated (for --list command compatibility).
+    prune_unreachable: If True (every CLI command), drop before construction
+    what the request does not use, so its defects are tolerated: tasks not
+    reachable from root_task, then the runners, interpreters and variables
+    no surviving task uses. Every task survives when there is no root_task
+    (--list) or it is not in the recipe (the CLI reports that itself,
+    against the full task list). False validates the whole file.
+    keep_runners: Runner names pruning must retain (CLI --runner override)
+    keep_interpreters: Interpreter names pruning must retain (CLI
+    --interpreter override)
+    for_display: The command only prints, so the schema does not fail it
+    unless the recipe cannot be built, and variables are left for the caller
+    to evaluate with Recipe.evaluate_for_display
 
     Returns:
     Recipe object with all tasks (including recursively imported tasks) and evaluated variables
@@ -2638,13 +2246,60 @@ def parse_recipe(
     if project_root is None:
         project_root = recipe_path.parent
 
-    # Parse main file - it will recursively handle all imports
-    # Variables are NOT evaluated here (lazy evaluation)
-    tasks, runners, interpreters, default_runner, default_interpreter, raw_variables, yaml_data, name_errors = _parse_file_with_env(
-        recipe_path, namespace=None, project_root=project_root
+    # Everything is built from the raw-dict merge: imported definitions
+    # arrive already namespaced, with run_in / pinned-runner selection, dep
+    # rewriting and var-reference rewriting applied as dict transforms.
+    # Variables are NOT evaluated here (lazy evaluation).
+    merged = merge_recipe_files(recipe_path)
+
+    tasks_data = merged.data.get("tasks") or {}
+    defined_task_names = (
+        frozenset(tasks_data) if isinstance(tasks_data, dict) else frozenset()
+    )
+    if prune_unreachable and isinstance(tasks_data, dict):
+        if root_task and root_task in tasks_data:
+            reachable = collect_reachable_task_names(tasks_data, root_task)
+            merged.data["tasks"] = {
+                name: task for name, task in tasks_data.items() if name in reachable
+            }
+        _prune_unused_definitions(merged.data, keep_runners, keep_interpreters)
+
+    if not for_display:
+        _schema_validate(merged.data, recipe_path)
+
+    try:
+        recipe = _build_recipe(
+            merged, recipe_path, project_root, keep_runners, defined_task_names
+        )
+    except Exception:
+        # Unchecked, so the schema may be able to name what is wrong
+        _schema_validate(merged.data, recipe_path)
+        raise
+
+    if not for_display:
+        # If root_task is provided: evaluate only reachable variables
+        # If root_task is None: evaluate all variables
+        recipe.evaluate_variables(root_task)
+
+    return recipe
+
+
+def _build_recipe(
+    merged: MergedRecipe,
+    recipe_path: Path,
+    project_root: Path,
+    keep_runners: Iterable[str],
+    defined_task_names: frozenset[str],
+) -> Recipe:
+    """Construct the Recipe, variables unevaluated, from the merged tree."""
+    tasks = _build_tasks_from_merged(merged)
+    runners, default_runner, interpreters, default_interpreter = (
+        _parse_runners_from_data(merged.data, project_root)
     )
 
     _materialise_inline_definitions(tasks, runners, interpreters, project_root)
+
+    raw_variables = merged.data.get("variables")
 
     # Create recipe with raw (unevaluated) variables
     recipe = Recipe(
@@ -2656,22 +2311,50 @@ def parse_recipe(
         default_runner=default_runner,
         default_interpreter=default_interpreter,
         variables={},  # Empty initially (deprecated field)
-        raw_variables=raw_variables,
+        # Only a recipe nobody checked can hold anything but a mapping
+        raw_variables=raw_variables if isinstance(raw_variables, dict) else {},
         evaluated_variables={},  # Empty initially
         _variables_evaluated=False,
-        _original_yaml_data=yaml_data,
-        _name_errors=name_errors,
+        # The merged tree serves as the eval-variable context (default
+        # runner's interpreter lookup); its root 'default:' keys survive
+        # the merge, and imported interpreters are resolvable in it
+        _original_yaml_data=merged.data,
+        _name_errors=dict(merged.name_errors),
+        override_runners=frozenset(keep_runners),
+        defined_task_names=defined_task_names,
     )
 
     # Validate that task-level interpreter names reference defined interpreters.
     _validate_task_interpreter_refs(recipe)
 
-    # Trigger lazy variable evaluation
-    # If root_task is provided: evaluate only reachable variables
-    # If root_task is None: evaluate all variables (for --list)
-    recipe.evaluate_variables(root_task)
-
     return recipe
+
+
+def _schema_validate(merged_data: dict, recipe_path: Path) -> None:
+    """
+    Check the merged tree against the recipe schema.
+
+    Runs on the pruned tree, so defects in tasks this invocation never
+    reaches stay tolerated, and before anything is built from it: the
+    construction code reads fields the schema has just guaranteed, which is
+    what lets the hand-written shape checks retire (slice 8). When a task is
+    run, variables are evaluated later still, so no 'eval:' command runs on
+    the strength of a structurally broken recipe.
+
+    Raises:
+    ValueError: If the merged tree does not match the schema
+    """
+    import jsonschema
+
+    from tasktree.recipe_schema import (
+        merged_tree_validator,
+        schema_error_message,
+    )
+
+    validator = merged_tree_validator()
+    error = jsonschema.exceptions.best_match(validator.iter_errors(merged_data))
+    if error is not None:
+        raise ValueError(schema_error_message(error, recipe_path))
 
 
 def _materialise_inline_definitions(
@@ -2718,337 +2401,37 @@ def _validate_task_interpreter_refs(recipe: Recipe) -> None:
             )
 
 
-def _parse_file(
-    file_path: Path,
-    namespace: str | None,
-    project_root: Path,
-    import_stack: list[Path] | None = None,
-    blanket_runner: str = "",
-) -> ParsedFileResult:
+def _parse_task_output(task_name: str, value: object) -> TaskOutputTypes | None:
     """
-    Parse a single YAML file and return tasks, recursively processing imports.
+    Convert a recipe's ``task_output`` value to the enum member it names.
+
+    Left as a string it reaches the executor as the wrong type. Came from
+    main (issue #223); the construction site it was written against is gone,
+    so it is applied where this branch builds a task instead.
+
+    The schema already restricts the value to the members' names, so the
+    error here is for the paths that do not go through it -- and it costs
+    one branch to keep.
 
     Args:
-    file_path: Path to YAML file
-    namespace: Optional namespace prefix for tasks
-    project_root: Root directory of the project
-    import_stack: Stack of files being imported (for circular detection)
-    blanket_runner: Optional runner name to apply to all non-pinned tasks in this file
+    task_name: Named in the error, since the recipe may define many tasks
+    value: The raw ``task_output`` value, or None when unset
 
     Returns:
-    ParsedFileResult containing tasks, runners, and raw variables
+    The matching TaskOutputTypes member, or None
 
     Raises:
-    CircularImportError: If a circular import is detected
-    FileNotFoundError: If an imported file doesn't exist
-    ValueError: If task structure is invalid
+    ValueError: If the value names no member
     """
-    # Initialize import stack if not provided
-    if import_stack is None:
-        import_stack = []
-
-    # Detect circular imports
-    if file_path in import_stack:
-        chain = " → ".join(str(f.name) for f in import_stack + [file_path])
-        raise CircularImportError(f"Circular import detected: {chain}")
-
-    # Add current file to stack
-    import_stack.append(file_path)
-
-    # Load YAML (explicit UTF-8 encoding to handle Unicode on Windows where default is cp1252)
-    with open(file_path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-
-    if data is None:
-        data = {}
-
-    tasks: dict[str, Task] = {}
-    runners: dict[str, Runner] = {}
-    raw_variables: dict[str, Any] = {}
-    name_errors: dict[str, str] = {}
-    # TODO: Understand why this is not used.
-    # file_dir = file_path.parent
-
-    # Default working directory is the project root (where tt is invoked)
-    # NOT the directory where the tasks file is located
-    default_working_dir = "."
-
-    # Track local import namespaces for dependency rewriting
-    local_import_namespaces: set[str] = set()
-
-    # Process nested imports FIRST
-    imports = data.get("imports", [])
-    if imports:
-        for import_spec in imports:
-            child_file = import_spec["file"]
-            child_namespace = import_spec["as"]
-            child_run_in = import_spec.get("run_in", "")
-
-            # Track this namespace as a local import
-            local_import_namespaces.add(child_namespace)
-
-            # Build full namespace chain
-            full_namespace = (
-                f"{namespace}.{child_namespace}" if namespace else child_namespace
-            )
-
-            # Resolve import path relative to current file's directory
-            child_path = file_path.parent / child_file
-            if not child_path.exists():
-                raise FileNotFoundError(f"Import file not found: {child_path}")
-
-            # Recursively process with namespace chain and import stack
-            nested_result = _parse_file(
-                child_path,
-                full_namespace,
-                project_root,
-                import_stack.copy(),  # Pass copy to avoid shared mutation
-                child_run_in,  # Pass blanket runner to imported file
-            )
-
-            tasks.update(nested_result.tasks)
-
-            # Selective runner import: Only import runners referenced by pinned tasks
-            #
-            # Rationale: This allows root files to provide blanket runner overrides
-            # for non-pinned imported tasks without namespace pollution. Tasks with
-            # pin_runner=true explicitly opt-in to bringing their runners along.
-            # Non-pinned tasks will use the blanket runner specified in run_in import option.
-            #
-            # Example:
-            #   imports:
-            #     - file: build.yaml
-            #       as: build
-            #       run_in: docker  # Blanket override for non-pinned tasks
-            #
-            # If build.yaml has:
-            #   - task1 with runner: shell, pin_runner: true  -> Uses build.shell (imported)
-            #   - task2 with no runner                        -> Uses docker (blanket override)
-            pinned_runner_names = {
-                task.runner
-                for task in nested_result.tasks.values()
-                if task.pin_runner and task.runner
-            }
-            # Selective import of runners (Step 3.2)
-            # Import only runners that are referenced by pinned tasks.
-            # Note: Runners in nested_result are already namespaced by the recursive parse,
-            # so we don't add another namespace prefix here.
-            # Example: runner "shell" in build.yaml is already "build.shell" in nested_result
-            runners_to_import = {
-                name: runner
-                for name, runner in nested_result.runners.items()
-                if name in pinned_runner_names
-            }
-            runners.update(runners_to_import)
-
-            raw_variables.update(nested_result.raw_variables)
-            name_errors.update(nested_result.name_errors)
-
-    # Validate top-level keys (only these sections are allowed)
-    valid_top_level_keys = {"imports", "runners", "interpreters", "tasks", "variables"}
-
-    # Check if tasks key is missing when there appear to be task definitions at root
-    # Do this BEFORE checking for unknown keys, to provide better error message
-    if "tasks" not in data and data:
-        # Check if there are potential task definitions at root level
-        potential_tasks = [
-            k
-            for k, v in data.items()
-            if isinstance(v, dict) and k not in valid_top_level_keys
-        ]
-
-        if potential_tasks:
-            raise ValueError(
-                f"Invalid recipe format in {file_path}\n\n"
-                f"Task definitions must be under a top-level 'tasks:' key.\n\n"
-                f"Found these keys at root level: {', '.join(potential_tasks)}\n\n"
-                f"Did you mean:\n\n"
-                f"tasks:\n"
-                + "\n".join(f"  {k}:" for k in potential_tasks)
-                + "\n    cmd: ...\n\n"
-                f"Valid top-level keys are: {', '.join(sorted(valid_top_level_keys))}"
-            )
-
-    # Now check for other invalid top-level keys (non-dict values)
-    invalid_keys = set(data.keys()) - valid_top_level_keys
-    if invalid_keys:
+    if value is None:
+        return None
+    try:
+        return TaskOutputTypes(value)
+    except ValueError:
+        valid = ", ".join(t.value for t in TaskOutputTypes)
         raise ValueError(
-            f"Invalid recipe format in {file_path}\n\n"
-            f"Unknown top-level keys: {', '.join(sorted(invalid_keys))}\n\n"
-            f"Valid top-level keys are:\n"
-            f"  - imports      (for importing task files)\n"
-            f"  - runners      (for runner configuration)\n"
-            f"  - interpreters (for interpreter definitions)\n"
-            f"  - variables    (for variable definitions)\n"
-            f"  - tasks        (for task definitions)"
-        )
-
-    # Extract tasks from "tasks" key
-    tasks_data = data.get("tasks", {})
-    if tasks_data is None:
-        tasks_data = {}
-
-    # Process local tasks
-    for task_name, task_data in tasks_data.items():
-        if not isinstance(task_data, dict):
-            raise ValueError(f"Task '{task_name}' must be a dictionary")
-
-        task_name_error = _validate_local_item_name(task_name, "Task")
-        if task_name_error:
-            raise ValueError(task_name_error)
-
-        if "cmd" not in task_data:
-            raise ValueError(f"Task '{task_name}' missing required 'cmd' field")
-
-        # Apply namespace if provided
-        full_name = f"{namespace}.{task_name}" if namespace else task_name
-
-        # Set working directory
-        working_dir = task_data.get("working_dir", default_working_dir)
-
-        # Rewrite dependencies with namespace
-        deps = task_data.get("deps", [])
-        if isinstance(deps, str):
-            deps = [deps]
-        if namespace:
-            # Rewrite dependencies: only prefix if it's a local reference
-            # A dependency is local if:
-            # 1. It has no dots (simple name like "init")
-            # 2. It starts with a local import namespace (like "base.setup" when "base" is imported)
-            rewritten_deps = []
-            for dep in deps:
-                if isinstance(dep, str):
-                    # Simple string dependency
-                    if "." not in dep:
-                        # Simple name - always prefix
-                        rewritten_deps.append(f"{namespace}.{dep}")
-                    else:
-                        # Check if it starts with a local import namespace
-                        dep_root = dep.split(".", 1)[0]
-                        if dep_root in local_import_namespaces:
-                            # Local import reference - prefix it
-                            rewritten_deps.append(f"{namespace}.{dep}")
-                        else:
-                            # External reference - keep as-is
-                            rewritten_deps.append(dep)
-                elif isinstance(dep, dict):
-                    # Dict dependency with args - rewrite the task name key
-                    rewritten_dep = {}
-                    for t_name, args in dep.items():
-                        if "." not in t_name:
-                            # Simple name - prefix it
-                            rewritten_dep[f"{namespace}.{t_name}"] = args
-                        else:
-                            # Check if it starts with a local import namespace
-                            dep_root = t_name.split(".", 1)[0]
-                            if dep_root in local_import_namespaces:
-                                # Local import reference - prefix it
-                                rewritten_dep[f"{namespace}.{t_name}"] = args
-                            else:
-                                # External reference - keep as-is
-                                rewritten_dep[t_name] = args
-                    rewritten_deps.append(rewritten_dep)
-                else:
-                    # Unknown type - keep as-is
-                    rewritten_deps.append(dep)
-            deps = rewritten_deps
-
-        # The task's runner is either the name of a runner (namespaced for
-        # imported tasks) or an inline definition dict (materialised into a
-        # named runner in parse_recipe, once the interpreters registry exists).
-        runner_value = task_data.get("runner", "")
-        runner_def = None
-        if isinstance(runner_value, dict):
-            runner = ""
-            runner_def = runner_value
-        elif isinstance(runner_value, str):
-            runner = runner_value
-            if namespace and runner:
-                runner = f"{namespace}.{runner}"
-        else:
-            raise ValueError(
-                f"Task '{task_name}': 'runner' must be a runner name or an "
-                f"inline runner definition mapping"
-            )
-
-        # Task interpreter is the NAME of an interpreter from the 'interpreters'
-        # section (existence validated post-parse, see _validate_interpreter_refs)
-        # or an inline definition dict (materialised in parse_recipe).
-        interpreter_value = task_data.get("interpreter", "")
-        interpreter_def = None
-        if isinstance(interpreter_value, dict):
-            interpreter = ""
-            interpreter_def = interpreter_value
-        elif isinstance(interpreter_value, str):
-            interpreter = interpreter_value
-        else:
-            raise ValueError(
-                f"Task '{task_name}': 'interpreter' must be an interpreter name "
-                f"or an inline interpreter definition mapping"
-            )
-
-        task = Task(
-            name=full_name,
-            cmd=task_data["cmd"],
-            desc=task_data.get("desc", ""),
-            deps=deps,
-            inputs=task_data.get("inputs", []),
-            outputs=task_data.get("outputs", []),
-            working_dir=working_dir,
-            args=task_data.get("args", []),
-            source_file=str(file_path),
-            runner=runner,
-            runner_def=runner_def,
-            interpreter=interpreter,
-            interpreter_def=interpreter_def,
-            private=task_data.get("private", False),
-            pin_runner=task_data.get("pin_runner", False),
-            task_output=_parse_task_output(task_name, task_data.get("task_output")),
-        )
-
-        # Apply blanket runner to non-pinned tasks from imports (an inline
-        # runner definition counts as an explicit task-level runner)
-        if blanket_runner and not task.pin_runner and not task.runner and task.runner_def is None:
-            task.runner = blanket_runner
-
-        # Rewrite {{ var.* }} references in imported tasks
-        if namespace:
-            _rewrite_task_variable_references(task, namespace)
-
-        # Check for case-sensitive argument collisions
-        if task.args:
-            _check_case_sensitive_arg_collisions(task.args, full_name)
-
-        tasks[full_name] = task
-
-    # Parse runners and variables from imported files (namespace is set) and apply namespace prefix
-    # Root file runners/variables are handled by _parse_file_with_env, not here
-    if namespace:
-        local_runners, _, _, _ = _parse_runners_from_data(data, project_root)
-        for runner_name, runner in local_runners.items():
-            full_runner_name = f"{namespace}.{runner_name}"
-            error = _validate_local_item_name(runner_name, "Runner")
-            if error:
-                name_errors[full_runner_name] = error
-            runner.name = full_runner_name
-            _rewrite_runner_variable_references(runner, namespace)
-            runners[full_runner_name] = runner
-
-        local_vars = data.get("variables", {})
-        if isinstance(local_vars, dict):
-            for var_name, var_value in local_vars.items():
-                full_var_name = f"{namespace}.{var_name}"
-                error = _validate_local_item_name(var_name, "Variable")
-                if error:
-                    name_errors[full_var_name] = error
-                raw_variables[full_var_name] = _rewrite_variable_references_in_raw_value(
-                    var_value, namespace
-                )
-
-    # Remove current file from stack
-    import_stack.pop()
-
-    return ParsedFileResult(tasks=tasks, runners=runners, raw_variables=raw_variables, name_errors=name_errors)
+            f"Task '{task_name}': invalid task_output {value!r}. Valid values: {valid}"
+        ) from None
 
 
 def _check_case_sensitive_arg_collisions(args: list[str], task_name: str) -> None:
@@ -3088,6 +2471,157 @@ def _check_case_sensitive_arg_collisions(args: list[str], task_name: str) -> Non
                 )
         else:
             seen_lower[lower_name] = name
+
+
+_STATIC_RENDERABLE_PREFIXES = frozenset({"var", "env", "tt"})
+
+# A description or argument spec belongs to one known task, so it may name
+# tt.task_name as well as the host-global builtins a shared runner may use.
+_STATIC_ALLOWED_TT_NAMES = _RUNNER_ALLOWED_TT_NAMES | {"task_name"}
+
+
+def render_static_value(
+    value: Any,
+    variables: dict[str, str],
+    builtins: dict[str, str] | None = None,
+    where: str = "",
+) -> Any:
+    """
+    Render one value of a field that cannot depend on the invocation.
+
+    A task's description, and the parts of an argument spec, are rendered
+    here -- early and once -- rather than at the point they are used.
+    Neither can name an argument: a description is printed by --list with no
+    invocation at all, and an argument default cannot refer to arguments.
+    Patterns are the opposite case, and render at the point of use.
+
+    ``var``, ``env`` and the task-independent ``tt.*`` builtins are
+    available. A value naming a per-task namespace (``arg``, ``dep``,
+    ``self``) is returned untouched rather than failing, since those are
+    resolved by their own passes later on.
+
+    A ``tt.*`` name that cannot be resolved this early is reported rather
+    than passed through, because passing it through means handing the shell
+    a literal ``{{ tt.working_dir }}`` and calling it success.
+
+    Args:
+    value: One value from an argument spec (default, min, max, a choice, ...)
+    variables: Evaluated recipe variables
+    builtins: Built-in variable values available here, as
+              host_builtin_variables returns them plus tt.task_name
+    where: Names the field in errors, e.g. "Task 'build'"
+
+    Returns:
+    The rendered value, or the value unchanged if it is not a string or
+    names a namespace this phase cannot resolve
+
+    Raises:
+    ValueError: If the value names a tt builtin that is not available here
+    """
+    if not isinstance(value, str):
+        return value
+
+    refs = collect_template_refs(value)
+    if any(
+        refs[prefix]
+        for prefix in TEMPLATE_PREFIXES
+        if prefix not in _STATIC_RENDERABLE_PREFIXES
+    ):
+        return value
+
+    unavailable = sorted(
+        name for name in refs["tt"] if name not in _STATIC_ALLOWED_TT_NAMES
+    )
+    if unavailable:
+        offenders = ", ".join(f"tt.{name}" for name in unavailable)
+        allowed = ", ".join(
+            f"tt.{name}" for name in sorted(_STATIC_ALLOWED_TT_NAMES)
+        )
+        raise ValueError(
+            f"{where}: {offenders} cannot be used in a description or an "
+            f"argument specification. Descriptions are printed without "
+            f"running anything, and argument values are settled before a "
+            f"task starts, so values that depend on the run are not "
+            f"available yet. Allowed: var.*, env.*, {allowed}."
+        )
+
+    from tasktree.rendering import render
+    from tasktree.task_config import build_task_config
+
+    return render(value, build_task_config(variables=variables, builtins=builtins))
+
+
+class _UnrenderedDefault(str):
+    """A default as written, carrying why it could not be rendered."""
+
+    def __init__(self, written: str):
+        super().__init__()
+        self.error = ""
+
+
+def _render_default(
+    value: Any,
+    variables: dict[str, str],
+    builtins: dict[str, str] | None,
+    where: str,
+) -> Any:
+    """
+    Render a default, leaving the failure for whoever takes it: a caller that
+    supplies the argument never does.
+    """
+    try:
+        return render_static_value(value, variables, builtins, where)
+    except Exception as e:
+        unrendered = _UnrenderedDefault(value)
+        unrendered.error = str(e)
+        return unrendered
+
+
+def render_arg_spec(
+    arg_spec: Any,
+    variables: dict[str, str],
+    builtins: dict[str, str] | None = None,
+    where: str = "",
+) -> Any:
+    """
+    Render the templates in one argument spec.
+
+    Args:
+    arg_spec: An entry of a task's ``args`` list, in any of its shapes
+    variables: Evaluated recipe variables
+    builtins: Built-in variable values available here
+    where: Names the task in errors, e.g. "Task 'build'"
+
+    Returns:
+    The spec with its string values rendered, as a new object; shapes that
+    hold no templates are returned as they are
+    """
+    if isinstance(arg_spec, str):
+        return render_static_value(arg_spec, variables, builtins, where)
+    if not isinstance(arg_spec, dict):
+        return arg_spec
+
+    rendered: dict[str, Any] = {}
+    for arg_name, details in arg_spec.items():
+        if isinstance(details, dict):
+            rendered[arg_name] = {
+                key: (
+                    [
+                        render_static_value(item, variables, builtins, where)
+                        for item in value
+                    ]
+                    if isinstance(value, list)
+                    else (
+                        _render_default if key == "default" else render_static_value
+                    )(value, variables, builtins, where)
+                )
+                for key, value in details.items()
+            }
+        else:
+            rendered[arg_name] = render_static_value(
+                details, variables, builtins, where
+            )
+    return rendered
 
 
 def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
@@ -3130,11 +2664,6 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     """
     # Handle dictionary format: { argname: { type: ..., default: ... } }
     if isinstance(arg_spec, dict):
-        if len(arg_spec) != 1:
-            raise ValueError(
-                f"Argument dictionary must have exactly one key (the argument name), got: {list(arg_spec.keys())}"
-            )
-
         # Extract the argument name and its configuration
         arg_name, config = next(iter(arg_spec.items()))
 
@@ -3142,18 +2671,6 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
         is_exported = arg_name.startswith("$")
         if is_exported:
             arg_name = arg_name[1:]  # Remove $ prefix
-
-        # Validate argument name
-        if not arg_name or not isinstance(arg_name, str):
-            raise ValueError(
-                f"Argument name must be a non-empty string, got: {arg_name!r}"
-            )
-
-        # Config must be a dictionary
-        if not isinstance(config, dict):
-            raise ValueError(
-                f"Argument '{arg_name}' configuration must be a dictionary, got: {type(config).__name__}"
-            )
 
         return _parse_arg_dict(arg_name, config, is_exported)
 
@@ -3203,18 +2720,13 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     Raises:
     ValueError: If dictionary format is invalid
     """
-    # Validate dictionary keys
-    valid_keys = {"type", "default", "min", "max", "choices"}
-    invalid_keys = set(config.keys()) - valid_keys
-    if invalid_keys:
-        raise ValueError(
-            f"Invalid keys in argument '{arg_name}' configuration: {', '.join(sorted(invalid_keys))}\n"
-            f"Valid keys are: {', '.join(sorted(valid_keys))}"
-        )
-
     # Extract values
     arg_type = config.get("type")
     default = config.get("default")
+    default_error = getattr(default, "error", None)
+    if default_error is not None:
+        # Not a value, so there is nothing to infer from or validate
+        written, default = str(default), None
     min_val = config.get("min")
     max_val = config.get("max")
     choices = config.get("choices")
@@ -3240,14 +2752,6 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
 
     # Validate choices
     if choices is not None:
-        # Validate choices is a list
-        if not isinstance(choices, list):
-            raise ValueError(f"Argument '{arg_name}': choices must be a list")
-
-        # Validate choices is not empty
-        if len(choices) == 0:
-            raise ValueError(f"Argument '{arg_name}': choices list cannot be empty")
-
         # Check for mutual exclusivity with min/max
         if min_val is not None or max_val is not None:
             raise ValueError(
@@ -3429,7 +2933,8 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     return ArgSpec(
         name=arg_name,
         arg_type=arg_type,
-        default=default_str,
+        default=default_str if default_error is None else written,
+        default_error=default_error,
         is_exported=is_exported,
         min_val=min_val,
         max_val=max_val,
@@ -3460,29 +2965,15 @@ def parse_dependency_spec(
     """
     # Simple string case
     if isinstance(dep_spec, str):
-        return DependencyInvocation(task_name=dep_spec, args=None)
+        return DependencyInvocation(
+            task_name=dep_spec, args=_bare_dependency_args(dep_spec, recipe)
+        )
 
     # Dictionary case
-    if not isinstance(dep_spec, dict):
-        raise ValueError(
-            f"Dependency must be a string or dictionary, got: {type(dep_spec).__name__}"
-        )
-
-    # Validate dict has exactly one key
-    if len(dep_spec) != 1:
-        raise ValueError(
-            f"Dependency dictionary must have exactly one key (the task name), got: {list(dep_spec.keys())}"
-        )
-
     task_name, arg_spec = next(iter(dep_spec.items()))
 
-    # Validate task name
-    if not isinstance(task_name, str) or not task_name:
-        raise ValueError(
-            f"Dependency task name must be a non-empty string, got: {task_name!r}"
-        )
-
-    # Check for empty list (explicitly disallowed)
+    # Not the schema's to reject: it would do so for tasks the request never
+    # reaches but has to list
     if isinstance(arg_spec, list) and len(arg_spec) == 0:
         raise ValueError(
             f"Empty argument list for dependency '{task_name}' is not allowed.\n"
@@ -3502,6 +2993,51 @@ def parse_dependency_spec(
         f"Dependency arguments for '{task_name}' must be a list (positional) or dict (named), "
         f"got: {type(arg_spec).__name__}"
     )
+
+
+def _bare_dependency_args(task_name: str, recipe: Recipe) -> dict[str, Any] | None:
+    """
+    The arguments a dependency named on its own is invoked with.
+
+    The positional and named forms both fill in the defaults for whatever
+    the caller leaves out. Naming a task on its own leaves out all of them,
+    so all of them are filled: without this the task is invoked with no
+    arguments at all, and a command referencing one fails with nothing to
+    substitute.
+
+    Args:
+    task_name: The dependency's task name
+    recipe: Recipe containing task definitions
+
+    Returns:
+    The defaults by argument name, or None when there are none to fill.
+    None rather than an empty dict so that a dependency taking no arguments
+    keeps the invocation identity -- and so the cache key -- it always had.
+
+    An argument with no default is left out rather than reported here. A
+    task whose required argument is never supplied is a recipe error, but
+    the error for it belongs with whatever first needs the value, not with
+    reading the dependency list. A task that does not exist is left alone
+    too, so the existing "not found" reporting is still what the user sees.
+    """
+    task = recipe.get_task(task_name)
+    if task is None or not task.args:
+        return None
+
+    defaults: dict[str, Any] = {}
+    for spec in task.args:
+        parsed = parse_arg_spec(spec)
+        if parsed.default is None:
+            continue
+        # Defaults in task specs are always strings, convert them
+        click_type = get_click_type(
+            parsed.arg_type, min_val=parsed.min_val, max_val=parsed.max_val
+        )
+        defaults[parsed.name] = click_type.convert(
+            parsed.usable_default(), None, None
+        )
+
+    return defaults or None
 
 
 def _get_validated_task(task_name: str, recipe: Recipe) -> Task:
@@ -3580,7 +3116,9 @@ def _parse_positional_dependency_args(
             click_type = get_click_type(
                 spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
             )
-            args_dict[spec.name] = click_type.convert(spec.default, None, None)
+            args_dict[spec.name] = click_type.convert(
+                spec.usable_default(), None, None
+            )
         else:
             raise ValueError(
                 f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
@@ -3644,7 +3182,9 @@ def _parse_named_dependency_args(
             click_type = get_click_type(
                 spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
             )
-            normalized_args[spec.name] = click_type.convert(spec.default, None, None)
+            normalized_args[spec.name] = click_type.convert(
+                spec.usable_default(), None, None
+            )
         else:
             # Required arg not provided
             raise ValueError(
@@ -3655,7 +3195,13 @@ def _parse_named_dependency_args(
 
 
 def get_recipe(
-    logger: Logger, recipe_file: Optional[str] = None, root_task: Optional[str] = None
+    logger: Logger,
+    recipe_file: Optional[str] = None,
+    root_task: Optional[str] = None,
+    prune_unreachable: bool = False,
+    keep_runners: Iterable[str] = (),
+    keep_interpreters: Iterable[str] = (),
+    for_display: bool = False,
 ) -> Optional[Recipe]:
     """
     Get parsed recipe or None if not found.
@@ -3665,6 +3211,12 @@ def get_recipe(
     recipe_file: Optional path to recipe file. If not provided, searches for recipe file.
     root_task: Optional root task for lazy variable evaluation. If provided, only variables
     reachable from this task will be evaluated (performance optimization).
+    prune_unreachable: Drop what the request does not use before
+    construction (see parse_recipe).
+    keep_runners: Runner names pruning must retain (CLI --runner override)
+    keep_interpreters: Interpreter names pruning must retain (CLI
+    --interpreter override)
+    for_display: The command only prints (see parse_recipe)
     """
     if recipe_file:
         recipe_path = Path(recipe_file)
@@ -3686,14 +3238,145 @@ def get_recipe(
         project_root = None
 
     try:
-        return parse_recipe(recipe_path, project_root, root_task)
+        return parse_recipe(
+            recipe_path,
+            project_root,
+            root_task,
+            prune_unreachable,
+            keep_runners=keep_runners,
+            keep_interpreters=keep_interpreters,
+            for_display=for_display,
+        )
     except Exception as e:
         logger.error(f"[red]Error parsing recipe: {e}[/red]")
         raise typer.Exit(1)
 
 
+def _convert_arg_value(
+    logger: Logger, spec: ArgSpec, raw: Any, what: str
+) -> Any:
+    """
+    Convert one argument value to the type its spec declares.
+
+    Args:
+    logger: Logger interface for output
+    spec: The argument's parsed specification
+    raw: The value to convert
+    what: How to describe the value in an error, e.g. "value" or
+          "default value"
+
+    Returns:
+    The converted value
+
+    Raises:
+    typer.Exit: If conversion fails or the value is not among the choices
+    """
+    try:
+        click_type = get_click_type(
+            spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
+        )
+        converted = click_type.convert(raw, None, None)
+    except (click.ClickException, ValueError) as e:
+        # Only the two a bad *value* produces: a Click param type reports one
+        # through self.fail, and get_click_type raises ValueError for a type
+        # name it does not know. Anything else is a fault in Tasktree, and
+        # dressing it up as "invalid value" would send the user looking in
+        # their recipe for a bug that is not there.
+        logger.error(f"[red]Invalid {what} for {spec.name}: {e}[/red]")
+        raise typer.Exit(1)
+
+    if spec.choices is not None and converted not in spec.choices:
+        logger.error(f"[red]Invalid {what} for {spec.name}: {converted!r}[/red]")
+        logger.info(f"Valid choices: {', '.join(repr(c) for c in spec.choices)}")
+        raise typer.Exit(1)
+
+    return converted
+
+
+def _match_given_args(
+    logger: Logger, parsed_specs: list[ArgSpec], arg_values: list[str]
+) -> dict[str, Any]:
+    """
+    Match the values given on the command line to the task's arguments.
+
+    Named values (``name=value``) are matched by name and the rest
+    positionally, in declaration order.
+
+    Args:
+    logger: Logger interface for output
+    parsed_specs: The task's parsed argument specifications
+    arg_values: Raw argument values from the command line
+
+    Returns:
+    Converted values for the arguments that were given, by name
+
+    Raises:
+    typer.Exit: If a name is unknown, there are too many values, or a value
+    is invalid
+    """
+    args_dict: dict[str, Any] = {}
+    positional_index = 0
+
+    for value_str in arg_values:
+        if "=" in value_str:
+            arg_name, arg_value = value_str.split("=", 1)
+            spec = next((s for s in parsed_specs if s.name == arg_name), None)
+            if spec is None:
+                logger.error(f"[red]Unknown argument: {arg_name}[/red]")
+                raise typer.Exit(1)
+        else:
+            if positional_index >= len(parsed_specs):
+                logger.error("[red]Too many arguments[/red]")
+                raise typer.Exit(1)
+            spec = parsed_specs[positional_index]
+            arg_value = value_str
+            positional_index += 1
+
+        args_dict[spec.name] = _convert_arg_value(logger, spec, arg_value, "value")
+
+    return args_dict
+
+
+def _fill_missing_args(
+    logger: Logger, parsed_specs: list[ArgSpec], args_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """
+    Supply the defaults for arguments that were not given.
+
+    Args:
+    logger: Logger interface for output
+    parsed_specs: The task's parsed argument specifications
+    args_dict: Values already matched from the command line
+
+    Returns:
+    args_dict with defaults filled in
+
+    Raises:
+    typer.Exit: If an argument has neither a value nor a default
+    """
+    for spec in parsed_specs:
+        if spec.name in args_dict:
+            continue
+        if spec.default is None:
+            logger.error(f"[red]Missing required argument: {spec.name}[/red]")
+            raise typer.Exit(1)
+        try:
+            default = spec.usable_default()
+        except ValueError as e:
+            logger.error(f"[red]{e}[/red]")
+            raise typer.Exit(1)
+        args_dict[spec.name] = _convert_arg_value(
+            logger, spec, default, "default value"
+        )
+
+    return args_dict
+
+
 def parse_task_args(
-    logger: Logger, arg_specs: list[str], arg_values: list[str]
+    logger: Logger,
+    arg_specs: list[str],
+    arg_values: list[str],
+    resolve_specs: Callable[[list[ArgSpec], dict[str, Any]], list[ArgSpec]] | None = None,
 ) -> dict[str, Any]:
     """
     Parse and validate task arguments from command line values.
@@ -3702,6 +3385,12 @@ def parse_task_args(
     logger: Logger interface for output
     arg_specs: Task argument specifications with types and defaults
     arg_values: Raw argument values from command line (positional or named)
+    resolve_specs: Given the parsed specs and the values supplied on the
+    command line, returns the specs with any remaining templates in them
+    resolved. It runs between the two halves of the work because a default
+    may name one of the task's own inputs, and a pattern may name an
+    argument: the values that were *given* have to be known first, and the
+    defaults settled after.
 
     Returns:
     Dictionary mapping argument names to typed, validated values
@@ -3716,72 +3405,10 @@ def parse_task_args(
             raise typer.Exit(1)
         return {}
 
-    parsed_specs = []
-    for spec in arg_specs:
-        parsed = parse_arg_spec(spec)
-        parsed_specs.append(parsed)
+    parsed_specs = [parse_arg_spec(spec) for spec in arg_specs]
+    args_dict = _match_given_args(logger, parsed_specs, arg_values)
 
-    args_dict = {}
-    positional_index = 0
+    if resolve_specs is not None:
+        parsed_specs = resolve_specs(parsed_specs, args_dict)
 
-    for i, value_str in enumerate(arg_values):
-        # Check if it's a named argument (name=value)
-        if "=" in value_str:
-            arg_name, arg_value = value_str.split("=", 1)
-            # Find the spec for this argument
-            spec = next((s for s in parsed_specs if s.name == arg_name), None)
-            if spec is None:
-                logger.error(f"[red]Unknown argument: {arg_name}[/red]")
-                raise typer.Exit(1)
-        else:
-            # Positional argument
-            if positional_index >= len(parsed_specs):
-                logger.error("[red]Too many arguments[/red]")
-                raise typer.Exit(1)
-            spec = parsed_specs[positional_index]
-            arg_value = value_str
-            positional_index += 1
-
-        # Convert value to appropriate type (exported args are always strings)
-        try:
-            click_type = get_click_type(
-                spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
-            )
-            converted_value = click_type.convert(arg_value, None, None)
-
-            # Validate choices after type conversion
-            if spec.choices is not None and converted_value not in spec.choices:
-                logger.error(
-                    f"[red]Invalid value for {spec.name}: {converted_value!r}[/red]",
-                )
-                logger.info(
-                    f"Valid choices: {', '.join(repr(c) for c in spec.choices)}",
-                )
-                raise typer.Exit(1)
-
-            args_dict[spec.name] = converted_value
-        except typer.Exit:
-            raise  # Re-raise typer.Exit without wrapping
-        except Exception as e:
-            logger.error(f"[red]Invalid value for {spec.name}: {e}[/red]")
-            raise typer.Exit(1)
-
-    # Fill in defaults for missing arguments
-    for spec in parsed_specs:
-        if spec.name not in args_dict:
-            if spec.default is not None:
-                try:
-                    click_type = get_click_type(
-                        spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
-                    )
-                    args_dict[spec.name] = click_type.convert(spec.default, None, None)
-                except Exception as e:
-                    logger.error(
-                        f"[red]Invalid default value for {spec.name}: {e}[/red]",
-                    )
-                    raise typer.Exit(1)
-            else:
-                logger.error(f"[red]Missing required argument: {spec.name}[/red]")
-                raise typer.Exit(1)
-
-    return args_dict
+    return _fill_missing_args(logger, parsed_specs, args_dict)

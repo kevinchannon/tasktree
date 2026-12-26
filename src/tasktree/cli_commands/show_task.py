@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 import yaml
 from rich.syntax import Syntax
 
+from tasktree.cli_commands.unresolved import UNRESOLVED, UNRESOLVED_STYLE
 from tasktree.logging import Logger
 from tasktree.parser import ContainerisedRunner, Recipe, Task, get_recipe
+from tasktree.rendering import map_strings, render_variables
+from tasktree.task_config import build_task_config
 
 
 def _resolve_effective_runner(recipe: Recipe, task: Task) -> Optional[str]:
@@ -49,8 +52,14 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
     """
     Show task definition with syntax highlighting.
     """
-    # Pass task_name as root_task for lazy variable evaluation
-    recipe = get_recipe(logger, tasks_file, root_task=task_name)
+    recipe = get_recipe(
+        logger,
+        tasks_file,
+        root_task=task_name,
+        prune_unreachable=True,
+        keep_runners=(runner_override,) if runner_override else (),
+        for_display=True,
+    )
     if recipe is None:
         logger.error(
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",
@@ -61,6 +70,10 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
     if task is None:
         logger.error(f"[red]Task not found: {task_name}[/red]")
         raise typer.Exit(1)
+
+    recipe.evaluate_for_display(
+        [task_name], ("desc", "args", "cmd", "working_dir", "inputs", "outputs")
+    )
 
     # Apply runner override if specified
     if runner_override:
@@ -78,17 +91,22 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
     else:
         logger.info("")
 
+    variables = build_task_config(variables=recipe.evaluated_variables)["var"]
+
+    def filled(value: Any) -> Any:
+        return map_strings(value, lambda text: render_variables(text, variables))
+
     # Create YAML representation
     task_yaml = {
         task_name: {
             "desc": task.desc,
             "deps": task.deps,
-            "inputs": task.inputs,
-            "outputs": task.outputs,
-            "working_dir": task.working_dir,
+            "inputs": filled(task.inputs),
+            "outputs": filled(task.outputs),
+            "working_dir": filled(task.working_dir),
             "runner": task.runner,
             "args": task.args,
-            "cmd": task.cmd,
+            "cmd": filled(task.cmd),
         }
     }
 
@@ -108,4 +126,6 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
     # Format and highlight using Rich
     yaml_str = yaml.dump(task_yaml, default_flow_style=False, sort_keys=False)
     syntax = Syntax(yaml_str, "yaml", theme="ansi_light", line_numbers=False)
-    logger.info(syntax)
+    highlighted = syntax.highlight(yaml_str)
+    highlighted.highlight_regex(UNRESOLVED.pattern, UNRESOLVED_STYLE)
+    logger.info(highlighted)

@@ -37,15 +37,6 @@ class TestParseInlineInterpreter(unittest.TestCase):
         with self.assertRaises(ValueError):
             _parse_inline_interpreter({"ext": ".sh"}, "ctx")
 
-    def test_unknown_field_raises(self):
-        with self.assertRaises(ValueError) as ctx:
-            _parse_inline_interpreter({"cmd": "sh", "bogus": 1}, "ctx")
-        self.assertIn("bogus", str(ctx.exception))
-
-    def test_non_string_field_raises(self):
-        with self.assertRaises(ValueError):
-            _parse_inline_interpreter({"cmd": ["sh"]}, "ctx")
-
     def test_bad_ext_raises(self):
         with self.assertRaises(ValueError) as ctx:
             _parse_inline_interpreter({"cmd": "sh", "ext": "sh"}, "ctx")
@@ -91,27 +82,6 @@ class TestParseInterpretersSection(unittest.TestCase):
             _parse_interpreters_section(section)
         self.assertIn("nope", str(ctx.exception))
 
-    def test_non_string_default_raises(self):
-        section = {"interpreters": {"default": {"cmd": "bash"}}}
-        with self.assertRaises(ValueError) as ctx:
-            _parse_interpreters_section(section)
-        self.assertIn("default", str(ctx.exception))
-
-    def test_non_string_non_mapping_entry_raises(self):
-        with self.assertRaises(ValueError):
-            _parse_interpreters_section({"interpreters": {"x": ["bash"]}})
-
-    def test_use_inside_section_raises(self):
-        section = {"interpreters": {"x": {"use": "y"}}}
-        with self.assertRaises(ValueError) as ctx:
-            _parse_interpreters_section(section)
-        self.assertIn("use", str(ctx.exception))
-
-    def test_non_mapping_section_raises(self):
-        with self.assertRaises(ValueError):
-            _parse_interpreters_section({"interpreters": ["nope"]})
-
-
 class TestParseInterpreterSpec(unittest.TestCase):
     """Tests for a runner's 'interpreter' field (inline or {use: name})."""
 
@@ -131,20 +101,9 @@ class TestParseInterpreterSpec(unittest.TestCase):
             parse_interpreter_spec({"use": "nope"}, "Runner 'r'", self.named)
         self.assertIn("nope", str(ctx.exception))
 
-    def test_use_with_extra_keys_raises(self):
-        with self.assertRaises(ValueError):
-            parse_interpreter_spec(
-                {"use": "py", "cmd": "x"}, "Runner 'r'", self.named
-            )
-
     def test_string_shorthand(self):
         interp = parse_interpreter_spec("bash", "Runner 'r'", self.named)
         self.assertEqual(interp, Interpreter(cmd="bash"))
-
-    def test_non_string_non_mapping_raises(self):
-        with self.assertRaises(ValueError):
-            parse_interpreter_spec(["bash"], "Runner 'r'", self.named)
-
 
 if __name__ == "__main__":
     unittest.main()
