@@ -47,11 +47,14 @@ the reasoning behind it.
 These were settled in the issue #43 discussion. Do not re-litigate them
 mid-implementation; if one proves untenable, stop and raise it.
 
-1. **Typed-but-templatable fields** (`min`/`max`, `ports`, docker build `args`,
-   …): schema accepts `oneOf` — the native type, OR a string that must match
-   `\{\{.+\}\}` (so a plain typo like `min: "fivee"` still fails). The
-   author-time file schema gets the same loosening, since users legitimately
-   write templates in these fields in their editors today.
+1. **Typed fields take no templates.** `min`/`max`, arg `type`, runner `type`,
+   `run_as_root` and interpreter `ext` reject `{{ ... }}`, because each is
+   consumed before rendering. The issue discussion first decided the opposite
+   (schema accepts the native type or a template string), on the assumption
+   that users already wrote templates there; they could not, on this pipeline
+   or in v1.3.2, so the schema was not loosened. `tests/unit/test_schema.py`
+   pins that. String fields such as `ports` and docker build `args` accept
+   templates as before.
 2. **Prune before validating — tolerance is a feature.** Errors in parts of the
    file the user isn't invoking right now are deliberately ignored. Accepted
    cost: the reachability traversal runs on *unvalidated* dicts, so it keeps a
@@ -203,8 +206,11 @@ should move into it rather than be duplicated.
   such a task re-runs once as its cache key gains the arguments it should
   always have had. It also stops running twice when reached both directly and
   as a dependency.
-- **Filters and conditionals now work everywhere a template does** — input and
-  output patterns, argument defaults, descriptions — not only in `cmd`.
+- **Filters and conditionals now work in task fields** — input and output
+  patterns, argument defaults, descriptions — not only in `cmd`. Runner fields
+  are the exception: one that uses them on `var.*` fails with
+  `'var' is undefined`
+  ([#234](https://github.com/kevinchannon/tasktree/issues/234)).
 - **Task-independent `tt.*` builtins now resolve in descriptions and argument
   defaults.** `tt.working_dir`, `tt.timestamp` and `tt.timestamp_unix` are
   refused there with an error naming what is allowed; previously all of them
@@ -233,6 +239,20 @@ that reports itself when addressed:**
   two entry points can therefore disagree about what a runner may say.
   Raised repeatedly in review; no gate, since the fix is a design decision
   about whether machine config is validated at all.
+
+**Gaps between this pipeline and what issue #43 asked for, filed as issues:**
+- Runner fields are not fully rendered with Jinja: `var.*` is still substituted
+  textually ([#234](https://github.com/kevinchannon/tasktree/issues/234)), is
+  not available in named interpreters
+  ([#226](https://github.com/kevinchannon/tasktree/issues/226)), and is not
+  applied to runner path fields
+  ([#228](https://github.com/kevinchannon/tasktree/issues/228)).
+- A missing dependency is reported as a traceback
+  ([#235](https://github.com/kevinchannon/tasktree/issues/235)).
+
+The issue also hoped schema validation would let much hand-written validation
+be deleted. In practice little has gone: the checks listed in section 1 stay,
+as do those covering `config.py`.
 
 **Housekeeping:**
 - `CLAUDE.md` states that Claude must never commit locally, which is not what
