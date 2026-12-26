@@ -3234,8 +3234,7 @@ def get_task_and_label_names(
     evaluating anything in it.
 
     Returns:
-    (task names, import labels), or None if there is no recipe file or its
-    tasks are malformed, which running a task reports properly
+    (task names, import labels), or None if there is no recipe file
     """
     located = _locate_recipe(logger, recipe_file)
     if located is None:
@@ -3247,10 +3246,7 @@ def get_task_and_label_names(
         logger.error(f"[red]Error parsing recipe: {e}[/red]")
         raise typer.Exit(1)
 
-    tasks = merged.data.get("tasks") or {}
-    if not isinstance(tasks, dict):
-        return None
-    return frozenset(tasks), frozenset(merged.namespaces)
+    return frozenset(merged.data.get("tasks") or {}), frozenset(merged.namespaces)
 
 
 def get_recipe(

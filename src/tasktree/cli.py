@@ -75,6 +75,15 @@ def _list_label(logger: ConsoleLogger, args: Optional[List[str]]) -> str:
     return args[0]
 
 
+def _why_nothing_runs(name: str, labels: frozenset[str]) -> str:
+    """
+    Why a name that is not a task, and was not listed, is an error.
+    """
+    if name in labels:
+        return f"'{escape(name)}' is an import label, so it takes no arguments"
+    return f"Task not found: {escape(name)}"
+
+
 def _lists_instead_of_running(
     logger: ConsoleLogger, args: List[str], tasks_file: Optional[str]
 ) -> bool:
@@ -97,7 +106,7 @@ def _lists_instead_of_running(
         list_tasks(logger, tasks_file, name)
         return True
 
-    logger.error(f"[red]Task not found: {escape(name)}[/red]")
+    logger.error(f"[red]{_why_nothing_runs(name, labels)}[/red]")
     list_tasks(logger, tasks_file)
     raise typer.Exit(1)
 

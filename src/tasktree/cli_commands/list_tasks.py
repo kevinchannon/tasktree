@@ -38,9 +38,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""
     table = Table(show_edge=False, show_header=False, box=None, padding=(0, 2))
 
     # Command column: fixed width to accommodate the longest task name
-    table.add_column(
-        "Command", style="bold cyan", no_wrap=True, width=max_name_len
-    )
+    table.add_column("Command", style="bold cyan", no_wrap=True, width=max_name_len)
 
     # Arguments column: allow wrapping with sensible max width
     table.add_column("Arguments", style="white", max_width=60)
@@ -50,7 +48,9 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""
 
     for import_label in labels:
         description = recipe.namespaces[import_label] or f"{import_label}-related tasks"
-        table.add_row(f"[magenta]{import_label}[/magenta]", "", escape(description))
+        table.add_row(
+            f"[magenta]{escape(import_label)}[/magenta]", "", escape(description)
+        )
 
     for task_name in task_names:
         task = recipe.get_task(task_name)

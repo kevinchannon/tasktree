@@ -499,7 +499,14 @@ def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
     naming that file is the whole value of the message. The schema cannot
     replace this for the same reason.
     """
-    valid_top_level_keys = {"description", "imports", "runners", "interpreters", "tasks", "variables"}
+    valid_top_level_keys = {
+        "description",
+        "imports",
+        "runners",
+        "interpreters",
+        "tasks",
+        "variables",
+    }
 
     # Check if tasks key is missing when there appear to be task definitions
     # at root level, BEFORE checking for unknown keys, for the better message

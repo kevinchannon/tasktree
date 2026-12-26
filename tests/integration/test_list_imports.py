@@ -89,7 +89,9 @@ class TestListCollapsesImports(ListTestCase):
         result = self.tt("--list")
 
         self.assertEqual(result.exit_code, 0, result.stdout)
-        self.assertEqual(first_words(result.stdout), ["foo", "zed", "build", "zz-local"])
+        self.assertEqual(
+            first_words(result.stdout), ["foo", "zed", "build", "zz-local"]
+        )
         self.assertIn("foo-related tasks", result.stdout)
 
 
@@ -185,6 +187,66 @@ tasks:
         self.assertEqual(
             first_words("\n".join(lines[1:])), ["foo", "zed", "build", "zz-local"]
         )
+
+
+class TestLabelWithArguments(ListTestCase):
+    """
+    Test giving arguments after an import label where a task is expected.
+    """
+
+    FILES = IMPORT_TREE
+
+    def test_is_rejected_as_a_label_then_the_top_level_is_listed(self):
+        result = self.tt("foo", "extra")
+
+        self.assertEqual(result.exit_code, 1)
+        lines = result.stdout.splitlines()
+        self.assertIn("'foo' is an import label", lines[0])
+        self.assertEqual(
+            first_words("\n".join(lines[1:])), ["foo", "zed", "build", "zz-local"]
+        )
+
+
+class TestNestedPrivateImports(ListTestCase):
+    """
+    Test which imports are listed when private tasks sit several levels down.
+    """
+
+    FILES = {
+        "tasktree.yaml": """
+imports:
+  - file: deep.yaml
+    as: deep
+  - file: secret.yaml
+    as: secret
+""",
+        # Public tasks only in its own import
+        "deep.yaml": """
+imports:
+  - file: public.yaml
+    as: public
+  - file: private.yaml
+    as: private
+""",
+        # Private at every level
+        "secret.yaml": """
+imports:
+  - file: private.yaml
+    as: private
+tasks:
+  s:
+    private: true
+    cmd: echo s
+""",
+        "public.yaml": "tasks:\n  p:\n    cmd: echo p\n",
+        "private.yaml": "tasks:\n  q:\n    private: true\n    cmd: echo q\n",
+    }
+
+    def test_only_imports_with_a_public_task_beneath_them_are_listed(self):
+        self.assertEqual(first_words(self.tt("-l").stdout), ["deep"])
+
+    def test_private_only_nested_import_is_left_out_of_its_parent(self):
+        self.assertEqual(first_words(self.tt("-l", "deep").stdout), ["deep.public"])
 
 
 class TestFileDescription(ListTestCase):
