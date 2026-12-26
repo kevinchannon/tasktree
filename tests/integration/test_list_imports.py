@@ -344,16 +344,23 @@ imports:
     as: foo
 tasks:
   foo:
-    cmd: echo ran > ran.txt
+    inputs: [tasktree.yaml]
+    outputs: [ran.txt]
+    cmd: echo ran >> ran.txt
 """,
         "foo.yaml": "tasks:\n  x:\n    cmd: echo x\n",
     }
 
-    def test_the_task_runs(self):
-        result = self.tt("foo")
+    def runs_after(self, *args: str) -> int:
+        result = self.tt(*args)
 
         self.assertEqual(result.exit_code, 0, result.stdout)
-        self.assertTrue(Path("ran.txt").exists())
+        return len(Path("ran.txt").read_text().splitlines())
+
+    def test_the_task_runs_and_can_be_forced(self):
+        self.assertEqual(self.runs_after("foo"), 1)
+        self.assertEqual(self.runs_after("foo"), 1)
+        self.assertEqual(self.runs_after("--force", "foo"), 2)
 
 
 class TestDescriptionWithMarkup(ListTestCase):
