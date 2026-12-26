@@ -83,7 +83,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/freshness.py`** (~130 lines): Filesystem probing for input and output patterns, on the host or inside a container
 - **`src/tasktree/logging.py`** (~100 lines): Logger interface and levels
 - **`src/tasktree/console_logger.py`** (~60 lines): The Rich-backed logger the CLI uses
-- **`src/tasktree/__init__.py`** (~50 lines): The public API surface. Its `__all__` is part of the contract — an exported helper cannot be retired on the grounds that nothing inside the package calls it
+- **`src/tasktree/__init__.py`** (~50 lines): Package exports
 - **`src/tasktree/interpreter.py`** (~40 lines): The Interpreter dataclass (`cmd`, `ext`, `preamble`) and its error type
 - **`src/tasktree/lsp/`**: Language Server Protocol implementation
   - **`server.py`**: Main LSP server with pygls handlers (initialize, shutdown, completion, document tracking)
