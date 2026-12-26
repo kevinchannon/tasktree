@@ -38,6 +38,9 @@ def list_tasks(
     visible_task_names = _visible_task_names(recipe)
     labels = _direct_import_labels(recipe.namespaces, visible_task_names, label)
     task_names = sorted(n for n in visible_task_names if _parent(n) == label)
+    if label and not labels and not task_names:
+        logger.info("No available tasks")
+        return
     recipe.evaluate_for_display(task_names, ("desc", "args"))
     max_name_len = max(map(len, labels + task_names), default=0)
 
@@ -64,7 +67,7 @@ def list_tasks(
         args_formatted = _format_task_arguments(task.args)
         table.add_row(task_name, args_formatted, marked(str(task.desc or "")))
 
-    logger.info(table if labels or task_names or not label else "No available tasks")
+    logger.info(table)
     if unknown_label:
         raise typer.Exit(1)
 
