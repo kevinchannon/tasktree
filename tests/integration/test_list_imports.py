@@ -117,11 +117,13 @@ class TestListOneImport(ListTestCase):
         self.assertEqual(result.exit_code, 0, result.stdout)
         self.assertEqual(first_words(result.stdout), ["foo.bar.deep"])
 
-    def test_label_with_only_private_tasks_lists_nothing(self):
-        result = self.tt("-l", "hidden")
+    def test_label_with_only_private_tasks_says_there_are_none(self):
+        for args in (["-l", "hidden"], ["hidden"]):
+            with self.subTest(args=args):
+                result = self.tt(*args)
 
-        self.assertEqual(result.exit_code, 0, result.stdout)
-        self.assertEqual(first_words(result.stdout), [])
+                self.assertEqual(result.exit_code, 0, result.stdout)
+                self.assertEqual(result.stdout.strip(), "No available tasks")
 
     def test_unknown_label_is_reported_then_the_top_level_is_listed(self):
         result = self.tt("-l", "nope")

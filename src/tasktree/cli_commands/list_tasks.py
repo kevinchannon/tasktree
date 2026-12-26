@@ -64,7 +64,7 @@ def list_tasks(
         args_formatted = _format_task_arguments(task.args)
         table.add_row(task_name, args_formatted, marked(str(task.desc or "")))
 
-    logger.info(table)
+    logger.info(table if labels or task_names or not label else "No available tasks")
     if unknown_label:
         raise typer.Exit(1)
 

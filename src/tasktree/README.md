@@ -2222,7 +2222,9 @@ tasks:
     cmd: make
 ```
 
-The description is printed as written; `{{ ... }}` expressions in it are not substituted. An import with no public tasks anywhere beneath it is left out.
+The description is printed as written; `{{ ... }}` expressions in it are not substituted. An import with no public tasks anywhere beneath it is left out, and listing it by name prints `No available tasks`.
+
+`--force`, `--only`, `--runner` and `--interpreter` only apply to running a task, so giving one with an import label is an error.
 
 ### Runner Overrides with Imports
 
