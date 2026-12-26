@@ -928,73 +928,6 @@ def _is_env_variable_reference(value: Any) -> bool:
     return isinstance(value, dict) and "env" in value
 
 
-def _validate_env_variable_reference(
-    var_name: str, value: dict
-) -> tuple[str, str | None]:
-    """
-    Validate and extract environment variable name and optional default from reference.
-
-    Args:
-    var_name: Name of the variable being defined
-    value: Dict that should be { env: ENV_VAR_NAME } or { env: ENV_VAR_NAME, default: "value" }
-
-    Returns:
-    Tuple of (environment variable name, default value or None)
-
-    Raises:
-    ValueError: If reference is invalid
-    """
-    # Validate dict structure - allow 'env' and optionally 'default'
-    valid_keys = {"env", "default"}
-    invalid_keys = set(value.keys()) - valid_keys
-    if invalid_keys:
-        raise ValueError(
-            f"Invalid environment variable reference in variable '{var_name}'.\n"
-            f'Expected: {{ env: VARIABLE_NAME }} or {{ env: VARIABLE_NAME, default: "value" }}\n'
-            f"Found invalid keys: {', '.join(invalid_keys)}"
-        )
-
-    # Validate 'env' key is present
-    if "env" not in value:
-        raise ValueError(
-            f"Invalid environment variable reference in variable '{var_name}'.\n"
-            f"Missing required 'env' key.\n"
-            f'Expected: {{ env: VARIABLE_NAME }} or {{ env: VARIABLE_NAME, default: "value" }}'
-        )
-
-    env_var_name = value["env"]
-
-    # Validate env var name is provided
-    if not env_var_name or not isinstance(env_var_name, str):
-        raise ValueError(
-            f"Invalid environment variable reference in variable '{var_name}'.\n"
-            f'Expected: {{ env: VARIABLE_NAME }} or {{ env: VARIABLE_NAME, default: "value" }}'
-            f"Found: {{ env: {env_var_name!r} }}"
-        )
-
-    # Validate env var name format (allow both uppercase and mixed case for flexibility)
-    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", env_var_name):
-        raise ValueError(
-            f"Invalid environment variable name '{env_var_name}' in variable '{var_name}'.\n"
-            f"Environment variable names must start with a letter or underscore,\n"
-            f"and contain only alphanumerics and underscores."
-        )
-
-    # Extract and validate default if present
-    default = value.get("default")
-    if default is not None:
-        # Default must be a string (env vars are always strings)
-        if not isinstance(default, str):
-            raise ValueError(
-                f"Invalid default value in variable '{var_name}'.\n"
-                f"Environment variable defaults must be strings.\n"
-                f"Got: {default!r} (type: {type(default).__name__})\n"
-                f'Use a quoted string: {{ env: {env_var_name}, default: "{default}" }}'
-            )
-
-    return env_var_name, default
-
-
 def _resolve_env_variable(
     var_name: str, env_var_name: str, default: str | None = None
 ) -> str:
@@ -1038,43 +971,6 @@ def _is_file_read_reference(value: Any) -> bool:
     True if value is { read: filepath } dict
     """
     return isinstance(value, dict) and "read" in value
-
-
-def _validate_file_read_reference(var_name: str, value: dict) -> str:
-    """
-    Validate and extract filepath from file read reference.
-
-    Args:
-    var_name: Name of the variable being defined
-    value: Dict that should be { read: filepath }
-
-    Returns:
-    Filepath string
-
-    Raises:
-    ValueError: If reference is invalid
-    """
-    # Validate dict structure (only "read" key allowed)
-    if len(value) != 1:
-        extra_keys = [k for k in value.keys() if k != "read"]
-        raise ValueError(
-            f"Invalid file read reference in variable '{var_name}'.\n"
-            f"Expected: {{ read: filepath }}\n"
-            f"Found extra keys: {', '.join(extra_keys)}"
-        )
-
-    filepath = value["read"]
-
-    # Validate filepath is provided and is a string
-    if not filepath or not isinstance(filepath, str):
-        raise ValueError(
-            f"Invalid file read reference in variable '{var_name}'.\n"
-            f"Expected: {{ read: filepath }}\n"
-            f"Found: {{ read: {filepath!r} }}\n\n"
-            f"Filepath must be a non-empty string."
-        )
-
-    return filepath
 
 
 def _resolve_file_path(filepath: str, recipe_file_path: Path) -> Path:
@@ -1173,43 +1069,6 @@ def _is_eval_reference(value: Any) -> bool:
     True if value is { eval: command } dict
     """
     return isinstance(value, dict) and "eval" in value
-
-
-def _validate_eval_reference(var_name: str, value: dict) -> str:
-    """
-    Validate and extract command from eval reference.
-
-    Args:
-    var_name: Name of the variable being defined
-    value: Dict that should be { eval: command }
-
-    Returns:
-    Command string
-
-    Raises:
-    ValueError: If reference is invalid
-    """
-    # Validate dict structure (only "eval" key allowed)
-    if len(value) != 1:
-        extra_keys = [k for k in value.keys() if k != "eval"]
-        raise ValueError(
-            f"Invalid eval reference in variable '{var_name}'.\n"
-            f"Expected: {{ eval: command }}\n"
-            f"Found extra keys: {', '.join(extra_keys)}"
-        )
-
-    command = value["eval"]
-
-    # Validate command is provided and is a string
-    if not command or not isinstance(command, str):
-        raise ValueError(
-            f"Invalid eval reference in variable '{var_name}'.\n"
-            f"Expected: {{ eval: command }}\n"
-            f"Found: {{ eval: {command!r} }}\n\n"
-            f"Command must be a non-empty string."
-        )
-
-    return command
 
 
 def _eval_interpreter(recipe_data: dict) -> Interpreter:
@@ -1370,8 +1229,7 @@ def _resolve_variable_value(
     try:
         # Check if this is an eval reference
         if _is_eval_reference(raw_value):
-            # Validate and extract command
-            command = _validate_eval_reference(name, raw_value)
+            command = raw_value["eval"]
 
             # Execute command and capture output
             string_value = _resolve_eval_variable(name, command, file_path, recipe_data)
@@ -1400,8 +1258,7 @@ def _resolve_variable_value(
 
         # Check if this is a file read reference
         if _is_file_read_reference(raw_value):
-            # Validate and extract filepath
-            filepath = _validate_file_read_reference(name, raw_value)
+            filepath = raw_value["read"]
 
             # Resolve path (handles tilde, absolute, relative)
             resolved_path = _resolve_file_path(filepath, file_path)
@@ -1433,8 +1290,7 @@ def _resolve_variable_value(
 
         # Check if this is an environment variable reference
         if _is_env_variable_reference(raw_value):
-            # Validate and extract env var name and optional default
-            env_var_name, default = _validate_env_variable_reference(name, raw_value)
+            env_var_name, default = raw_value["env"], raw_value.get("default")
 
             # Resolve from os.environ (with optional default)
             string_value = _resolve_env_variable(name, env_var_name, default)
@@ -1500,41 +1356,6 @@ def _resolve_variable_value(
         return resolved_value
     finally:
         resolution_stack.pop()
-
-
-def _parse_variables_section(data: dict, file_path: Path) -> dict[str, str]:
-    """
-    Parse and resolve the variables section from YAML data.
-
-    Variables are resolved in order, allowing variables to reference
-    previously-defined variables using {{ var.name }} syntax.
-
-    Args:
-    data: Parsed YAML data (root level)
-    file_path: Path to the recipe file (for resolving relative file paths)
-
-    Returns:
-    Dictionary mapping variable names to resolved string values
-
-    Raises:
-    ValueError: For validation errors, undefined refs, or circular refs
-    """
-    if "variables" not in data:
-        return {}
-
-    vars_data = data["variables"]
-    if not isinstance(vars_data, dict):
-        raise ValueError("'variables' must be a dictionary")
-
-    resolved = {}  # name -> resolved string value
-    resolution_stack = []  # For circular detection
-
-    for var_name, raw_value in vars_data.items():
-        resolved[var_name] = _resolve_variable_value(
-            var_name, raw_value, resolved, resolution_stack, file_path, data
-        )
-
-    return resolved
 
 
 def _expand_variable_dependencies(
@@ -1633,9 +1454,8 @@ def _evaluate_variable_subset(
     """
     Evaluate only specified variables from raw specs (for lazy evaluation).
 
-    This function is similar to _parse_variables_section but only evaluates
-    a subset of variables. This enables lazy evaluation where only reachable
-    variables are evaluated, improving performance and security.
+    Only the variables asked for are evaluated, so that an expensive or
+    sensitive one runs only when something reachable needs it.
 
     Transitive dependencies are automatically included: if variable A references
     variable B, both will be evaluated even if only A was explicitly requested.
@@ -1657,8 +1477,6 @@ def _evaluate_variable_subset(
     >>> _evaluate_variable_subset(raw_vars, {"a"}, path, data)
     {"a": "value", "b": "value"}  # "a" and its dependency "b", but not "c"
     """
-    if not isinstance(raw_variables, dict):
-        raise ValueError("'variables' must be a dictionary")
 
     # Expand variable set to include transitive dependencies
     variables_to_eval = _expand_variable_dependencies(variable_names, raw_variables)
