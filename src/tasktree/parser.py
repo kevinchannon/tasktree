@@ -384,6 +384,8 @@ class ArgSpec:
     min_val: Minimum value for numeric arguments (None if not specified)
     max_val: Maximum value for numeric arguments (None if not specified)
     choices: List of valid choices for the argument (None if not specified)
+    default_error: Why the default could not be rendered, if it could not.
+    'default' then holds it as written, and must be taken with usable_default
     """
 
     name: str
@@ -393,6 +395,20 @@ class ArgSpec:
     min_val: int | float | None = None
     max_val: int | float | None = None
     choices: list[Any] | None = None
+    default_error: str | None = None
+
+    def usable_default(self) -> str | None:
+        """
+        The default, for a caller about to give the argument that value.
+
+        Raises:
+        ValueError: If the default could not be rendered
+        """
+        if self.default_error is not None:
+            raise ValueError(
+                f"Default for argument '{self.name}': {self.default_error}"
+            )
+        return self.default
 
 
 @dataclass
@@ -2535,6 +2551,32 @@ def render_static_value(
     return render(value, build_task_config(variables=variables, builtins=builtins))
 
 
+class _UnrenderedDefault(str):
+    """A default as written, carrying why it could not be rendered."""
+
+    def __init__(self, written: str):
+        super().__init__()
+        self.error = ""
+
+
+def _render_default(
+    value: Any,
+    variables: dict[str, str],
+    builtins: dict[str, str] | None,
+    where: str,
+) -> Any:
+    """
+    Render a default, leaving the failure for whoever takes it: a caller that
+    supplies the argument never does.
+    """
+    try:
+        return render_static_value(value, variables, builtins, where)
+    except Exception as e:
+        unrendered = _UnrenderedDefault(value)
+        unrendered.error = str(e)
+        return unrendered
+
+
 def render_arg_spec(
     arg_spec: Any,
     variables: dict[str, str],
@@ -2569,7 +2611,9 @@ def render_arg_spec(
                         for item in value
                     ]
                     if isinstance(value, list)
-                    else render_static_value(value, variables, builtins, where)
+                    else (
+                        _render_default if key == "default" else render_static_value
+                    )(value, variables, builtins, where)
                 )
                 for key, value in details.items()
             }
@@ -2679,6 +2723,10 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     # Extract values
     arg_type = config.get("type")
     default = config.get("default")
+    default_error = getattr(default, "error", None)
+    if default_error is not None:
+        # Not a value, so there is nothing to infer from or validate
+        written, default = str(default), None
     min_val = config.get("min")
     max_val = config.get("max")
     choices = config.get("choices")
@@ -2885,7 +2933,8 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     return ArgSpec(
         name=arg_name,
         arg_type=arg_type,
-        default=default_str,
+        default=default_str if default_error is None else written,
+        default_error=default_error,
         is_exported=is_exported,
         min_val=min_val,
         max_val=max_val,
@@ -2984,7 +3033,9 @@ def _bare_dependency_args(task_name: str, recipe: Recipe) -> dict[str, Any] | No
         click_type = get_click_type(
             parsed.arg_type, min_val=parsed.min_val, max_val=parsed.max_val
         )
-        defaults[parsed.name] = click_type.convert(parsed.default, None, None)
+        defaults[parsed.name] = click_type.convert(
+            parsed.usable_default(), None, None
+        )
 
     return defaults or None
 
@@ -3065,7 +3116,9 @@ def _parse_positional_dependency_args(
             click_type = get_click_type(
                 spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
             )
-            args_dict[spec.name] = click_type.convert(spec.default, None, None)
+            args_dict[spec.name] = click_type.convert(
+                spec.usable_default(), None, None
+            )
         else:
             raise ValueError(
                 f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
@@ -3129,7 +3182,9 @@ def _parse_named_dependency_args(
             click_type = get_click_type(
                 spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
             )
-            normalized_args[spec.name] = click_type.convert(spec.default, None, None)
+            normalized_args[spec.name] = click_type.convert(
+                spec.usable_default(), None, None
+            )
         else:
             # Required arg not provided
             raise ValueError(
@@ -3305,8 +3360,13 @@ def _fill_missing_args(
         if spec.default is None:
             logger.error(f"[red]Missing required argument: {spec.name}[/red]")
             raise typer.Exit(1)
+        try:
+            default = spec.usable_default()
+        except ValueError as e:
+            logger.error(f"[red]{e}[/red]")
+            raise typer.Exit(1)
         args_dict[spec.name] = _convert_arg_value(
-            logger, spec, spec.default, "default value"
+            logger, spec, default, "default value"
         )
 
     return args_dict

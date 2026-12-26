@@ -228,7 +228,8 @@ should move into it rather than be duplicated.
   defaults.** `tt.working_dir`, `tt.timestamp` and `tt.timestamp_unix` are
   refused in argument defaults with an error naming what is allowed;
   previously all of them reached the shell as literal text. A description that
-  cannot be rendered is printed as written and never stops a run.
+  cannot be rendered is printed as written and never stops a run, and an
+  argument default that cannot be rendered fails only a run that takes it.
 - **Absolute input and output patterns now work**, such as
   `{{ tt.project_root }}/src/*.c`. They used to match nothing, silently.
 - **A bad `self.*` reference in a command is reported when the task renders**,

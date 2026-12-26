@@ -5647,8 +5647,9 @@ class TestRenderStaticFields(unittest.TestCase):
         """
         spec = {"where": {"default": "{{ tt.working_dir }}"}}
 
+        rendered = parse_arg_spec(render_arg_spec(spec, {}, {}, "Task 'build'"))
         with self.assertRaises(ValueError) as cm:
-            render_arg_spec(spec, {}, {}, "Task 'build'")
+            rendered.usable_default()
 
         message = str(cm.exception)
         self.assertIn("tt.working_dir", message)

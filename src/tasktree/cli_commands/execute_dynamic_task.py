@@ -121,7 +121,11 @@ def execute_dynamic_task(
 
     # Resolve execution order to determine which tasks will actually run
     # This is important for correct state pruning after template substitution
-    execution_order = resolve_execution_order(recipe, task_name, args_dict)
+    try:
+        execution_order = resolve_execution_order(recipe, task_name, args_dict)
+    except ValueError as e:
+        logger.error(f"[red]Error in dependencies: {e}[/red]")
+        raise typer.Exit(1)
 
     try:
         # Resolve dependency output references in topological order
