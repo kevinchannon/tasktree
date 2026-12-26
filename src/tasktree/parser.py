@@ -82,8 +82,6 @@ class DockerArgs:
 CONTAINERISED_RUNNER_TYPE = "containerised"
 DOCKER_RUNNER_ENGINE = "docker"
 NIX_RUNNER_TYPE = "nix"
-VALID_RUNNER_TYPES = {CONTAINERISED_RUNNER_TYPE, NIX_RUNNER_TYPE}
-VALID_RUNNER_ENGINES = {DOCKER_RUNNER_ENGINE}
 
 
 @dataclass
@@ -1582,33 +1580,9 @@ def parse_docker_args(args_value: Any, runner_name: str) -> DockerArgs:
     if args_value is None:
         return DockerArgs()
 
-    if not isinstance(args_value, dict):
-        raise ValueError(
-            f"Runner '{runner_name}': 'args' must be a dict with 'build' and/or 'run' keys"
-        )
-
-    build = args_value.get("build", [])
-    run = args_value.get("run", [])
-
-    if not isinstance(build, list):
-        raise ValueError(f"Runner '{runner_name}': 'args.build' must be a list of strings")
-    if not isinstance(run, list):
-        raise ValueError(f"Runner '{runner_name}': 'args.run' must be a list of strings")
-
-    for i, item in enumerate(build):
-        if not isinstance(item, str):
-            raise ValueError(
-                f"Runner '{runner_name}': 'args.build[{i}]' must be a string, "
-                f"got {type(item).__name__}: {item!r}"
-            )
-    for i, item in enumerate(run):
-        if not isinstance(item, str):
-            raise ValueError(
-                f"Runner '{runner_name}': 'args.run[{i}]' must be a string, "
-                f"got {type(item).__name__}: {item!r}"
-            )
-
-    return DockerArgs(build=build, run=run)
+    return DockerArgs(
+        build=args_value.get("build", []), run=args_value.get("run", [])
+    )
 
 
 def _parse_runners_from_data(
@@ -1646,9 +1620,6 @@ def _parse_runners_from_data(
     for env_name, env_config in env_data.items():
         if env_name == "default":
             continue  # Skip the default key itself
-
-        if not isinstance(env_config, dict):
-            raise ValueError(f"Runner '{env_name}' must be a dictionary")
 
         runners[env_name] = build_recipe_runner(
             env_name, env_config, interpreters, project_root
@@ -1827,17 +1798,6 @@ def build_recipe_runner(
     return runner
 
 
-# Keys that only make sense on a containerised runner; their presence without a
-# 'type' is a configuration error. runner_from_config needs only this boundary,
-# not any engine-specific knowledge.
-_CONTAINER_CONFIG_KEYS = frozenset(
-    {"engine", "dockerfile", "context", "volumes", "ports", "env_vars", "run_as_root", "args"}
-)
-
-# Keys that only make sense on a Nix runner; rejected on any other runner kind.
-_NIX_CONFIG_KEYS = frozenset({"flake", "devshell"})
-
-
 def runner_from_config(
     name: str,
     config: dict,
@@ -1848,59 +1808,26 @@ def runner_from_config(
     Build a Runner from its definition dict, dispatching on the 'type' field.
 
     A definition with no 'type' is a host runner; 'type: containerised' is
-    dispatched to containerised_runner_from_config, which selects the concrete
-    containerised runner from its 'engine'; 'type: nix' is dispatched to
-    nix_runner_from_config. This function knows nothing about any specific
-    container engine. Raises ValueError on invalid configuration.
+    dispatched to containerised_runner_from_config and 'type: nix' to
+    nix_runner_from_config. The definition is taken to have passed schema
+    validation, which is what keeps each kind's fields to that kind.
 
     The interpreter is resolved by the caller (it needs the interpreters
     registry, which differs between recipe and machine-config contexts) and
     passed in; every other field is read from ``config``.
     """
     runner_type = config.get("type", "")
-    if not isinstance(runner_type, str):
-        raise ValueError(f"Runner '{name}': 'type' must be a string")
-
-    working_dir = config.get("working_dir", "")
-    if not isinstance(working_dir, str):
-        raise ValueError(f"Runner '{name}': 'working_dir' must be a string")
-
-    container_fields = sorted(set(config) & _CONTAINER_CONFIG_KEYS)
-    nix_fields = sorted(set(config) & _NIX_CONFIG_KEYS)
 
     if not runner_type:
-        if container_fields:
-            raise ValueError(
-                f"Runner '{name}': fields {container_fields} require a containerised "
-                f"runner ('type: {CONTAINERISED_RUNNER_TYPE}', "
-                f"'engine: {DOCKER_RUNNER_ENGINE}')"
-            )
-        if nix_fields:
-            raise ValueError(
-                f"Runner '{name}': fields {nix_fields} require a Nix runner "
-                f"('type: {NIX_RUNNER_TYPE}')"
-            )
-        return HostRunner(name=name, interpreter=interpreter, working_dir=working_dir)
-
-    if runner_type not in VALID_RUNNER_TYPES:
-        raise ValueError(
-            f"Runner '{name}': 'type' must be one of "
-            f"{sorted(VALID_RUNNER_TYPES)}, got {runner_type!r}"
+        return HostRunner(
+            name=name,
+            interpreter=interpreter,
+            working_dir=config.get("working_dir", ""),
         )
 
     if runner_type == NIX_RUNNER_TYPE:
-        if container_fields:
-            raise ValueError(
-                f"Runner '{name}': fields {container_fields} are not valid for "
-                f"'type: {NIX_RUNNER_TYPE}' runners"
-            )
         return nix_runner_from_config(name, config, interpreter=interpreter)
 
-    if nix_fields:
-        raise ValueError(
-            f"Runner '{name}': fields {nix_fields} are not valid for "
-            f"'type: {CONTAINERISED_RUNNER_TYPE}' runners"
-        )
     return containerised_runner_from_config(name, config, interpreter=interpreter)
 
 
@@ -1911,63 +1838,20 @@ def containerised_runner_from_config(
     interpreter: Interpreter | None = None,
 ) -> ContainerisedRunner:
     """
-    Build a ContainerisedRunner from its definition dict, dispatching on the
-    'engine' field. Currently the only supported engine is docker, producing a
-    DockerRunner. Raises ValueError on invalid configuration.
+    Build a ContainerisedRunner from its definition dict. Docker is the only
+    engine the schema admits, so the result is always a DockerRunner.
     """
-    engine = config.get("engine", "")
-    if not isinstance(engine, str):
-        raise ValueError(f"Runner '{name}': 'engine' must be a string")
-    if engine not in VALID_RUNNER_ENGINES:
-        raise ValueError(
-            f"Runner '{name}': 'engine' must be one of "
-            f"{sorted(VALID_RUNNER_ENGINES)}, got {engine!r}"
-        )
-
-    # Docker is the only supported engine today.
-    dockerfile = config.get("dockerfile", "")
-    if not isinstance(dockerfile, str):
-        raise ValueError(f"Runner '{name}': 'dockerfile' must be a string")
-
-    context = config.get("context", "")
-    if not isinstance(context, str):
-        raise ValueError(f"Runner '{name}': 'context' must be a string")
-
-    volumes = config.get("volumes", [])
-    if not isinstance(volumes, list):
-        raise ValueError(f"Runner '{name}': 'volumes' must be a list")
-
-    ports = config.get("ports", [])
-    if not isinstance(ports, list):
-        raise ValueError(f"Runner '{name}': 'ports' must be a list")
-
-    env_vars = config.get("env_vars", {})
-    if not isinstance(env_vars, dict):
-        raise ValueError(f"Runner '{name}': 'env_vars' must be a dictionary")
-
-    run_as_root = config.get("run_as_root", False)
-    if not isinstance(run_as_root, bool):
-        raise ValueError(f"Runner '{name}': 'run_as_root' must be a boolean")
-
-    args = parse_docker_args(config.get("args"), name)
-
-    if not dockerfile:
-        raise ValueError(
-            f"Runner '{name}': 'dockerfile' is required for "
-            f"'engine: {DOCKER_RUNNER_ENGINE}' runners"
-        )
-
     return DockerRunner(
         name=name,
         interpreter=interpreter,
         working_dir=config.get("working_dir", ""),
-        args=args,
-        dockerfile=dockerfile,
-        context=context,
-        volumes=volumes,
-        ports=ports,
-        env_vars=env_vars,
-        run_as_root=run_as_root,
+        args=parse_docker_args(config.get("args"), name),
+        dockerfile=config.get("dockerfile", ""),
+        context=config.get("context", ""),
+        volumes=config.get("volumes", []),
+        ports=config.get("ports", []),
+        env_vars=config.get("env_vars", {}),
+        run_as_root=config.get("run_as_root", False),
     )
 
 
@@ -1987,18 +1871,14 @@ def nix_runner_from_config(
     interpreter: Interpreter | None = None,
 ) -> NixRunner:
     """
-    Build a NixRunner from its definition dict. Requires a 'flake' that is a
-    local path flakeref; remote flakerefs are rejected until supported.
-    Raises ValueError on invalid configuration.
+    Build a NixRunner from its definition dict.
+
+    Raises:
+    ValueError: If the flake is a remote flakeref, which is not supported
+    yet. That is checked here rather than in the schema so the message can
+    say so.
     """
-    flake = config.get("flake", "")
-    if not isinstance(flake, str):
-        raise ValueError(f"Runner '{name}': 'flake' must be a string")
-    if not flake:
-        raise ValueError(
-            f"Runner '{name}': 'flake' is required for "
-            f"'type: {NIX_RUNNER_TYPE}' runners"
-        )
+    flake = config["flake"]
     if not _is_local_flakeref(flake):
         raise ValueError(
             f"Runner '{name}': remote flakerefs are not yet supported (planned); "
@@ -2006,16 +1886,12 @@ def nix_runner_from_config(
             f"got {flake!r}"
         )
 
-    devshell = config.get("devshell", "default")
-    if not isinstance(devshell, str):
-        raise ValueError(f"Runner '{name}': 'devshell' must be a string")
-
     return NixRunner(
         name=name,
         interpreter=interpreter,
         working_dir=config.get("working_dir", ""),
         flake=flake,
-        devshell=devshell,
+        devshell=config.get("devshell", "default"),
     )
 
 

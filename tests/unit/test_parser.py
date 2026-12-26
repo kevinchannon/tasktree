@@ -5049,48 +5049,6 @@ class TestRunnerFromConfig(unittest.TestCase):
         self.assertEqual(runner.dockerfile, "Dockerfile")
         self.assertEqual(runner.context, ".")
 
-    def test_docker_only_field_without_type_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config("builder", {"dockerfile": "Dockerfile"})
-        self.assertIn("type", str(ctx.exception))
-
-    def test_container_field_without_type_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config("builder", {"volumes": ["/host:/container"]})
-        self.assertIn("type", str(ctx.exception))
-
-    def test_containerised_without_dockerfile_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config(
-                "builder",
-                {"type": CONTAINERISED_RUNNER_TYPE, "engine": DOCKER_RUNNER_ENGINE},
-            )
-        self.assertIn("dockerfile", str(ctx.exception))
-
-    def test_invalid_type_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config(
-                "builder",
-                {
-                    "type": "virtualised",
-                    "engine": DOCKER_RUNNER_ENGINE,
-                    "dockerfile": "Dockerfile",
-                },
-            )
-        self.assertIn("'type'", str(ctx.exception))
-
-    def test_invalid_engine_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config(
-                "builder",
-                {
-                    "type": CONTAINERISED_RUNNER_TYPE,
-                    "engine": "podman",
-                    "dockerfile": "Dockerfile",
-                },
-            )
-        self.assertIn("'engine'", str(ctx.exception))
-
     def test_containerised_factory_builds_docker_runner(self):
         runner = containerised_runner_from_config(
             "builder",
@@ -5116,11 +5074,6 @@ class TestRunnerFromConfig(unittest.TestCase):
         )
         self.assertEqual(runner.flake, "path:./sub")
 
-    def test_nix_without_flake_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config("nix", {"type": NIX_RUNNER_TYPE})
-        self.assertIn("'flake' is required", str(ctx.exception))
-
     def test_nix_github_flakeref_rejected_as_remote(self):
         with self.assertRaises(ValueError) as ctx:
             runner_from_config(
@@ -5144,46 +5097,6 @@ class TestRunnerFromConfig(unittest.TestCase):
     def test_nix_factory_builds_nix_runner(self):
         runner = nix_runner_from_config("nix", {"flake": "."})
         self.assertIsInstance(runner, NixRunner)
-
-    def test_flake_without_type_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config("shell", {"flake": "."})
-        self.assertIn("require a Nix runner", str(ctx.exception))
-
-    def test_devshell_without_type_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config("shell", {"devshell": "ci"})
-        self.assertIn("require a Nix runner", str(ctx.exception))
-
-    def test_container_field_on_nix_runner_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config(
-                "nix",
-                {"type": NIX_RUNNER_TYPE, "flake": ".", "dockerfile": "Dockerfile"},
-            )
-        self.assertIn("not valid for 'type: nix'", str(ctx.exception))
-
-    def test_volumes_on_nix_runner_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config(
-                "nix",
-                {"type": NIX_RUNNER_TYPE, "flake": ".", "volumes": ["/a:/b"]},
-            )
-        self.assertIn("not valid for 'type: nix'", str(ctx.exception))
-
-    def test_nix_field_on_containerised_runner_rejected(self):
-        with self.assertRaises(ValueError) as ctx:
-            runner_from_config(
-                "builder",
-                {
-                    "type": CONTAINERISED_RUNNER_TYPE,
-                    "engine": DOCKER_RUNNER_ENGINE,
-                    "dockerfile": "Dockerfile",
-                    "flake": ".",
-                },
-            )
-        self.assertIn("not valid for 'type: containerised'", str(ctx.exception))
-
 
 class TestNixRunnerRecipeParsing(unittest.TestCase):
     """

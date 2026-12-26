@@ -45,10 +45,6 @@ BAD_RUNNERS = {
     "type not a string": ({"type": 5}, ".type"),
     "unknown type": ({"type": "vm"}, ".type"),
     "working_dir not a string": ({"working_dir": 5}, ".working_dir"),
-    "container field without type": ({"volumes": []}, ""),
-    "nix field without type": ({"flake": "."}, ""),
-    "nix field on docker": ({**DOCKER, "flake": "."}, "flake"),
-    "docker field on nix": ({**NIX, "volumes": []}, "volumes"),
     "engine not a string": ({**DOCKER, "engine": 5}, ".engine"),
     "unknown engine": ({**DOCKER, "engine": "podman"}, ".engine"),
     "no engine": ({"type": "containerised", "dockerfile": "Dockerfile"}, "engine"),
@@ -144,6 +140,28 @@ BAD_RECIPES = {
         "runners.r.interpreter",
     ),
 }
+
+
+# A field belonging to one kind of runner is rejected on the others. Listed one
+# by one, since the schema has to name each.
+CONTAINER_FIELDS = {
+    "engine": "docker",
+    "dockerfile": "Dockerfile",
+    "context": ".",
+    "volumes": [],
+    "ports": [],
+    "env_vars": {},
+    "args": {},
+    "run_as_root": True,
+}
+NIX_FIELDS = {"flake": ".", "devshell": "default"}
+
+for field, value in CONTAINER_FIELDS.items():
+    BAD_RUNNERS[f"{field} without type"] = ({field: value}, field)
+    BAD_RUNNERS[f"{field} on nix"] = ({**NIX, field: value}, field)
+for field, value in NIX_FIELDS.items():
+    BAD_RUNNERS[f"{field} without type"] = ({field: value}, field)
+    BAD_RUNNERS[f"{field} on docker"] = ({**DOCKER, field: value}, field)
 
 
 class BadDefinitionTestCase(unittest.TestCase):
