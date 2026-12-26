@@ -178,11 +178,10 @@ class TestOverridesAndUsedDefinitionsStillWork(ToleranceTestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("Dockerfile not found", result.output)
 
-    def test_broken_unused_runner_still_errors_on_list(self):
+    def test_broken_unused_runner_does_not_fail_list(self):
         self.write_recipe(BROKEN_UNUSED_RUNNER_RECIPE)
         result = self.runner.invoke(app, ["--list"], env=self.env)
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("Dockerfile not found", result.output)
+        self.assertEqual(result.exit_code, 0, result.output)
 
 
 class TestValidationStillCoversWhatMatters(ToleranceTestCase):
@@ -206,11 +205,10 @@ class TestValidationStillCoversWhatMatters(ToleranceTestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("tasks.", result.output)
 
-    def test_show_still_validates_whole_file(self):
+    def test_show_ignores_unreachable_tasks(self):
         self.write_recipe(BROKEN_UNREACHABLE_RECIPE)
         result = self.runner.invoke(app, ["--show", "good"], env=self.env)
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("tasks.", result.output)
+        self.assertEqual(result.exit_code, 0, result.output)
 
 
 if __name__ == "__main__":

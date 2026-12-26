@@ -50,7 +50,13 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
     Show task definition with syntax highlighting.
     """
     # Pass task_name as root_task for lazy variable evaluation
-    recipe = get_recipe(logger, tasks_file, root_task=task_name)
+    recipe = get_recipe(
+        logger,
+        tasks_file,
+        root_task=task_name,
+        prune_unreachable=True,
+        keep_runners=(runner_override,) if runner_override else (),
+    )
     if recipe is None:
         logger.error(
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",

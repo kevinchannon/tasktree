@@ -14,7 +14,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
     """
     List all available tasks with descriptions.
     """
-    recipe = get_recipe(logger, tasks_file)
+    recipe = get_recipe(logger, tasks_file, prune_unreachable=True)
     if recipe is None:
         logger.error(
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",

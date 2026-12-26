@@ -59,8 +59,10 @@ mid-implementation; if one proves untenable, stop and raise it.
    file the user isn't invoking right now are deliberately ignored. Accepted
    cost: the reachability traversal runs on *unvalidated* dicts, so it keeps a
    small permanent set of defensive shape checks (task names and `deps` shape)
-   with good bespoke errors. `--list`/`--show`/`--tree` have no root task, so
-   they skip pruning and effectively validate the whole file.
+   with good bespoke errors. Every CLI command prunes: `--show`/`--tree` to the
+   named task's reachable set, and `--list`, which has no root task, keeps all
+   tasks. Runners, interpreters and variables that no surviving task uses are
+   then dropped, including a `default:` runner nothing falls back on.
 3. **The merged-tree schema is generated on the fly** from the user-facing file
    schema: load the JSON, rewrite the name-key patterns (`^[^.]+$` →
    `^[^.]+(\.[^.]+)*$` and the `^(?!default$)…` variants likewise), and
@@ -193,8 +195,6 @@ should move into it rather than be duplicated.
 - **Unknown or misspelled fields are now errors.** Previously ignored, so a
   typo meant a task quietly did the wrong thing. This includes the runner in a
   user, machine or project config file.
-- **An `env:` variable's default must be a string even if nothing uses the
-  variable.** It was checked only when the variable was evaluated.
 - **Some error messages for a malformed definition are plainer.** They name the
   file, the location and the rule, without the old worked examples.
 - **Templates are rejected in `private`, `pin_runner` and `task_output`.**

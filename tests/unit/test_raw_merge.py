@@ -1094,10 +1094,15 @@ class TestRunnerPruning(unittest.TestCase):
         prune_unreferenced_runners(data, keep=("cli-choice",))
         self.assertEqual(set(data["runners"]), {"cli-choice"})
 
-    def test_malformed_sections_are_left_alone(self):
-        data = {"tasks": {"a": "not-a-dict"}, "runners": "bogus"}
+    def test_malformed_section_a_task_names_into_is_left_alone(self):
+        data = {"tasks": {"a": {"runner": "r"}}, "runners": "bogus"}
         prune_unreferenced_runners(data, keep=())
         self.assertEqual(data["runners"], "bogus")
+
+    def test_malformed_section_nothing_names_into_is_dropped(self):
+        data = {"tasks": {"a": "not-a-dict"}, "runners": "bogus"}
+        prune_unreferenced_runners(data, keep=())
+        self.assertNotIn("runners", data)
 
 
 class TestInterpreterPruning(unittest.TestCase):

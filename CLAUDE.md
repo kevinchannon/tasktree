@@ -102,9 +102,9 @@ and the order carries the guarantees:
 2. **Merge imports** into one raw dict (`raw_merge.py`) — namespacing, `run_in`
    blanket overrides, pinned-runner rewrites and variable-reference rewriting,
    all as dict transforms before any object exists.
-3. **Prune** to the tasks reachable from the invoked one, then the runners and
-   interpreters those reach. Errors in parts of the file nobody is invoking are
-   deliberately tolerated.
+3. **Prune** to the tasks reachable from the invoked one (`--list` keeps them
+   all), then to the runners, interpreters and variables those use. Errors in
+   parts of the file the command doesn't use are deliberately tolerated.
 4. **Schema-validate** the pruned merged tree (`recipe_schema.py`). This comes
    before anything is evaluated, so an `eval:` variable in a recipe that is not
    even structurally valid never runs — pinned by

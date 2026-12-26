@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import yaml
 
 from tasktree.config import ConfigError, parse_config_file
+from tasktree.graph import resolve_execution_order
 from tasktree.parser import parse_recipe
 
 DOCKER = {"type": "containerised", "engine": "docker", "dockerfile": "Dockerfile"}
@@ -119,11 +120,6 @@ BAD_RECIPES = {
         dependency({"x": ["1"], "y": ["2"]}),
         "tasks.main.deps[0]",
     ),
-    "dependency with no name": (dependency({"": ["1"]}), "tasks.main.deps[0]"),
-    "dependency with no arguments listed": (
-        dependency({"x": []}),
-        "tasks.main.deps[0]",
-    ),
     "interpreter reference with another key": (
         {
             "interpreters": {"a": "bash"},
@@ -204,6 +200,21 @@ class TestBadRecipes(BadDefinitionTestCase):
         for name, (recipe, named) in BAD_RECIPES.items():
             with self.subTest(name):
                 self.assert_rejected(recipe, named)
+
+
+class TestBadDependencyArguments(BadDefinitionTestCase):
+    """Rejected when the dependency graph is built, not when the file is read."""
+
+    def test_bad_dependency_arguments(self):
+        cases = {
+            "no task name": ({"": ["1"]}, "not found"),
+            "no arguments listed": ({"x": []}, "Empty argument list"),
+        }
+        for name, (spec, named) in cases.items():
+            with self.subTest(name):
+                recipe = parse_recipe(self.write("tasktree.yaml", dependency(spec)))
+                with self.assertRaisesRegex(ValueError, named):
+                    resolve_execution_order(recipe, "main")
 
 
 class TestBadConfigRunners(BadDefinitionTestCase):

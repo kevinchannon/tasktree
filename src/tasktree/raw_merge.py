@@ -367,27 +367,31 @@ def prune_unreferenced_runners(data: dict[str, Any], keep: Iterable[str]) -> Non
     Drop runners no surviving task references, in place.
 
     Called after task pruning, so defects in runners this run cannot touch
-    are tolerated. The 'default' declaration and its target always survive,
-    as do the names in keep (CLI --runner override). Malformed sections are
-    left untouched for validation to reject.
+    are tolerated. A 'default' declaration still present and its target
+    survive, as do the names in keep (CLI --runner override). A section that
+    is not a mapping is dropped if nothing names a runner, and otherwise left
+    for validation to reject.
 
     Args:
     data: The merged tree (mutated)
     keep: Runner names to retain regardless of references
     """
-    runners = data.get("runners")
-    if not isinstance(runners, dict):
-        return
-
     referenced = set(keep)
-    default_name = runners.get("default")
-    if isinstance(default_name, str):
-        referenced.add(default_name)
     tasks = data.get("tasks")
     if isinstance(tasks, dict):
         for task in tasks.values():
             if isinstance(task, dict) and isinstance(task.get("runner"), str):
                 referenced.add(task["runner"])
+
+    runners = data.get("runners")
+    if not isinstance(runners, dict):
+        if not referenced:
+            data.pop("runners", None)
+        return
+
+    default_name = runners.get("default")
+    if isinstance(default_name, str):
+        referenced.add(default_name)
 
     data["runners"] = {
         name: config

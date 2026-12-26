@@ -2008,6 +2008,63 @@ def _collect_referenced_variable_names(
     return collect_template_refs(nodes)["var"]
 
 
+def _variables_used(data: dict[str, Any], extra_runners: Iterable[str]) -> set[str]:
+    """The variables the tree's tasks would evaluate, directly or indirectly."""
+    tasks = data.get("tasks")
+    referenced = _collect_referenced_variable_names(
+        data, tasks if isinstance(tasks, dict) else (), extra_runners
+    )
+    return _expand_variable_dependencies(referenced, data.get("variables") or {})
+
+
+def _default_runner_is_used(data: dict[str, Any], overrides: Iterable[str]) -> bool:
+    """
+    Whether anything falls back on 'runners: default:'. A task naming no
+    runner does, unless the CLI overrides every task's runner; so does an
+    'eval:' variable, whose command runs in the default runner's shell.
+    """
+    tasks = data.get("tasks")
+    if not overrides and isinstance(tasks, dict):
+        if any(isinstance(t, dict) and not t.get("runner") for t in tasks.values()):
+            return True
+
+    runners = {k: v for k, v in data["runners"].items() if k != "default"}
+    variables = data.get("variables")
+    if not isinstance(variables, dict):
+        return False
+    return any(
+        isinstance(variables.get(name), dict) and "eval" in variables[name]
+        for name in _variables_used({**data, "runners": runners}, overrides)
+    )
+
+
+def _prune_unused_definitions(
+    data: dict[str, Any],
+    keep_runners: Iterable[str],
+    keep_interpreters: Iterable[str],
+) -> None:
+    """
+    Drop, in place, every runner, interpreter and variable the tree's tasks
+    do not use, so that a defect in one of them cannot fail the request.
+    """
+    runners = data.get("runners")
+    if (
+        isinstance(runners, dict)
+        and "default" in runners
+        and not _default_runner_is_used(data, keep_runners)
+    ):
+        del runners["default"]
+
+    # Runners first: only the survivors contribute references to the others
+    prune_unreferenced_runners(data, keep=keep_runners)
+    prune_unreferenced_interpreters(data, keep=keep_interpreters)
+
+    variables = data.get("variables")
+    if isinstance(variables, dict):
+        used = _variables_used(data, keep_runners)
+        data["variables"] = {k: v for k, v in variables.items() if k in used}
+
+
 def parse_recipe(
     recipe_path: Path,
     project_root: Path | None = None,
@@ -2030,12 +2087,12 @@ def parse_recipe(
     root_task: Optional root task for lazy variable evaluation. If provided, only variables
     used by tasks reachable from root_task will be evaluated (optimization).
     If None, all variables will be evaluated (for --list command compatibility).
-    prune_unreachable: If True (task invocation), tasks not reachable from
-    root_task are dropped before construction, so their defects are
-    tolerated - and runners/interpreters nothing surviving references are
-    dropped likewise. Listing/showing paths leave this False and validate
-    the whole file. No-op when root_task is missing from the recipe (the
-    CLI reports unknown tasks itself, against the full task list).
+    prune_unreachable: If True (every CLI command), drop before construction
+    what the request does not use, so its defects are tolerated: tasks not
+    reachable from root_task, then the runners, interpreters and variables
+    no surviving task uses. Every task survives when there is no root_task
+    (--list) or it is not in the recipe (the CLI reports that itself,
+    against the full task list). False validates the whole file.
     keep_runners: Runner names pruning must retain (CLI --runner override)
     keep_interpreters: Interpreter names pruning must retain (CLI
     --interpreter override)
@@ -2066,20 +2123,13 @@ def parse_recipe(
     defined_task_names = (
         frozenset(tasks_data) if isinstance(tasks_data, dict) else frozenset()
     )
-    if (
-        prune_unreachable
-        and root_task
-        and isinstance(tasks_data, dict)
-        and root_task in tasks_data
-    ):
-        reachable = collect_reachable_task_names(tasks_data, root_task)
-        merged.data["tasks"] = {
-            name: task for name, task in tasks_data.items() if name in reachable
-        }
-        # Runner pruning first: only surviving runners contribute
-        # interpreter references
-        prune_unreferenced_runners(merged.data, keep=keep_runners)
-        prune_unreferenced_interpreters(merged.data, keep=keep_interpreters)
+    if prune_unreachable and isinstance(tasks_data, dict):
+        if root_task and root_task in tasks_data:
+            reachable = collect_reachable_task_names(tasks_data, root_task)
+            merged.data["tasks"] = {
+                name: task for name, task in tasks_data.items() if name in reachable
+            }
+        _prune_unused_definitions(merged.data, keep_runners, keep_interpreters)
 
     _schema_validate(merged.data, recipe_path)
 
@@ -2732,6 +2782,14 @@ def parse_dependency_spec(
     # Dictionary case
     task_name, arg_spec = next(iter(dep_spec.items()))
 
+    # Not the schema's to reject: it would do so for tasks the request never
+    # reaches but has to list
+    if isinstance(arg_spec, list) and len(arg_spec) == 0:
+        raise ValueError(
+            f"Empty argument list for dependency '{task_name}' is not allowed.\n"
+            f"Use simple string form instead: '{task_name}'"
+        )
+
     # Positional args (list)
     if isinstance(arg_spec, list):
         return _parse_positional_dependency_args(task_name, arg_spec, recipe)
@@ -2956,9 +3014,8 @@ def get_recipe(
     recipe_file: Optional path to recipe file. If not provided, searches for recipe file.
     root_task: Optional root task for lazy variable evaluation. If provided, only variables
     reachable from this task will be evaluated (performance optimization).
-    prune_unreachable: Drop tasks unreachable from root_task, and
-    unreferenced runners/interpreters, before construction (task
-    invocation only - see parse_recipe).
+    prune_unreachable: Drop what the request does not use before
+    construction (see parse_recipe).
     keep_runners: Runner names pruning must retain (CLI --runner override)
     keep_interpreters: Interpreter names pruning must retain (CLI
     --interpreter override)

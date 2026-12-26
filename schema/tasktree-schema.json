@@ -157,7 +157,6 @@
                       {
                         "type": "object",
                         "description": "Parameterized dependency (task with arguments)",
-                        "propertyNames": {"minLength": 1},
                         "minProperties": 1,
                         "maxProperties": 1,
                         "additionalProperties": {
@@ -165,7 +164,6 @@
                             {
                               "type": "array",
                               "description": "Positional arguments",
-                              "minItems": 1,
                               "items": {}
                             },
                             {

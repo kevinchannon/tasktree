@@ -183,7 +183,9 @@ class TestMalformedShapesAreReportedNotCrashed(SchemaValidationTestCase):
         "deps is a number": "tasks:\n  t:\n    cmd: x\n    deps: 42\n",
         "a dep entry is a number": "tasks:\n  t:\n    cmd: x\n    deps: [42]\n",
         "variables is a list": "variables: [a]\ntasks:\n  t:\n    cmd: x\n",
-        "runners is a list": "runners: [a]\ntasks:\n  t:\n    cmd: x\n",
+        "runners is a list": (
+            "runners: [a]\ntasks:\n  t:\n    cmd: x\n    runner: a\n"
+        ),
         "interpreters is a list": "interpreters: [a]\ntasks:\n  t:\n    cmd: x\n",
         "a runner is a number": (
             "runners:\n  r: 42\ntasks:\n  t:\n    cmd: x\n    runner: r\n"
