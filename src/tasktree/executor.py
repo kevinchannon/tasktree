@@ -2220,7 +2220,7 @@ class Executor:
             task.deps,
             self._interpreter_identity(resolved.interpreter),
             referenced_values=self.recipe.referenced_values(
-                task.name, resolved.runner_name
+                task.name, resolved.runner_name, resolved.interpreter
             ),
         )
 

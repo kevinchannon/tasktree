@@ -314,5 +314,56 @@ class TestRunnerReferencesCount(HashSensitivityTestCase):
         self.assert_ran(output, result)
 
 
+class TestInterpreterReferencesCount(HashSensitivityTestCase):
+    """
+    An interpreter reaches the task's shell whichever way the task got it, so
+    an env var its preamble names counts the same whether the definition is
+    written inline or named in the 'interpreters' section.
+
+    The named form was the hole: its definition lives in a section neither
+    the task's nor the runner's raw subtree reaches, so the value never
+    entered the hash and the task was declared up to date with its output
+    still carrying the first run's value.
+    """
+
+    def recipe_with_named_interpreter(self) -> str:
+        return (
+            "interpreters:\n  sh:\n"
+            + interpreter_yaml("    ", preamble="BUILD_TAG={{ env.TT_TAG }}")
+            + "tasks:\n  build:\n    inputs: [src.txt]\n    outputs: [out.txt]\n"
+            "    interpreter: sh\n"
+            "    cmd: echo $BUILD_TAG > out.txt\n"
+        )
+
+    def test_env_referenced_by_a_named_interpreter_preamble_reruns(self):
+        self.write_recipe(self.recipe_with_named_interpreter())
+
+        result, output = self.run_task(env={"TT_TAG": "one"})
+        self.assert_ran(output, result)
+
+        result, output = self.run_task(env={"TT_TAG": "one"})
+        self.assert_skipped(output, result)
+
+        result, output = self.run_task(env={"TT_TAG": "two"})
+        self.assert_ran(output, result)
+
+    def test_the_rerun_actually_picks_up_the_new_value(self):
+        """
+        The skip is the visible defect: a task reported up to date while its
+        output still held the previous run's tag.
+        """
+        self.write_recipe(self.recipe_with_named_interpreter())
+
+        self.run_task(env={"TT_TAG": "one"})
+        self.assertEqual(
+            (self.project_root / "out.txt").read_text().strip(), "one"
+        )
+
+        self.run_task(env={"TT_TAG": "two"})
+        self.assertEqual(
+            (self.project_root / "out.txt").read_text().strip(), "two"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

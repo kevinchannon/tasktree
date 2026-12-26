@@ -437,7 +437,10 @@ class Recipe:
     # the entry of a task that simply wasn't part of this run.
 
     def referenced_values(
-        self, task_name: str, runner_name: str = ""
+        self,
+        task_name: str,
+        runner_name: str = "",
+        interpreter: Interpreter | None = None,
     ) -> dict[str, str]:
         """
         The resolved values behind a task's ``var.*`` and ``env.*`` references.
@@ -456,11 +459,22 @@ class Recipe:
 
         The runner the task resolves to is included: its fields are part of
         how the task runs, so an env var referenced by a preamble or a
-        working_dir counts like one in the command.
+        working_dir counts like one in the command. So is the interpreter,
+        for the same reason -- and it comes in as the resolved object rather
+        than a name, because the name is not the whole story: an interpreter
+        may be the task's, the runner's, the section default or the
+        platform's, and only the object is the same whichever. Its raw
+        subtree would not do either, since a *named* interpreter's
+        definition lives in the 'interpreters' section, which neither the
+        task's nor the runner's subtree reaches. Left out, a preamble such
+        as ``export TAG={{ env.TT_TAG }}`` never reached the hash: the
+        value changed, the task was declared up to date, and its output
+        kept the tag from the first run.
 
         Args:
         task_name: Name of the task, as it appears in the merged tree
         runner_name: Name of the runner the task resolves to, if any
+        interpreter: The interpreter the task resolves to, if known
 
         Returns:
         Mapping of qualified reference ('var.x', 'env.HOME') to its value,
@@ -477,6 +491,10 @@ class Recipe:
         raw_runner = (self._original_yaml_data.get("runners") or {}).get(runner_name)
         if raw_runner is not None:
             subtrees.append(raw_runner)
+        if interpreter is not None:
+            # Exactly the fields Executor._render_interpreter renders: what
+            # is rendered is what the hash has to cover.
+            subtrees.append([interpreter.cmd, interpreter.preamble])
 
         refs = expand_variable_refs(collect_template_refs(subtrees), self.raw_variables)
 
