@@ -2429,11 +2429,6 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     """
     # Handle dictionary format: { argname: { type: ..., default: ... } }
     if isinstance(arg_spec, dict):
-        if len(arg_spec) != 1:
-            raise ValueError(
-                f"Argument dictionary must have exactly one key (the argument name), got: {list(arg_spec.keys())}"
-            )
-
         # Extract the argument name and its configuration
         arg_name, config = next(iter(arg_spec.items()))
 
@@ -2441,18 +2436,6 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
         is_exported = arg_name.startswith("$")
         if is_exported:
             arg_name = arg_name[1:]  # Remove $ prefix
-
-        # Validate argument name
-        if not arg_name or not isinstance(arg_name, str):
-            raise ValueError(
-                f"Argument name must be a non-empty string, got: {arg_name!r}"
-            )
-
-        # Config must be a dictionary
-        if not isinstance(config, dict):
-            raise ValueError(
-                f"Argument '{arg_name}' configuration must be a dictionary, got: {type(config).__name__}"
-            )
 
         return _parse_arg_dict(arg_name, config, is_exported)
 
@@ -2502,15 +2485,6 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     Raises:
     ValueError: If dictionary format is invalid
     """
-    # Validate dictionary keys
-    valid_keys = {"type", "default", "min", "max", "choices"}
-    invalid_keys = set(config.keys()) - valid_keys
-    if invalid_keys:
-        raise ValueError(
-            f"Invalid keys in argument '{arg_name}' configuration: {', '.join(sorted(invalid_keys))}\n"
-            f"Valid keys are: {', '.join(sorted(valid_keys))}"
-        )
-
     # Extract values
     arg_type = config.get("type")
     default = config.get("default")
@@ -2539,14 +2513,6 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
 
     # Validate choices
     if choices is not None:
-        # Validate choices is a list
-        if not isinstance(choices, list):
-            raise ValueError(f"Argument '{arg_name}': choices must be a list")
-
-        # Validate choices is not empty
-        if len(choices) == 0:
-            raise ValueError(f"Argument '{arg_name}': choices list cannot be empty")
-
         # Check for mutual exclusivity with min/max
         if min_val is not None or max_val is not None:
             raise ValueError(
@@ -2764,31 +2730,7 @@ def parse_dependency_spec(
         )
 
     # Dictionary case
-    if not isinstance(dep_spec, dict):
-        raise ValueError(
-            f"Dependency must be a string or dictionary, got: {type(dep_spec).__name__}"
-        )
-
-    # Validate dict has exactly one key
-    if len(dep_spec) != 1:
-        raise ValueError(
-            f"Dependency dictionary must have exactly one key (the task name), got: {list(dep_spec.keys())}"
-        )
-
     task_name, arg_spec = next(iter(dep_spec.items()))
-
-    # Validate task name
-    if not isinstance(task_name, str) or not task_name:
-        raise ValueError(
-            f"Dependency task name must be a non-empty string, got: {task_name!r}"
-        )
-
-    # Check for empty list (explicitly disallowed)
-    if isinstance(arg_spec, list) and len(arg_spec) == 0:
-        raise ValueError(
-            f"Empty argument list for dependency '{task_name}' is not allowed.\n"
-            f"Use simple string form instead: '{task_name}'"
-        )
 
     # Positional args (list)
     if isinstance(arg_spec, list):

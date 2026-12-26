@@ -215,23 +215,6 @@ class TestParseArgSpecYAML(unittest.TestCase):
         self.assertIn("Unknown type", str(cm.exception))
         self.assertIn("unknown", str(cm.exception))
 
-    def test_reject_invalid_dict_keys(self):
-        """
-        Test error on unknown dictionary properties.
-        """
-        with self.assertRaises(ValueError) as cm:
-            parse_arg_spec({"arg": {"type": "int", "invalid_key": "value"}})
-        self.assertIn("Invalid keys", str(cm.exception))
-        self.assertIn("invalid_key", str(cm.exception))
-
-    def test_reject_empty_arg_name(self):
-        """
-        Test error on empty string argument name.
-        """
-        with self.assertRaises(ValueError) as cm:
-            parse_arg_spec({"": {"default": "value"}})
-        self.assertIn("non-empty string", str(cm.exception))
-
     def test_reject_exported_arg_with_type(self):
         """
         Test that exported args with type annotations raise error.
@@ -268,14 +251,6 @@ class TestParseArgSpecYAML(unittest.TestCase):
         with self.assertRaises(ValueError) as cm:
             parse_arg_spec({"port": {"type": "int", "default": "not_a_number"}})
         self.assertIn("incompatible", str(cm.exception).lower())
-
-    def test_reject_multiple_keys_in_dict(self):
-        """
-        Test error when argument dict has multiple keys.
-        """
-        with self.assertRaises(ValueError) as cm:
-            parse_arg_spec({"arg1": {"default": "foo"}, "arg2": {"default": "bar"}})
-        self.assertIn("exactly one key", str(cm.exception))
 
     def test_string_defaults_with_special_chars(self):
         """
@@ -364,14 +339,6 @@ class TestParseArgSpecChoices(unittest.TestCase):
         self.assertEqual(spec.arg_type, "int")
         self.assertEqual(spec.choices, [1, 2, 3])
 
-    def test_empty_choices_list_error(self):
-        """
-        Test that empty choices list produces error.
-        """
-        with self.assertRaises(ValueError) as cm:
-            parse_arg_spec({"arg": {"choices": []}})
-        self.assertIn("empty", str(cm.exception).lower())
-
     def test_mixed_types_in_choices_error(self):
         """
         Test that mixed types in choices produces error.
@@ -442,14 +409,6 @@ class TestParseArgSpecChoices(unittest.TestCase):
         """
         spec = parse_arg_spec({"message": {"choices": ["hello world", "foo bar"]}})
         self.assertEqual(spec.choices, ["hello world", "foo bar"])
-
-    def test_choices_not_a_list_error(self):
-        """
-        Test that non-list choices value produces error.
-        """
-        with self.assertRaises(ValueError) as cm:
-            parse_arg_spec({"arg": {"choices": "not a list"}})
-        self.assertIn("must be a list", str(cm.exception))
 
     def test_float_choices(self):
         """

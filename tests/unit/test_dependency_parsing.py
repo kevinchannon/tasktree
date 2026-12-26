@@ -81,24 +81,6 @@ class TestDependencyParsing(unittest.TestCase):
         self.assertEqual(dep_inv.task_name, "process")
         self.assertEqual(dep_inv.args, {"mode": "production", "verbose": "false"})
 
-    def test_reject_empty_arg_list(self):
-        """
-        Test that empty argument list is rejected.
-        """
-        dep_spec = {"process": []}
-        with self.assertRaises(ValueError) as cm:
-            parse_dependency_spec(dep_spec, self.recipe)
-        self.assertIn("Empty argument list", str(cm.exception))
-
-    def test_reject_multi_key_dict(self):
-        """
-        Test that multi-key dict is rejected.
-        """
-        dep_spec = {"process": ["debug"], "build": []}
-        with self.assertRaises(ValueError) as cm:
-            parse_dependency_spec(dep_spec, self.recipe)
-        self.assertIn("exactly one key", str(cm.exception))
-
     def test_reject_too_many_positional_args(self):
         """
         Test that too many positional args is rejected.
