@@ -3197,6 +3197,62 @@ def _parse_named_dependency_args(
     return DependencyInvocation(task_name=task_name, args=normalized_args)
 
 
+def _locate_recipe(
+    logger: Logger, recipe_file: Optional[str]
+) -> Optional[tuple[Path, Optional[Path]]]:
+    """
+    The recipe path and project root to parse with, or None if there is no
+    recipe file. A project root of None means the recipe file's parent.
+    """
+    if recipe_file:
+        recipe_path = Path(recipe_file)
+        if not recipe_path.exists():
+            logger.error(f"[red]Recipe file not found: {recipe_file}[/red]")
+            raise typer.Exit(1)
+        # When explicitly specified, project root is current working directory
+        project_root = Path.cwd()
+    else:
+        try:
+            recipe_path = find_recipe_file()
+            if recipe_path is None:
+                return None
+        except ValueError as e:
+            # Multiple recipe files found
+            logger.error(f"[red]{e}[/red]")
+            raise typer.Exit(1)
+        # When auto-discovered, project root is recipe file's parent
+        project_root = None
+
+    return recipe_path, project_root
+
+
+def get_task_and_label_names(
+    logger: Logger, recipe_file: Optional[str] = None
+) -> Optional[tuple[frozenset[str], frozenset[str]]]:
+    """
+    The task names and import labels of a recipe, without validating it or
+    evaluating anything in it.
+
+    Returns:
+    (task names, import labels), or None if there is no recipe file or its
+    tasks are malformed, which running a task reports properly
+    """
+    located = _locate_recipe(logger, recipe_file)
+    if located is None:
+        return None
+
+    try:
+        merged = merge_recipe_files(located[0])
+    except Exception as e:
+        logger.error(f"[red]Error parsing recipe: {e}[/red]")
+        raise typer.Exit(1)
+
+    tasks = merged.data.get("tasks") or {}
+    if not isinstance(tasks, dict):
+        return None
+    return frozenset(tasks), frozenset(merged.namespaces)
+
+
 def get_recipe(
     logger: Logger,
     recipe_file: Optional[str] = None,
@@ -3221,24 +3277,10 @@ def get_recipe(
     --interpreter override)
     for_display: The command only prints (see parse_recipe)
     """
-    if recipe_file:
-        recipe_path = Path(recipe_file)
-        if not recipe_path.exists():
-            logger.error(f"[red]Recipe file not found: {recipe_file}[/red]")
-            raise typer.Exit(1)
-        # When explicitly specified, project root is current working directory
-        project_root = Path.cwd()
-    else:
-        try:
-            recipe_path = find_recipe_file()
-            if recipe_path is None:
-                return None
-        except ValueError as e:
-            # Multiple recipe files found
-            logger.error(f"[red]{e}[/red]")
-            raise typer.Exit(1)
-        # When auto-discovered, project root is recipe file's parent
-        project_root = None
+    located = _locate_recipe(logger, recipe_file)
+    if located is None:
+        return None
+    recipe_path, project_root = located
 
     try:
         return parse_recipe(

@@ -12,6 +12,7 @@ from typing import List, Optional
 import click
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from tasktree import __version__
 from tasktree.cli_commands.clean_state import clean_state
@@ -22,6 +23,7 @@ from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
+from tasktree.parser import get_task_and_label_names
 from tasktree.process_runner import TaskOutputTypes
 
 app = typer.Typer(
@@ -71,6 +73,33 @@ def _list_label(logger: ConsoleLogger, args: Optional[List[str]]) -> str:
         logger.error("[red]--list takes at most one import label[/red]")
         raise typer.Exit(1)
     return args[0]
+
+
+def _lists_instead_of_running(
+    logger: ConsoleLogger, args: List[str], tasks_file: Optional[str]
+) -> bool:
+    """
+    Handle arguments that name no task: list the import they label, or report
+    them and list the top level.
+
+    Returns:
+    True if that was done, False if there is a task to run
+    """
+    names = get_task_and_label_names(logger, tasks_file)
+    if names is None:
+        return False
+
+    task_names, labels = names
+    name = args[0]
+    if name in task_names:
+        return False
+    if name in labels and len(args) == 1:
+        list_tasks(logger, tasks_file, name)
+        return True
+
+    logger.error(f"[red]Task not found: {escape(name)}[/red]")
+    list_tasks(logger, tasks_file)
+    raise typer.Exit(1)
 
 
 @app.callback(invoke_without_command=True)
@@ -199,7 +228,7 @@ def main(
         clean_state(logger, tasks_file)
         raise typer.Exit()
 
-    if task_args:
+    if task_args and not _lists_instead_of_running(logger, task_args, tasks_file):
         # --only implies --force
         force_execution = force or only or False
         execute_dynamic_task(
@@ -212,7 +241,7 @@ def main(
             tasks_file=tasks_file,
             task_output=task_output,
         )
-    else:
+    elif not task_args:
         list_tasks(logger, tasks_file)
 
 

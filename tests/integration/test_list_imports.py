@@ -145,6 +145,48 @@ class TestListAsFallback(ListTestCase):
         self.assertEqual(first_words(fallback.stdout), ["bar", "compile"])
 
 
+class TestNameThatIsNotATask(ListTestCase):
+    """
+    Test giving a label, or an unknown name, where a task is expected.
+    """
+
+    FILES = {
+        **IMPORT_TREE,
+        # Listing must not depend on the file passing validation
+        "broken.yaml": """
+imports:
+  - file: foo.yaml
+    as: foo
+tasks:
+  bad:
+    cmd: echo bad
+    nonsense: true
+""",
+    }
+
+    def test_label_lists_that_import(self):
+        result = self.tt("foo.bar")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertEqual(result.stdout, self.tt("-l", "foo.bar").stdout)
+
+    def test_label_lists_even_if_another_task_is_broken(self):
+        result = self.tt("-T", "broken.yaml", "foo")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertEqual(first_words(result.stdout), ["foo.bar", "foo.compile"])
+
+    def test_unknown_name_is_reported_then_the_top_level_is_listed(self):
+        result = self.tt("nope")
+
+        self.assertEqual(result.exit_code, 1)
+        lines = result.stdout.splitlines()
+        self.assertIn("Task not found: nope", lines[0])
+        self.assertEqual(
+            first_words("\n".join(lines[1:])), ["foo", "zed", "build", "zz-local"]
+        )
+
+
 class TestFileDescription(ListTestCase):
     """
     Test the top-level description of a recipe file.

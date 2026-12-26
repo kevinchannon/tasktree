@@ -93,11 +93,6 @@ def execute_dynamic_task(
     task = recipe.get_task(task_name)
     if task is None:
         logger.error(f"[red]Task not found: {task_name}[/red]")
-        logger.info("\nAvailable tasks:")
-        for name in sorted(recipe.task_names()):
-            task = recipe.get_task(name)
-            if task and not task.private:
-                logger.info(f"  - {name}")
         raise typer.Exit(1)
 
     # Create executor and state manager. Built before the arguments are
