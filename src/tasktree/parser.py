@@ -31,6 +31,7 @@ from tasktree.raw_merge import (
 )
 from tasktree.rendering import map_strings, render_variables
 from tasktree.template_refs import TEMPLATE_PREFIXES, collect_template_refs
+from tasktree.template_spans import sub_expressions
 
 
 # Pattern for extracting variable names from references (single capture group)
@@ -624,13 +625,14 @@ class Recipe:
             static_builtins = {**host_builtins, "task_name": task_name}
             where = f"Task '{task_name}'"
 
-            task.desc = render_static_value(
-                task.desc, self.evaluated_variables, static_builtins, where
+            task.desc = _render_if_possible(
+                task.desc, self.evaluated_variables, static_builtins
             )
             task.args = [
                 render_arg_spec(arg, self.evaluated_variables, static_builtins, where)
                 for arg in task.args
             ]
+            _write_out_templated_variables(task, self.evaluated_variables)
 
         # Substitute evaluated variables into reachable runners only
         reachable_runner_names = self._collect_reachable_runners(reachable_tasks)
@@ -1487,21 +1489,64 @@ def _expand_variable_dependencies(
     return expanded
 
 
+def _write_out_templated_variables(task: Task, variables: dict[str, str]) -> None:
+    """
+    Put each variable whose value is itself a template into the task's fields.
+
+    ``"{{ tt.project_root }}/dist"`` means what it would mean written in the
+    field, but the renderer inserts a value as it is. Written out first, it is
+    rendered, and has its self and dep references resolved, along with the
+    text around it. Any other value stays data, braces and all.
+    """
+    templated = {
+        name: value
+        for name, value in variables.items()
+        if any(
+            names
+            for prefix, names in collect_template_refs(value).items()
+            if prefix != "var"
+        )
+    }
+
+    def written_out(text: str) -> str:
+        return sub_expressions(
+            VAR_REFERENCE_EXTRACT_PATTERN,
+            lambda match: templated.get(match[1], match[0]),
+            text,
+        )
+
+    for field_name in ("cmd", "working_dir", "inputs", "outputs"):
+        setattr(task, field_name, map_strings(getattr(task, field_name), written_out))
+    task.__post_init__()  # the named-path maps are built from inputs and outputs
+
+
+def _render_if_possible(
+    value: Any, variables: dict[str, str], builtins: dict[str, str]
+) -> Any:
+    """
+    Render a field that is only printed, as far as it can be.
+
+    A description is never used to run anything, so one that cannot be
+    rendered must not stop a task.
+    """
+    if not isinstance(value, str):
+        return value
+    try:
+        rendered = render_static_value(value, variables, builtins)
+    except Exception:
+        rendered = value
+    # Left whole because of one part: still fill in the variables
+    return render_variables(value, variables) if rendered == value else rendered
+
+
 def _render_for_display(
     task: Task, variables: dict[str, str], builtins: dict[str, str]
 ) -> None:
     """Render a task's description and argument specs, as far as they can be."""
-
-    def shown(value: str) -> str:
-        try:
-            rendered = render_static_value(value, variables, builtins)
-        except Exception:
-            rendered = value
-        # Left whole because of one part: still fill in the variables
-        return render_variables(value, variables) if rendered == value else rendered
-
-    task.desc = map_strings(task.desc, shown)
-    task.args = map_strings(task.args, shown)
+    task.desc = _render_if_possible(task.desc, variables, builtins)
+    task.args = map_strings(
+        task.args, lambda value: _render_if_possible(value, variables, builtins)
+    )
 
 
 def _evaluate_variable_subset(

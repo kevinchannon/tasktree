@@ -226,8 +226,11 @@ should move into it rather than be duplicated.
   ([#234](https://github.com/kevinchannon/tasktree/issues/234)).
 - **Task-independent `tt.*` builtins now resolve in descriptions and argument
   defaults.** `tt.working_dir`, `tt.timestamp` and `tt.timestamp_unix` are
-  refused there with an error naming what is allowed; previously all of them
-  reached the shell as literal text.
+  refused in argument defaults with an error naming what is allowed;
+  previously all of them reached the shell as literal text. A description that
+  cannot be rendered is printed as written and never stops a run.
+- **Absolute input and output patterns now work**, such as
+  `{{ tt.project_root }}/src/*.c`. They used to match nothing, silently.
 - **A bad `self.*` reference in a command is reported when the task renders**,
   not when the execution order is resolved, so earlier tasks in the order run
   first.

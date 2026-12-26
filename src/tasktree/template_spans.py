@@ -33,7 +33,7 @@ rather than silently if it were.
 """
 
 import re
-from typing import Callable, Pattern
+from typing import Callable, Match, Pattern
 
 # A block opens with {{ or {%. Jinja comments ({# ... #}) are not here on
 # purpose: nothing inside a comment is evaluated, so nothing in one is
@@ -236,3 +236,29 @@ def sub_in_code(pattern: Pattern[str], repl: str | Callable, text: str) -> str:
         cursor = end
     out.append(text[cursor:])
     return "".join(out)
+
+
+def sub_expressions(
+    pattern: Pattern[str], repl: Callable[[Match[str]], str], text: str
+) -> str:
+    """
+    ``pattern.sub`` for a pattern that matches a whole ``{{ ... }}``.
+
+    ``sub_in_code`` works inside the braces, so it can never match one. Only
+    expressions Jinja will evaluate are replaced.
+
+    Args:
+    pattern: Matches an expression, braces included
+    repl: Returns the replacement for a match
+    text: The template text
+
+    Returns:
+    The text with those expressions replaced
+    """
+    spans = code_spans(text)
+
+    def replace(match: Match[str]) -> str:
+        evaluated = any(match.start() < start < match.end() for start, _ in spans)
+        return repl(match) if evaluated else match.group(0)
+
+    return pattern.sub(replace, text)

@@ -23,7 +23,7 @@ from jinja2.exceptions import SecurityError
 from jinja2.sandbox import SandboxedEnvironment
 
 from tasktree.template_refs import collect_template_refs
-from tasktree.template_spans import code_spans, sub_in_code
+from tasktree.template_spans import sub_expressions, sub_in_code
 
 
 def _finalize(value: Any) -> Any:
@@ -186,12 +186,10 @@ def render_variables(text: str, variables: Mapping[str, Any]) -> str:
     Returns:
     The text with each expression it could evaluate replaced by its value
     """
-    spans = code_spans(text)
 
     def fill(match: re.Match) -> str:
         expression = match.group(0)
-        is_code = any(match.start() < start < match.end() for start, _ in spans)
-        if not is_code or not collect_template_refs(expression)["var"]:
+        if not collect_template_refs(expression)["var"]:
             return expression
         try:
             return render(expression, {"var": variables})
@@ -199,7 +197,7 @@ def render_variables(text: str, variables: Mapping[str, Any]) -> str:
             # Displaying a task must not fail on what running it would report
             return expression
 
-    return _EXPRESSION.sub(fill, text)
+    return sub_expressions(_EXPRESSION, fill, text)
 
 
 def _clean_message(message: str) -> str:
