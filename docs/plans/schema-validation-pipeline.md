@@ -63,6 +63,10 @@ mid-implementation; if one proves untenable, stop and raise it.
    named task's reachable set, and `--list`, which has no root task, keeps all
    tasks. Runners, interpreters and variables that no surviving task uses are
    then dropped, including a `default:` runner nothing falls back on.
+   `--list`, `--show` and `--tree` print rather than vet: the schema does not
+   fail them unless the recipe cannot be built, and it is then what explains
+   why. A recipe it rejects runs no `eval:` for them, so step 5's guarantee
+   holds.
 3. **The merged-tree schema is generated on the fly** from the user-facing file
    schema: load the JSON, rewrite the name-key patterns (`^[^.]+$` →
    `^[^.]+(\.[^.]+)*$` and the `^(?!default$)…` variants likewise), and

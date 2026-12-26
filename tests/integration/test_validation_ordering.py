@@ -84,32 +84,55 @@ class TestEvalWaitsForAValidRecipe(ValidationOrderingTestCase):
 
 class TestEveryEntryPointWaitsTheSame(ValidationOrderingTestCase):
     """
-    The commands that only *describe* a recipe take a different route: with
-    no task to invoke they skip pruning, and they evaluate every variable
-    rather than the reachable ones. So they are the paths most likely to
-    reach an ``eval:`` early, and the guarantee has to hold on each of them
-    (raised in the PR #212 review, which asked for exactly this).
+    The commands that only *describe* a recipe print an invalid one rather
+    than reject it, so the guarantee cannot come from their failing: they
+    have to print it and still run nothing (raised in the PR #212 review,
+    which asked for exactly this on each of them).
     """
 
-    def assert_nothing_ran(self, *args: str) -> None:
-        self.write_recipe(self.recipe("    not_a_field: anything\n"))
+    # Somewhere each command looks: --list prints desc, --tree the arguments
+    PRINTED = (
+        "    desc: '{{ var.probe }}'\n"
+        "    args: [{ x: { default: '{{ var.probe }}' } }]\n"
+    )
+
+    def assert_prints_without_running(self, *args: str) -> None:
+        self.write_recipe(self.recipe(self.PRINTED + "    not_a_field: anything\n"))
 
         result, output = self.run_build(*args)
 
-        self.assertNotEqual(result.exit_code, 0, output)
+        self.assertEqual(result.exit_code, 0, output)
         self.assertFalse(
             self.sentinel.exists(),
             f"an eval: variable ran for {' '.join(args)} on an invalid recipe",
         )
 
+    def assert_runs_when_valid(self, *args: str) -> None:
+        """The guard above would pass trivially if the command never ran it."""
+        self.write_recipe(self.recipe(self.PRINTED))
+
+        result, output = self.run_build(*args)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertTrue(self.sentinel.exists(), output)
+
     def test_list_runs_nothing(self):
-        self.assert_nothing_ran("--list")
+        self.assert_prints_without_running("--list")
 
     def test_show_runs_nothing(self):
-        self.assert_nothing_ran("--show", "build")
+        self.assert_prints_without_running("--show", "build")
 
     def test_tree_runs_nothing(self):
-        self.assert_nothing_ran("--tree", "build")
+        self.assert_prints_without_running("--tree", "build")
+
+    def test_list_runs_it_when_valid(self):
+        self.assert_runs_when_valid("--list")
+
+    def test_show_runs_it_when_valid(self):
+        self.assert_runs_when_valid("--show", "build")
+
+    def test_tree_runs_it_when_valid(self):
+        self.assert_runs_when_valid("--tree", "build")
 
 
 if __name__ == "__main__":

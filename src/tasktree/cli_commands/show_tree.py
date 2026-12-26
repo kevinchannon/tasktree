@@ -20,7 +20,7 @@ def show_tree(logger: Logger, task_name: str, tasks_file: Optional[str] = None):
         tasks_file,
         root_task=task_name,
         prune_unreachable=True,
-        evaluate=False,
+        for_display=True,
     )
     if recipe is None:
         logger.error(
@@ -40,7 +40,9 @@ def show_tree(logger: Logger, task_name: str, tasks_file: Optional[str] = None):
     try:
         dep_tree = build_dependency_tree(recipe, task_name)
     except Exception as e:
-        logger.error(f"[red]Error building dependency tree: {e}[/red]")
+        # A TypeError here means a field of the wrong shape
+        reason = recipe.schema_problem() if isinstance(e, TypeError) else None
+        logger.error(f"[red]Error building dependency tree: {reason or e}[/red]")
         raise typer.Exit(1)
 
     # Build Rich tree

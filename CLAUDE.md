@@ -108,7 +108,9 @@ and the order carries the guarantees:
 4. **Schema-validate** the pruned merged tree (`recipe_schema.py`). This comes
    before anything is evaluated, so an `eval:` variable in a recipe that is not
    even structurally valid never runs — pinned by
-   `tests/integration/test_validation_ordering.py`.
+   `tests/integration/test_validation_ordering.py`. `--list`, `--show` and
+   `--tree` are never failed by the schema unless they cannot build the
+   recipe, but one that does not match runs no `eval:` for them either.
 5. **Evaluate variables** that the surviving tasks reference, lazily, so an
    expensive `eval:` or a sensitive `read:` only happens when it is needed.
    `--list`, `--show` and `--tree` only print, so they evaluate just the

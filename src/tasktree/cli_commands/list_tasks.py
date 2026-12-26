@@ -15,7 +15,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
     """
     List all available tasks with descriptions.
     """
-    recipe = get_recipe(logger, tasks_file, prune_unreachable=True, evaluate=False)
+    recipe = get_recipe(logger, tasks_file, prune_unreachable=True, for_display=True)
     if recipe is None:
         logger.error(
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",
@@ -55,7 +55,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
         desc = task.desc if task else ""
         args_formatted = _format_task_arguments(task.args) if task else ""
 
-        table.add_row(task_name, args_formatted, marked(desc))
+        table.add_row(task_name, args_formatted, marked(str(desc or "")))
 
     logger.info(table)
 

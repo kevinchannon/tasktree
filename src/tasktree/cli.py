@@ -200,7 +200,7 @@ def main(
         )
     else:
         recipe = get_recipe(
-            logger, tasks_file, prune_unreachable=True, evaluate=False
+            logger, tasks_file, prune_unreachable=True, for_display=True
         )
         if recipe is None:
             logger.error(

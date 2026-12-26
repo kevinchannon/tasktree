@@ -689,6 +689,14 @@ class Recipe:
         # Mark as evaluated
         self._variables_evaluated = True
 
+    def schema_problem(self) -> str | None:
+        """What the schema objects to, if anything."""
+        try:
+            _schema_validate(self._original_yaml_data, self.recipe_path)
+        except ValueError as e:
+            return str(e)
+        return None
+
     def evaluate_for_display(
         self, task_names: Iterable[str], fields: Iterable[str]
     ) -> None:
@@ -705,8 +713,17 @@ class Recipe:
         names = [name for name in task_names if name in self.tasks]
         raw_tasks = self._original_yaml_data.get("tasks") or {}
         printed = [raw_tasks[name].get(f) for name in names for f in fields]
+        variables = self.raw_variables
+        if self.schema_problem():
+            # An eval: is a shell command, and a recipe that is not even the
+            # right shape does not get to run one
+            variables = {
+                name: value
+                for name, value in variables.items()
+                if not _is_eval_reference(value)
+            }
         self.evaluated_variables = _evaluate_variable_subset(
-            self.raw_variables,
+            variables,
             collect_template_refs(printed)["var"],
             self.recipe_path,
             self._original_yaml_data,
@@ -2132,7 +2149,7 @@ def parse_recipe(
     prune_unreachable: bool = False,
     keep_runners: Iterable[str] = (),
     keep_interpreters: Iterable[str] = (),
-    evaluate: bool = True,
+    for_display: bool = False,
 ) -> Recipe:
     """
     Parse a recipe file and handle imports recursively.
@@ -2157,8 +2174,9 @@ def parse_recipe(
     keep_runners: Runner names pruning must retain (CLI --runner override)
     keep_interpreters: Interpreter names pruning must retain (CLI
     --interpreter override)
-    evaluate: False leaves variables unevaluated, for a command that only
-    prints and calls Recipe.evaluate_for_display itself
+    for_display: The command only prints, so the schema does not fail it
+    unless the recipe cannot be built, and variables are left for the caller
+    to evaluate with Recipe.evaluate_for_display
 
     Returns:
     Recipe object with all tasks (including recursively imported tasks) and evaluated variables
@@ -2194,14 +2212,42 @@ def parse_recipe(
             }
         _prune_unused_definitions(merged.data, keep_runners, keep_interpreters)
 
-    _schema_validate(merged.data, recipe_path)
+    if not for_display:
+        _schema_validate(merged.data, recipe_path)
 
+    try:
+        recipe = _build_recipe(
+            merged, recipe_path, project_root, keep_runners, defined_task_names
+        )
+    except Exception:
+        # Unchecked, so the schema may be able to name what is wrong
+        _schema_validate(merged.data, recipe_path)
+        raise
+
+    if not for_display:
+        # If root_task is provided: evaluate only reachable variables
+        # If root_task is None: evaluate all variables
+        recipe.evaluate_variables(root_task)
+
+    return recipe
+
+
+def _build_recipe(
+    merged: MergedRecipe,
+    recipe_path: Path,
+    project_root: Path,
+    keep_runners: Iterable[str],
+    defined_task_names: frozenset[str],
+) -> Recipe:
+    """Construct the Recipe, variables unevaluated, from the merged tree."""
     tasks = _build_tasks_from_merged(merged)
     runners, default_runner, interpreters, default_interpreter = (
         _parse_runners_from_data(merged.data, project_root)
     )
 
     _materialise_inline_definitions(tasks, runners, interpreters, project_root)
+
+    raw_variables = merged.data.get("variables")
 
     # Create recipe with raw (unevaluated) variables
     recipe = Recipe(
@@ -2213,7 +2259,8 @@ def parse_recipe(
         default_runner=default_runner,
         default_interpreter=default_interpreter,
         variables={},  # Empty initially (deprecated field)
-        raw_variables=merged.data.get("variables") or {},
+        # Only a recipe nobody checked can hold anything but a mapping
+        raw_variables=raw_variables if isinstance(raw_variables, dict) else {},
         evaluated_variables={},  # Empty initially
         _variables_evaluated=False,
         # The merged tree serves as the eval-variable context (default
@@ -2227,12 +2274,6 @@ def parse_recipe(
 
     # Validate that task-level interpreter names reference defined interpreters.
     _validate_task_interpreter_refs(recipe)
-
-    # Trigger lazy variable evaluation
-    # If root_task is provided: evaluate only reachable variables
-    # If root_task is None: evaluate all variables (for --list)
-    if evaluate:
-        recipe.evaluate_variables(root_task)
 
     return recipe
 
@@ -3069,7 +3110,7 @@ def get_recipe(
     prune_unreachable: bool = False,
     keep_runners: Iterable[str] = (),
     keep_interpreters: Iterable[str] = (),
-    evaluate: bool = True,
+    for_display: bool = False,
 ) -> Optional[Recipe]:
     """
     Get parsed recipe or None if not found.
@@ -3084,7 +3125,7 @@ def get_recipe(
     keep_runners: Runner names pruning must retain (CLI --runner override)
     keep_interpreters: Interpreter names pruning must retain (CLI
     --interpreter override)
-    evaluate: Evaluate variables now (see parse_recipe)
+    for_display: The command only prints (see parse_recipe)
     """
     if recipe_file:
         recipe_path = Path(recipe_file)
@@ -3113,7 +3154,7 @@ def get_recipe(
             prune_unreachable,
             keep_runners=keep_runners,
             keep_interpreters=keep_interpreters,
-            evaluate=evaluate,
+            for_display=for_display,
         )
     except Exception as e:
         logger.error(f"[red]Error parsing recipe: {e}[/red]")

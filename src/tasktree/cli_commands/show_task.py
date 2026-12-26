@@ -58,7 +58,7 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
         root_task=task_name,
         prune_unreachable=True,
         keep_runners=(runner_override,) if runner_override else (),
-        evaluate=False,
+        for_display=True,
     )
     if recipe is None:
         logger.error(
