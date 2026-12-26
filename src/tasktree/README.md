@@ -2202,6 +2202,15 @@ tt --list build          # tasks in the file imported as 'build'
 tt --list build.docker   # tasks in the file that one imports as 'docker'
 ```
 
+`--list` can be left out. `tt -T build.tasks`, with no task, prints what `tt -T build.tasks --list` does, and a label given where a task is expected lists that import:
+
+```bash
+tt build           # no task called 'build', so list the import of that name
+tt build.docker
+```
+
+If a task and an import share a name, the task runs. A name that is neither prints an error followed by the top-level list, and exits with code 1.
+
 A label's row reads `<label>-related tasks` unless the imported file has a top-level `description`:
 
 ```yaml
