@@ -240,6 +240,9 @@ class TestListFormatting(unittest.TestCase):
         recipe = MagicMock(spec=Recipe)
         recipe.task_names.return_value = list(tasks_dict.keys())
         recipe.get_task.side_effect = lambda name: tasks_dict.get(name)
+        recipe.namespaces = {
+            name.rpartition(".")[0]: "" for name in tasks_dict if "." in name
+        }
         return recipe
 
     @patch("tasktree.cli_commands.list_tasks.get_recipe")
@@ -337,7 +340,7 @@ class TestListFormatting(unittest.TestCase):
         list_tasks(ConsoleLogger(console_spy))
 
         table = console_spy.print.call_args[0][0]
-        # Table should have 2 rows (one for each task)
+        # One row for the local task, one for the collapsed import
         self.assertEqual(len(table.rows), 2)
 
     @patch("tasktree.cli_commands.list_tasks.get_recipe")
@@ -358,7 +361,7 @@ class TestListFormatting(unittest.TestCase):
         list_tasks(ConsoleLogger(console_spy))
 
         table = console_spy.print.call_args[0][0]
-        self.assertEqual(len(table.rows), 4)
+        self.assertEqual(len(table.rows), 3)
 
     @patch("tasktree.cli_commands.list_tasks.get_recipe")
     def test_list_handles_empty_task_list(self, mock_get_recipe):

@@ -43,5 +43,55 @@ class TestListLabelArgument(ListTestCase):
         self.assertIn("at most one import label", result.stdout)
 
 
+IMPORT_TREE = {
+    "tasktree.yaml": """
+imports:
+  - file: zed.yaml
+    as: zed
+  - file: foo.yaml
+    as: foo
+  - file: hidden.yaml
+    as: hidden
+tasks:
+  zz-local:
+    cmd: echo zz
+  build:
+    desc: Build it
+    cmd: echo build
+""",
+    "zed.yaml": "tasks:\n  zed-task:\n    cmd: echo zed\n",
+    "foo.yaml": """
+imports:
+  - file: bar.yaml
+    as: bar
+tasks:
+  compile:
+    desc: Compile foo
+    cmd: echo compile
+""",
+    "bar.yaml": "tasks:\n  deep:\n    cmd: echo deep\n",
+    "hidden.yaml": "tasks:\n  secret:\n    private: true\n    cmd: echo s\n",
+}
+
+
+def first_words(output: str) -> list[str]:
+    return [line.split()[0] for line in output.splitlines() if line.strip()]
+
+
+class TestListCollapsesImports(ListTestCase):
+    """
+    Test that --list shows one row per direct import, above the local tasks.
+    """
+
+    FILES = IMPORT_TREE
+
+    def test_labels_come_first_then_local_tasks_each_alphabetical(self):
+        result = self.tt("--list")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertEqual(first_words(result.stdout), ["foo", "zed", "build", "zz-local"])
+        self.assertIn("foo-related tasks", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

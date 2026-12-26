@@ -492,7 +492,7 @@ class TestOnlyOption(unittest.TestCase):
 
 class TestListOptionWithImports(unittest.TestCase):
     """
-    Test that --list option shows imported tasks.
+    Test that --list option summarises imported tasks.
     """
 
     def setUp(self):
@@ -504,7 +504,7 @@ class TestListOptionWithImports(unittest.TestCase):
 
     def test_list_shows_imported_tasks(self):
         """
-        Test that imported tasks are shown in --list output with namespaced names.
+        Test that imported tasks are collapsed in --list output.
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
@@ -525,24 +525,19 @@ class TestListOptionWithImports(unittest.TestCase):
                 self.assertIn("build", output)
                 self.assertIn("test", output)
 
-                # Verify imported tasks are listed with namespace
-                self.assertIn("common.prepare", output)
-                self.assertIn("common.base.setup", output)
-                self.assertIn("common.base.configure", output)
-
-                # Verify descriptions are shown
+                # Imports are collapsed to one row per direct import
+                self.assertIn("common-related tasks", output)
+                self.assertNotIn("common.prepare", output)
+                self.assertNotIn("common.base", output)
                 self.assertIn("Build the project", output)
                 self.assertIn("Run tests", output)
-                self.assertIn("Prepare common resources", output)
-                self.assertIn("Setup base infrastructure", output)
-                self.assertIn("Configure base settings", output)
 
             finally:
                 os.chdir(original_cwd)
 
     def test_list_shows_single_level_import(self):
         """
-        Test that --list shows tasks from a single-level import.
+        Test that --list collapses a single-level import.
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
@@ -558,15 +553,10 @@ class TestListOptionWithImports(unittest.TestCase):
 
                 output = strip_ansi_codes(result.stdout)
 
-                # Verify all tasks are listed
                 self.assertIn("build", output)
-                self.assertIn("shared.lint", output)
-                self.assertIn("shared.format", output)
-
-                # Verify descriptions
+                self.assertIn("shared-related tasks", output)
+                self.assertNotIn("shared.lint", output)
                 self.assertIn("Build application", output)
-                self.assertIn("Run linter", output)
-                self.assertIn("Format code", output)
 
             finally:
                 os.chdir(original_cwd)
