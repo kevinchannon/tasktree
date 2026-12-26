@@ -147,7 +147,9 @@ def _merge_file(
 
     # Consumed like 'imports': it describes this one file, so it has no place
     # in the merged tree
-    _take_description(data, file_path)
+    description = _take_description(data, file_path)
+    if namespace:
+        namespaces[namespace] = description
 
     imports = _import_specs(data.pop("imports", None), file_path)
     for import_spec in imports:
@@ -164,7 +166,6 @@ def _merge_file(
         if not child_path.exists():
             raise FileNotFoundError(f"Import file not found: {child_path}")
 
-        namespaces[full_namespace] = ""
         child = _merge_file(
             child_path,
             full_namespace,

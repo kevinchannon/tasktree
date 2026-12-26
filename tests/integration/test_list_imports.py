@@ -139,6 +139,13 @@ class TestFileDescription(ListTestCase):
         "bad.yaml": "description: [a]\ntasks:\n  x:\n    cmd: echo x\n",
     }
 
+    def test_description_is_shown_for_the_import(self):
+        result = self.tt("--list")
+
+        self.assertIn("Foo things", result.stdout)
+        self.assertNotIn("foo-related tasks", result.stdout)
+        self.assertNotIn("Root", result.stdout)
+
     def test_tasks_still_run_from_described_files(self):
         result = self.tt("foo.x")
 

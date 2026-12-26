@@ -46,9 +46,8 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""
     table.add_column("Description", style="white", max_width=80)
 
     for import_label in labels:
-        table.add_row(
-            f"[magenta]{import_label}[/magenta]", "", f"{import_label}-related tasks"
-        )
+        description = recipe.namespaces[import_label] or f"{import_label}-related tasks"
+        table.add_row(f"[magenta]{import_label}[/magenta]", "", escape(description))
 
     for task_name in task_names:
         task = recipe.get_task(task_name)
