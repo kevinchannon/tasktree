@@ -193,66 +193,7 @@ and which are regressions: `test_hash_sensitivity.py`,
 
 ## 4. User-visible behaviour changes, for release notes
 
-Collected here because the repository has no CHANGELOG to put them in, and a
-reviewer asked (rightly) where a release note would come from. Whoever cuts
-the release should lift this list; if a CHANGELOG is added, this section
-should move into it rather than be duplicated.
-
-- **Unknown or misspelled fields are now errors.** Previously ignored, so a
-  typo meant a task quietly did the wrong thing. This includes the runner in a
-  user, machine or project config file.
-- **Some error messages for a malformed definition are plainer.** They name the
-  file, the location and the rule, without the old worked examples.
-- **Templates are rejected in `private`, `pin_runner` and `task_output`.**
-  They never worked; they were silently accepted.
-- **Every task that references a `var.*` or `env.*` value re-runs once** after
-  upgrade, because those values are now part of its hash. One-time.
-- **A change to a referenced environment variable now re-runs a task.** v1.3.2
-  never noticed. Only *referenced* variables count — inherited environment
-  still does not trigger a re-run. The corollary, raised in review and now in
-  `src/tasktree/README.md`: referencing a value that changes every run
-  (`{{ env.CI_JOB_ID }}`) makes the task run every time, and the way to use
-  such a value without that is to read it inside the command instead.
-- **A task with a variable in an output path re-runs once** after upgrade: its
-  hash now holds the unrendered template plus the value behind it.
-- **A dependency named as a bare string now gets its argument defaults**, so
-  such a task re-runs once as its cache key gains the arguments it should
-  always have had. It also stops running twice when reached both directly and
-  as a dependency.
-- **Filters and conditionals now work in task fields** — input and output
-  patterns, argument defaults, descriptions — not only in `cmd`. Runner fields
-  are the exception: one that uses them on `var.*` fails with
-  `'var' is undefined`
-  ([#234](https://github.com/kevinchannon/tasktree/issues/234)).
-- **Task-independent `tt.*` builtins now resolve in descriptions and argument
-  defaults.** `tt.working_dir`, `tt.timestamp` and `tt.timestamp_unix` are
-  refused in argument defaults with an error naming what is allowed;
-  previously all of them reached the shell as literal text. A description that
-  cannot be rendered is printed as written and never stops a run, and an
-  argument default that cannot be rendered fails only a run that takes it.
-- **Absolute input and output patterns now work**, such as
-  `{{ tt.project_root }}/src/*.c`. They used to match nothing, silently.
-- **A bad `self.*` reference in a command is reported when the task renders**,
-  not when the execution order is resolved, so earlier tasks in the order run
-  first.
-- **On the first run after upgrading, saved state for tasks outside that run is
-  dropped** when it was written by an older version, so each of those tasks
-  re-runs once.
-- **Some templates that reached the shell or matched nothing are now errors:**
-  an input or output pattern naming an unset environment variable or holding
-  other `{{ }}` text, `{{ var.* }}` in an interpreter defined in the
-  `interpreters` section
-  ([#226](https://github.com/kevinchannon/tasktree/issues/226)), and
-  `{{ arg.* }}` in a runner or interpreter definition.
-- **`--list`, `--show` and `--tree` print what they cannot evaluate** as
-  written, in red, instead of failing, and do not fail on a schema error.
-- **A variable whose value holds other braces**, such as a Go template passed
-  to `docker --format`, now works in a command.
-- **`parse_arg_spec`, part of the public API, no longer checks the shape of a
-  spec.** The schema does that for recipes. A caller passing its own dict may
-  have an unknown key ignored, or get an `AttributeError` where it used to get
-  a `ValueError`.
-- **`jsonschema` is now a runtime dependency.**
+Moved to [CHANGELOG.md](../../CHANGELOG.md).
 
 ## 5. Remaining work
 
