@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 import typer
+from rich.markup import escape
 from rich.table import Table
 
 from tasktree import parse_arg_spec
@@ -21,6 +22,8 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",
         )
         raise typer.Exit(1)
+    if label and label not in recipe.namespaces:
+        _reject_unknown_label(logger, label, recipe.namespaces)
 
     visible_task_names = _visible_task_names(recipe)
     labels = _direct_import_labels(recipe.namespaces, visible_task_names, label)
@@ -53,6 +56,20 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""
         table.add_row(task_name, args_formatted, marked(str(task.desc or "")))
 
     logger.info(table)
+
+
+def _reject_unknown_label(
+    logger: Logger, label: str, namespaces: dict[str, str]
+) -> None:
+    """
+    Report that no import has this label, naming the ones that do, and exit.
+    """
+    known = ", ".join(sorted(namespaces)) or "none"
+    logger.error(
+        f"[red]No import labelled '{escape(label)}'. "
+        f"Available labels: {escape(known)}[/red]"
+    )
+    raise typer.Exit(1)
 
 
 def _visible_task_names(recipe: Recipe) -> list[str]:

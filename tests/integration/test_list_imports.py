@@ -93,5 +93,40 @@ class TestListCollapsesImports(ListTestCase):
         self.assertIn("foo-related tasks", result.stdout)
 
 
+class TestListOneImport(ListTestCase):
+    """
+    Test listing the contents of one import with --list <label>.
+    """
+
+    FILES = IMPORT_TREE
+
+    def test_shows_nested_imports_then_own_tasks_under_full_names(self):
+        result = self.tt("-l", "foo")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertEqual(first_words(result.stdout), ["foo.bar", "foo.compile"])
+        self.assertIn("Compile foo", result.stdout)
+
+    def test_dotted_label_lists_a_nested_import(self):
+        result = self.tt("-l", "foo.bar")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertEqual(first_words(result.stdout), ["foo.bar.deep"])
+
+    def test_label_with_only_private_tasks_lists_nothing(self):
+        result = self.tt("-l", "hidden")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+        self.assertEqual(first_words(result.stdout), [])
+
+    def test_unknown_label_names_the_available_ones(self):
+        result = self.tt("-l", "nope")
+
+        self.assertEqual(result.exit_code, 1)
+        output = " ".join(result.stdout.split())
+        self.assertIn("No import labelled 'nope'", output)
+        self.assertIn("foo, foo.bar, hidden, zed", output)
+
+
 if __name__ == "__main__":
     unittest.main()
