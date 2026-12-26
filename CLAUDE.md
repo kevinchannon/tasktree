@@ -111,6 +111,9 @@ and the order carries the guarantees:
    `tests/integration/test_validation_ordering.py`.
 5. **Evaluate variables** that the surviving tasks reference, lazily, so an
    expensive `eval:` or a sensitive `read:` only happens when it is needed.
+   `--list`, `--show` and `--tree` only print, so they evaluate just the
+   variables behind what they print (`Recipe.evaluate_for_display`), and one
+   they cannot evaluate is printed as written, in red.
 6. **Build** the `Task` and runner objects from the validated tree, and render
    the fields that cannot wait for a point of use: a task's `desc`, printed by
    `--list` with nothing running, and its argument specs, settled before the

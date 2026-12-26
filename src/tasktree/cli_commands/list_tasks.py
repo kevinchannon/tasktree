@@ -6,6 +6,7 @@ import typer
 from rich.table import Table
 
 from tasktree import parse_arg_spec
+from tasktree.cli_commands.unresolved import marked
 from tasktree.parser import get_recipe
 from tasktree.logging import Logger
 
@@ -14,7 +15,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
     """
     List all available tasks with descriptions.
     """
-    recipe = get_recipe(logger, tasks_file, prune_unreachable=True)
+    recipe = get_recipe(logger, tasks_file, prune_unreachable=True, evaluate=False)
     if recipe is None:
         logger.error(
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",
@@ -27,6 +28,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
         task = recipe.get_task(name)
         if task and not task.private:
             visible_task_names.append(name)
+    recipe.evaluate_for_display(visible_task_names, ("desc", "args"))
     max_task_name_len = (
         max(len(name) for name in visible_task_names) if visible_task_names else 0
     )
@@ -53,7 +55,7 @@ def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
         desc = task.desc if task else ""
         args_formatted = _format_task_arguments(task.args) if task else ""
 
-        table.add_row(task_name, args_formatted, desc)
+        table.add_row(task_name, args_formatted, marked(desc))
 
     logger.info(table)
 
@@ -87,7 +89,7 @@ def _format_task_arguments(arg_specs: list[str | dict]) -> str:
 
         if parsed.default is not None:
             # Use dim styling for the default value part
-            arg_part += f" [dim]\\[={parsed.default}][/dim]"
+            arg_part += f" [dim]\\[={marked(str(parsed.default))}][/dim]"
 
         formatted_parts.append(arg_part)
 

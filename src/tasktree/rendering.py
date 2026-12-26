@@ -10,7 +10,7 @@ messages. Users should never see a raw Jinja2 traceback.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from jinja2 import (
@@ -155,6 +155,17 @@ def render(text: str, context: dict[str, Any], task_name: str | None = None) -> 
         raise ValueError(
             f"Template error{where}: {_clean_message(str(e))}"
         ) from e
+
+
+def map_strings(value: Any, fill: Callable[[str], str]) -> Any:
+    """Apply ``fill`` to the strings of a field, whatever shape it has."""
+    if isinstance(value, str):
+        return fill(value)
+    if isinstance(value, list):
+        return [map_strings(item, fill) for item in value]
+    if isinstance(value, dict):
+        return {k: map_strings(v, fill) for k, v in value.items()}
+    return value
 
 
 _EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)

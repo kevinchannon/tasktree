@@ -6,6 +6,7 @@ import typer
 from rich.tree import Tree
 
 from tasktree import build_dependency_tree
+from tasktree.cli_commands.unresolved import marked
 from tasktree.logging import Logger
 from tasktree.parser import get_recipe
 
@@ -14,9 +15,12 @@ def show_tree(logger: Logger, task_name: str, tasks_file: Optional[str] = None):
     """
     Show dependency tree structure.
     """
-    # Pass task_name as root_task for lazy variable evaluation
     recipe = get_recipe(
-        logger, tasks_file, root_task=task_name, prune_unreachable=True
+        logger,
+        tasks_file,
+        root_task=task_name,
+        prune_unreachable=True,
+        evaluate=False,
     )
     if recipe is None:
         logger.error(
@@ -28,6 +32,9 @@ def show_tree(logger: Logger, task_name: str, tasks_file: Optional[str] = None):
     if task is None:
         logger.error(f"[red]Task not found: {task_name}[/red]")
         raise typer.Exit(1)
+
+    # A tree prints the arguments each dependency is invoked with
+    recipe.evaluate_for_display(recipe.task_names(), ("args",))
 
     # Build dependency tree
     try:
@@ -53,7 +60,7 @@ def _build_rich_tree(dep_tree: dict) -> Tree:
 
     """
     task_name = dep_tree["name"]
-    tree = Tree(task_name)
+    tree = Tree(marked(task_name))
 
     # Add dependencies
     for dep in dep_tree.get("deps", []):

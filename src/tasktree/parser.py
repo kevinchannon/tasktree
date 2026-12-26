@@ -29,6 +29,7 @@ from tasktree.raw_merge import (
     prune_unreferenced_interpreters,
     prune_unreferenced_runners,
 )
+from tasktree.rendering import map_strings, render_variables
 from tasktree.template_refs import TEMPLATE_PREFIXES, collect_template_refs
 
 
@@ -687,6 +688,38 @@ class Recipe:
 
         # Mark as evaluated
         self._variables_evaluated = True
+
+    def evaluate_for_display(
+        self, task_names: Iterable[str], fields: Iterable[str]
+    ) -> None:
+        """
+        Evaluate what a command that only prints needs, as far as it can.
+
+        Only the variables the named tasks' fields reference are evaluated,
+        and one that cannot be is left as written: reporting it is for a run.
+
+        Args:
+        task_names: The tasks being printed
+        fields: The task fields being printed, as spelled in the recipe
+        """
+        names = [name for name in task_names if name in self.tasks]
+        raw_tasks = self._original_yaml_data.get("tasks") or {}
+        printed = [raw_tasks[name].get(f) for name in names for f in fields]
+        self.evaluated_variables = _evaluate_variable_subset(
+            self.raw_variables,
+            collect_template_refs(printed)["var"],
+            self.recipe_path,
+            self._original_yaml_data,
+            tolerate_failures=True,
+        )
+
+        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
+        for name in names:
+            _render_for_display(
+                self.tasks[name],
+                self.evaluated_variables,
+                {**host_builtins, "task_name": name},
+            )
 
     def _collect_variable_name_errors(
         self, reachable_variables: set[str]
@@ -1446,8 +1479,29 @@ def _expand_variable_dependencies(
     return expanded
 
 
+def _render_for_display(
+    task: Task, variables: dict[str, str], builtins: dict[str, str]
+) -> None:
+    """Render a task's description and argument specs, as far as they can be."""
+
+    def shown(value: str) -> str:
+        try:
+            rendered = render_static_value(value, variables, builtins)
+        except Exception:
+            rendered = value
+        # Left whole because of one part: still fill in the variables
+        return render_variables(value, variables) if rendered == value else rendered
+
+    task.desc = map_strings(task.desc, shown)
+    task.args = map_strings(task.args, shown)
+
+
 def _evaluate_variable_subset(
-    raw_variables: dict[str, Any], variable_names: set[str], file_path: Path, data: dict
+    raw_variables: dict[str, Any],
+    variable_names: set[str],
+    file_path: Path,
+    data: dict,
+    tolerate_failures: bool = False,
 ) -> dict[str, str]:
     """
     Evaluate only specified variables from raw specs (for lazy evaluation).
@@ -1463,6 +1517,8 @@ def _evaluate_variable_subset(
     variable_names: Set of variable names to evaluate
     file_path: Recipe file path (for relative file resolution)
     data: Full YAML data (for context in _resolve_variable_value)
+    tolerate_failures: Leave out a variable that cannot be evaluated, rather
+    than raising
 
     Returns:
     Dictionary of evaluated variable values (for specified variables and their dependencies)
@@ -1485,9 +1541,13 @@ def _evaluate_variable_subset(
     # Evaluate variables in order (to handle references between variables)
     for var_name, raw_value in raw_variables.items():
         if var_name in variables_to_eval:
-            resolved[var_name] = _resolve_variable_value(
-                var_name, raw_value, resolved, resolution_stack, file_path, data
-            )
+            try:
+                resolved[var_name] = _resolve_variable_value(
+                    var_name, raw_value, resolved, resolution_stack, file_path, data
+                )
+            except Exception:
+                if not tolerate_failures:
+                    raise
 
     return resolved
 
@@ -2072,6 +2132,7 @@ def parse_recipe(
     prune_unreachable: bool = False,
     keep_runners: Iterable[str] = (),
     keep_interpreters: Iterable[str] = (),
+    evaluate: bool = True,
 ) -> Recipe:
     """
     Parse a recipe file and handle imports recursively.
@@ -2096,6 +2157,8 @@ def parse_recipe(
     keep_runners: Runner names pruning must retain (CLI --runner override)
     keep_interpreters: Interpreter names pruning must retain (CLI
     --interpreter override)
+    evaluate: False leaves variables unevaluated, for a command that only
+    prints and calls Recipe.evaluate_for_display itself
 
     Returns:
     Recipe object with all tasks (including recursively imported tasks) and evaluated variables
@@ -2168,7 +2231,8 @@ def parse_recipe(
     # Trigger lazy variable evaluation
     # If root_task is provided: evaluate only reachable variables
     # If root_task is None: evaluate all variables (for --list)
-    recipe.evaluate_variables(root_task)
+    if evaluate:
+        recipe.evaluate_variables(root_task)
 
     return recipe
 
@@ -3005,6 +3069,7 @@ def get_recipe(
     prune_unreachable: bool = False,
     keep_runners: Iterable[str] = (),
     keep_interpreters: Iterable[str] = (),
+    evaluate: bool = True,
 ) -> Optional[Recipe]:
     """
     Get parsed recipe or None if not found.
@@ -3019,6 +3084,7 @@ def get_recipe(
     keep_runners: Runner names pruning must retain (CLI --runner override)
     keep_interpreters: Interpreter names pruning must retain (CLI
     --interpreter override)
+    evaluate: Evaluate variables now (see parse_recipe)
     """
     if recipe_file:
         recipe_path = Path(recipe_file)
@@ -3047,6 +3113,7 @@ def get_recipe(
             prune_unreachable,
             keep_runners=keep_runners,
             keep_interpreters=keep_interpreters,
+            evaluate=evaluate,
         )
     except Exception as e:
         logger.error(f"[red]Error parsing recipe: {e}[/red]")
