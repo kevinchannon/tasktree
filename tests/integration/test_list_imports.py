@@ -119,13 +119,30 @@ class TestListOneImport(ListTestCase):
         self.assertEqual(result.exit_code, 0, result.stdout)
         self.assertEqual(first_words(result.stdout), [])
 
-    def test_unknown_label_names_the_available_ones(self):
+    def test_unknown_label_is_reported_then_the_top_level_is_listed(self):
         result = self.tt("-l", "nope")
 
         self.assertEqual(result.exit_code, 1)
-        output = " ".join(result.stdout.split())
-        self.assertIn("No import labelled 'nope'", output)
-        self.assertIn("foo, foo.bar, hidden, zed", output)
+        lines = result.stdout.splitlines()
+        self.assertIn("No import labelled 'nope'", lines[0])
+        self.assertEqual(
+            first_words("\n".join(lines[1:])), ["foo", "zed", "build", "zz-local"]
+        )
+
+
+class TestListAsFallback(ListTestCase):
+    """
+    Test that giving options but no task prints the --list output.
+    """
+
+    FILES = IMPORT_TREE
+
+    def test_no_task_lists_the_chosen_file(self):
+        fallback = self.tt("-T", "foo.yaml")
+
+        self.assertEqual(fallback.exit_code, 0, fallback.stdout)
+        self.assertEqual(fallback.stdout, self.tt("-T", "foo.yaml", "-l").stdout)
+        self.assertEqual(first_words(fallback.stdout), ["bar", "compile"])
 
 
 class TestFileDescription(ListTestCase):

@@ -22,7 +22,6 @@ from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
-from tasktree.parser import get_recipe
 from tasktree.process_runner import TaskOutputTypes
 
 app = typer.Typer(
@@ -214,26 +213,7 @@ def main(
             task_output=task_output,
         )
     else:
-        recipe = get_recipe(
-            logger, tasks_file, prune_unreachable=True, for_display=True
-        )
-        if recipe is None:
-            logger.error(
-                "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",
-            )
-            logger.info(
-                "Run [cyan]tt --init[/cyan] to create a blank recipe file",
-            )
-            raise typer.Exit(1)
-
-        logger.info("[bold]Available tasks:[/bold]")
-        for task_name in sorted(recipe.task_names()):
-            task = recipe.get_task(task_name)
-            if task and not task.private:
-                logger.info(f"  - {task_name}")
-        logger.info("\nUse [cyan]tt --list[/cyan] for detailed information")
-        logger.info("Use [cyan]tt <task-name>[/cyan] to run a task")
-
+        list_tasks(logger, tasks_file)
 
 
 def cli():
