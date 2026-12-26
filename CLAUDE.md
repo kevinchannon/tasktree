@@ -67,7 +67,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/substitution.py`** (~520 lines): The remaining regex substituters: dependency outputs, self-references, dependency arguments, and runner fields. Task fields render through `rendering.py` instead
 - **`src/tasktree/docker.py`** (~490 lines): Docker image building and container execution, user mapping, volume mounts, build args
 - **`src/tasktree/process_runner.py`** (~410 lines): Subprocess execution and task output modes
-- **`src/tasktree/config.py`** (~300 lines): Machine-level configuration loading (not schema-validated — a second entry point for runner construction)
+- **`src/tasktree/config.py`** (~300 lines): Machine-level configuration loading — a second entry point for runner construction, which validates its runner against the recipe schema's runner definition
 - **`src/tasktree/task_config.py`** (~310 lines): Assembles a render context from the namespaces available to a field (`var`, `arg`, `env`, `tt`, `dep`, `self`), each raising an actionable error for a name it does not hold
 - **`src/tasktree/recipe_schema.py`** (~310 lines): Schema loading, deriving the merged-tree schema from the authored file schema, and turning `jsonschema` errors into recipe-relative messages
 - **`src/tasktree/hasher.py`** (~220 lines): Task hashing for incremental execution, cache key generation, runner definition hashing
@@ -309,12 +309,12 @@ Runner (abstract)                    name, interpreter, working_dir, hash_fields
   discriminator axes. `runner_from_config(name, config, *, interpreter=None)`
   takes the runner's definition dict and branches solely on `type` (no `type` →
   `HostRunner`; `type: containerised` → dispatch). It knows nothing engine-specific.
-  `containerised_runner_from_config(name, config, ...)` then branches on `engine`
-  to build the concrete containerised runner (currently `engine: docker` →
-  `DockerRunner`). Field extraction/validation for a containerised runner lives in
-  the second function; `runner_from_config` only rejects container-config keys that
-  appear without a `type`. Both the recipe parser and the machine-config loader
-  build runners through `runner_from_config` (the interpreter is resolved by the
+  `containerised_runner_from_config(name, config, ...)` builds the concrete
+  containerised runner (`engine: docker` is the only one the schema admits, so it
+  is always a `DockerRunner`). Neither function checks the shape of what it is
+  given: which fields each kind may have, and their types, are stated in the
+  schema, so every caller must validate first. Both the recipe parser and the
+  machine-config loader do, and build runners through `runner_from_config` (the interpreter is resolved by the
   caller and passed in, since it needs the interpreters registry). `Runner` and
   `ContainerisedRunner` are abstract and raise `TypeError` if instantiated directly.
 - **Dispatch is polymorphic.** Host-vs-container decisions use
@@ -326,8 +326,8 @@ Runner (abstract)                    name, interpreter, working_dir, hash_fields
   (`ContainerisedRunner` contributes args/volumes/ports/env_vars; `DockerRunner`
   adds dockerfile/context). Changing a runner's kind therefore invalidates cached
   task results.
-- **Adding a new engine** (e.g. Podman) means adding a subclass and an `engine`
-  branch in `containerised_runner_from_config`; a new *non-containerised* kind
+- **Adding a new engine** (e.g. Podman) means adding it to the schema, adding a
+  subclass and an `engine` branch in `containerised_runner_from_config`; a new *non-containerised* kind
   (e.g. a Nix runner) means a new `type` branch in `runner_from_config` — no new
   conditionals scattered across the executor. The recipe's `type` axis selects the
   intermediate (containerised vs not) and `engine` selects the leaf.

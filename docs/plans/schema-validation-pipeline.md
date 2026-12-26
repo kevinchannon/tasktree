@@ -168,11 +168,13 @@ copy left in a source tree would silently win, which is why
 `src/tasktree/schema/` is gitignored and a test asserts every copy present is
 identical.
 
-**`config.py` is a second, unvalidated entry point.** Machine-level runners are
-built without schema validation and without the decision-4 template
-restriction, which is why several hand-written checks in `runner_from_config`
-and `parse_interpreter_spec` could not retire: the schema does not cover every
-path that reaches them. See *Remaining work*.
+**The object builders do not check shape; their callers must.**
+`runner_from_config`, `parse_interpreter_spec`, `parse_arg_spec` and the rest
+rely on the schema having run. The recipe path validates the merged tree and
+`config.py` validates its runner against the same definition. A new path that
+builds these objects has to do the same. What stays in Python is what the
+schema cannot say: cross-references, how an argument's type, default, limits
+and choices agree, and the remote-flakeref refusal, whose message matters.
 
 **The v1.3.2 parity gate.** Several test files are deliberately self-contained,
 importing only symbols that existed in v1.3.2, so they can be copied into a
@@ -189,7 +191,12 @@ the release should lift this list; if a CHANGELOG is added, this section
 should move into it rather than be duplicated.
 
 - **Unknown or misspelled fields are now errors.** Previously ignored, so a
-  typo meant a task quietly did the wrong thing.
+  typo meant a task quietly did the wrong thing. This includes the runner in a
+  user, machine or project config file.
+- **An `env:` variable's default must be a string even if nothing uses the
+  variable.** It was checked only when the variable was evaluated.
+- **Some error messages for a malformed definition are plainer.** They name the
+  file, the location and the rule, without the old worked examples.
 - **Templates are rejected in `private`, `pin_runner` and `task_output`.**
   They never worked; they were silently accepted.
 - **Every task that references a `var.*` or `env.*` value re-runs once** after
@@ -234,11 +241,9 @@ that reports itself when addressed:**
 - A template in an argument's `choices` is rejected before variables are
   evaluated, because `_parse_arg_dict` validates default-against-choices at
   recipe-parse time. Gate: `test_a_filter_in_a_choice_is_rendered`.
-- `config.py` builds machine-config runners without schema validation, and
-  without the `var`/`env`/host-`tt` template restriction recipes get. The
-  two entry points can therefore disagree about what a runner may say.
-  Raised repeatedly in review; no gate, since the fix is a design decision
-  about whether machine config is validated at all.
+- `config.py` validates its runner's shape but does not apply the
+  `var`/`env`/host-`tt` template restriction recipes get, so the two entry
+  points can still disagree about which templates a runner may use. No gate.
 
 **Gaps between this pipeline and what issue #43 asked for, filed as issues:**
 - Runner fields are not fully rendered with Jinja: `var.*` is still substituted
@@ -250,9 +255,10 @@ that reports itself when addressed:**
 - A missing dependency is reported as a traceback
   ([#235](https://github.com/kevinchannon/tasktree/issues/235)).
 
-The issue also hoped schema validation would let much hand-written validation
-be deleted. In practice little has gone: the checks listed in section 1 stay,
-as do those covering `config.py`.
+The issue also hoped schema validation would simplify the code. The shape
+checks it made redundant have been deleted, but the pipeline needed to run it
+(merging on raw dicts, rendering at the point of use) is larger than what went,
+so the source is bigger than before.
 
 **Housekeeping:**
 - `CLAUDE.md` states that Claude must never commit locally, which is not what
