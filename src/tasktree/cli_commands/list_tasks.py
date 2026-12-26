@@ -11,7 +11,7 @@ from tasktree.parser import get_recipe
 from tasktree.logging import Logger
 
 
-def list_tasks(logger: Logger, tasks_file: Optional[str] = None):
+def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""):
     """
     List all available tasks with descriptions.
     """

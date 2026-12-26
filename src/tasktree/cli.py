@@ -62,6 +62,18 @@ def _version_callback(value: bool):
         raise typer.Exit()
 
 
+def _list_label(logger: ConsoleLogger, args: Optional[List[str]]) -> str:
+    """
+    The import label given after --list, or "" for the root recipe.
+    """
+    if not args:
+        return ""
+    if len(args) > 1:
+        logger.error("[red]--list takes at most one import label[/red]")
+        raise typer.Exit(1)
+    return args[0]
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
@@ -74,7 +86,10 @@ def main(
         help="Show version and exit",
     ),
     list_opt: Optional[bool] = typer.Option(
-        None, "--list", "-l", help="List all available tasks"
+        None,
+        "--list",
+        "-l",
+        help="List available tasks; follow with an import label to list its tasks",
     ),
     show: Optional[str] = typer.Option(
         None, "--show", "-s", help="Show task definition"
@@ -166,7 +181,7 @@ def main(
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 
     if list_opt:
-        list_tasks(logger, tasks_file)
+        list_tasks(logger, tasks_file, _list_label(logger, task_args))
         raise typer.Exit()
 
     if show:
