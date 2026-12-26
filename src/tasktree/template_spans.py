@@ -38,9 +38,19 @@ from typing import Callable, Pattern
 # A block opens with {{ or {%. Jinja comments ({# ... #}) are not here on
 # purpose: nothing inside a comment is evaluated, so nothing in one is
 # rewritten, which is also what the old regex did by accident.
-_BLOCK_START = re.compile(r"\{\{|\{%")
-_BLOCK_END = {"{{": "}}", "{%": "%}"}
+_BLOCK_START = re.compile(r"\{\{|\{%|\{#")
+_BLOCK_END = {"{{": "}}", "{%": "%}", "{#": "#}"}
+# A comment is never evaluated, so its contents are not scanned at all -- not
+# merely left out of the spans. Scanning them would let an unterminated quote
+# inside a comment swallow the rest of the template, and the real reference
+# after it would be missed.
+_COMMENT = "{#"
 _QUOTES = ("'", '"')
+# Jinja's whitespace-control markers sit inside the delimiters: {%- raw -%},
+# {{- x -}}, and the + forms. They are not part of the keyword or the
+# expression, and reading the keyword off a body of "- raw -" gave "-", so a
+# raw block spelled that way was never recognised.
+_WHITESPACE_CONTROL = "-+"
 
 
 def _skip_string(text: str, start: int) -> int:
@@ -64,6 +74,28 @@ def _skip_string(text: str, start: int) -> int:
             return i + 1
         i += 1
     return len(text)
+
+
+def _without_whitespace_control(text: str, start: int, end: int) -> tuple[int, int]:
+    """
+    The block's body with Jinja's whitespace-control markers left out.
+
+    ``{%- raw -%}`` and ``{{- x -}}`` carry a ``-`` or ``+`` just inside the
+    delimiter. It is not code, so it is not part of a code span.
+
+    Args:
+    text: The template text
+    start: Index just past the opening delimiter
+    end: Index of the closing delimiter
+
+    Returns:
+    The narrowed (start, end)
+    """
+    if start < end and text[start] in _WHITESPACE_CONTROL:
+        start += 1
+    if end > start and text[end - 1] in _WHITESPACE_CONTROL:
+        end -= 1
+    return start, end
 
 
 def _block_code_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
@@ -126,32 +158,50 @@ def code_spans(text: str) -> list[tuple[int, int]]:
         body_start = match.end()
         closing = _BLOCK_END[opening]
 
-        # Find the close, stepping over string literals so a delimiter
-        # inside one is not mistaken for the end of the block.
-        i = body_start
-        while i < len(text):
-            if text[i] in _QUOTES:
-                i = _skip_string(text, i)
-                continue
-            if text.startswith(closing, i):
-                break
-            i += 1
+        if opening == _COMMENT:
+            # A comment has no string semantics, so its end is just the next
+            # "#}". Stepping over quotes here let an unterminated one inside
+            # a comment swallow the rest of the template, losing every real
+            # reference after it.
+            i = text.find(closing, body_start)
+            if i == -1:
+                i = len(text)
+        else:
+            # Find the close, stepping over string literals so a delimiter
+            # inside one is not mistaken for the end of the block.
+            i = body_start
+            while i < len(text):
+                if text[i] in _QUOTES:
+                    i = _skip_string(text, i)
+                    continue
+                if text.startswith(closing, i):
+                    break
+                i += 1
         if i >= len(text):
             # Unterminated block: Jinja will report it. Nothing after the
             # opening delimiter is safe to treat as code.
             return spans
 
-        body = text[body_start:i]
-        keyword = body.strip().split(None, 1)[0] if body.strip() else ""
+        body = text[body_start:i].strip().strip(_WHITESPACE_CONTROL)
+        keyword = body.split(None, 1)[0] if body.strip() else ""
+
+        if opening == _COMMENT:
+            position = i + len(closing)
+            continue
+
+        code_start, code_end = _without_whitespace_control(text, body_start, i)
 
         if in_raw:
             # Between the tags everything is literal, blocks included. The
-            # tag that closes it is code again, like the one that opened it.
+            # tag that closes it is code again, like the one that opened it
+            # -- and only a statement closes it, as only a statement opened
+            # it: `{{ endraw }}` inside a raw block is literal text, and
+            # taking it for the close let the rest of the block be rewritten.
             if opening == "{%" and keyword == "endraw":
                 in_raw = False
-                spans.extend(_block_code_spans(text, body_start, i))
+                spans.extend(_block_code_spans(text, code_start, code_end))
         else:
-            spans.extend(_block_code_spans(text, body_start, i))
+            spans.extend(_block_code_spans(text, code_start, code_end))
             if opening == "{%" and keyword == "raw":
                 in_raw = True
 

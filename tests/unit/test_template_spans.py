@@ -70,6 +70,52 @@ class TestCodeSpans(unittest.TestCase):
         self.assertEqual(code_spans("{{ var.x"), [])
 
 
+class TestJinjaSyntaxThisMustKeepUpWith(unittest.TestCase):
+    """
+    Jinja's own spellings, which a scanner has to recognise as Jinja does.
+    All three were found by running the code against them (PR #212 review).
+    """
+
+    def test_whitespace_control_does_not_hide_a_raw_block(self):
+        """
+        `{%- raw -%}` is a raw block. Reading the keyword off the stripped
+        body gave "-", so the block was never entered and its contents were
+        rewritten.
+        """
+        self.assertEqual(
+            marked("{%- raw -%}{{ var.x }}{%- endraw -%}"),
+            "{%-[ raw ]-%}{{ var.x }}{%-[ endraw ]-%}",
+        )
+
+    def test_whitespace_control_on_an_expression_block(self):
+        self.assertEqual(marked("{{- var.x -}}"), "{{-[ var.x ]-}}")
+
+    def test_a_comment_is_skipped_whole(self):
+        """
+        Not merely absent from the spans: its contents must not be scanned
+        at all, or an unterminated quote inside one swallows the rest of the
+        template and the real reference after it is missed.
+        """
+        self.assertEqual(code_spans("{# var.x #}"), [])
+        self.assertEqual(
+            marked('{# {{ "oops #}{{ var.x }}'), '{# {{ "oops #}{{[ var.x ]}}'
+        )
+
+    def test_a_comment_with_whitespace_control(self):
+        self.assertEqual(code_spans("{#- var.x -#}"), [])
+
+    def test_only_a_statement_closes_a_raw_block(self):
+        """
+        `{{ endraw }}` is literal text inside a raw block, not its closing
+        tag. Taking it for the close ended raw mode early and rewrote the
+        rest of what the author wrote verbatim.
+        """
+        self.assertEqual(
+            marked("{% raw %}{{ endraw }}{{ var.x }}{% endraw %}"),
+            "{%[ raw ]%}{{ endraw }}{{ var.x }}{%[ endraw ]%}",
+        )
+
+
 class TestSubInCode(unittest.TestCase):
     def test_it_substitutes_in_code(self):
         self.assertEqual(sub_in_code(VAR, "var.ns.", "{{ var.x }}"), "{{ var.ns.x }}")
