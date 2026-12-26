@@ -66,7 +66,7 @@ check-jsonschema --schemafile schema/tasktree-schema.json tasktree.yaml
 
 The schema validates:
 
-- **Top-level structure**: Only `imports`, `runners`, `variables`, and `tasks` are allowed at root
+- **Top-level structure**: Only `description`, `imports`, `runners`, `variables`, and `tasks` are allowed at root
 - **Required fields**: Tasks must have a `cmd` field
 - **Field types**: Ensures strings, arrays, and objects are used correctly
 - **Naming patterns**: Task names and namespaces must match `^[a-zA-Z][a-zA-Z0-9_-]*$`

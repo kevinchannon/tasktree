@@ -14,7 +14,7 @@ from tasktree.graph import (
     resolve_self_references,
 )
 from tasktree.logging import Logger
-from tasktree.parser import get_recipe, parse_task_args
+from tasktree.parser import LoadedRecipe, get_recipe, parse_task_args
 from tasktree.process_runner import TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager
 
@@ -28,6 +28,7 @@ def execute_dynamic_task(
     interpreter: Optional[str] = None,
     tasks_file: Optional[str] = None,
     task_output: str | None = None,
+    loaded: Optional[LoadedRecipe] = None,
 ) -> None:
     """
     Execute a task with its dependencies and handle argument parsing.
@@ -41,6 +42,7 @@ def execute_dynamic_task(
     interpreter: Override interpreter for all tasks
     tasks_file: Path to recipe file (optional)
     task_output: Control task subprocess output (all, out, err, on-err, none)
+    loaded: The recipe already loaded from tasks_file, if the caller has it
 
     """
     if not args:
@@ -60,6 +62,7 @@ def execute_dynamic_task(
         # Override names must survive pruning even when no task references them
         keep_runners=(runner,) if runner else (),
         keep_interpreters=(interpreter,) if interpreter else (),
+        loaded=loaded,
     )
     if recipe is None:
         logger.error(
@@ -93,11 +96,6 @@ def execute_dynamic_task(
     task = recipe.get_task(task_name)
     if task is None:
         logger.error(f"[red]Task not found: {task_name}[/red]")
-        logger.info("\nAvailable tasks:")
-        for name in sorted(recipe.task_names()):
-            task = recipe.get_task(name)
-            if task and not task.private:
-                logger.info(f"  - {name}")
         raise typer.Exit(1)
 
     # Create executor and state manager. Built before the arguments are

@@ -163,12 +163,16 @@ class TestPrivateTasksExecution(unittest.TestCase):
 
                 output = strip_ansi_codes(result.stdout)
 
-                # Public tasks should appear
-                self.assertIn("base.main", output)
+                # Public tasks should appear, the import collapsed
+                self.assertIn("base-related tasks", output)
                 self.assertIn("root", output)
 
                 # Private task should NOT appear
                 self.assertNotIn("base.helper", output)
+
+                listing = self.runner.invoke(app, ["-l", "base"], env=self.env)
+                self.assertIn("base.main", listing.stdout)
+                self.assertNotIn("base.helper", listing.stdout)
 
                 # But private task can still be executed
                 result = self.runner.invoke(app, ["base.helper"], env=self.env)

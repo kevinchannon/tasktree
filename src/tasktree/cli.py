@@ -12,6 +12,7 @@ from typing import List, Optional
 import click
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from tasktree import __version__
 from tasktree.cli_commands.clean_state import clean_state
@@ -22,7 +23,7 @@ from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
-from tasktree.parser import get_recipe
+from tasktree.parser import LoadedRecipe, load_recipe
 from tasktree.process_runner import TaskOutputTypes
 
 app = typer.Typer(
@@ -62,6 +63,63 @@ def _version_callback(value: bool):
         raise typer.Exit()
 
 
+def _list_label(logger: ConsoleLogger, args: Optional[List[str]]) -> str:
+    """
+    The import label given after --list, or "" for the root recipe.
+    """
+    if not args:
+        return ""
+    if len(args) > 1:
+        logger.error("[red]--list takes at most one import label[/red]")
+        raise typer.Exit(1)
+    return args[0]
+
+
+def _given_flags(**flags: object) -> list[str]:
+    """
+    The command line spellings of the options that were given.
+    """
+    return [f"--{name}" for name, value in flags.items() if value]
+
+
+def _why_nothing_runs(name: str, labels: frozenset[str], run_flags: list[str]) -> str:
+    """
+    Why a name that is not a task, and was not listed, is an error.
+    """
+    if name in labels:
+        refused = ", ".join(run_flags) or "arguments"
+        return f"'{escape(name)}' is an import label, so it does not take {refused}"
+    return f"Task not found: {escape(name)}"
+
+
+def _lists_instead_of_running(
+    logger: ConsoleLogger,
+    args: List[str],
+    loaded: Optional[LoadedRecipe],
+    run_flags: list[str],
+) -> bool:
+    """
+    Handle arguments that name no task: list the import they label, or report
+    them and list the top level.
+
+    Returns:
+    True if that was done, False if there is a task to run
+    """
+    if loaded is None:
+        return False
+
+    name, labels = args[0], loaded.labels()
+    if name in loaded.task_names():
+        return False
+    if name in labels and len(args) == 1 and not run_flags:
+        list_tasks(logger, label=name, loaded=loaded)
+        return True
+
+    logger.error(f"[red]{_why_nothing_runs(name, labels, run_flags)}[/red]")
+    list_tasks(logger, loaded=loaded)
+    raise typer.Exit(1)
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
@@ -74,7 +132,10 @@ def main(
         help="Show version and exit",
     ),
     list_opt: Optional[bool] = typer.Option(
-        None, "--list", "-l", help="List all available tasks"
+        None,
+        "--list",
+        "-l",
+        help="List available tasks; follow with an import label to list its tasks",
     ),
     show: Optional[str] = typer.Option(
         None, "--show", "-s", help="Show task definition"
@@ -166,7 +227,7 @@ def main(
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 
     if list_opt:
-        list_tasks(logger, tasks_file)
+        list_tasks(logger, tasks_file, _list_label(logger, task_args))
         raise typer.Exit()
 
     if show:
@@ -185,7 +246,13 @@ def main(
         clean_state(logger, tasks_file)
         raise typer.Exit()
 
-    if task_args:
+    loaded = load_recipe(logger, tasks_file) if task_args else None
+    run_flags = _given_flags(
+        force=force, only=only, runner=runner, interpreter=interpreter
+    )
+    if task_args and not _lists_instead_of_running(
+        logger, task_args, loaded, run_flags
+    ):
         # --only implies --force
         force_execution = force or only or False
         execute_dynamic_task(
@@ -197,28 +264,10 @@ def main(
             interpreter=interpreter,
             tasks_file=tasks_file,
             task_output=task_output,
+            loaded=loaded,
         )
-    else:
-        recipe = get_recipe(
-            logger, tasks_file, prune_unreachable=True, for_display=True
-        )
-        if recipe is None:
-            logger.error(
-                "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",
-            )
-            logger.info(
-                "Run [cyan]tt --init[/cyan] to create a blank recipe file",
-            )
-            raise typer.Exit(1)
-
-        logger.info("[bold]Available tasks:[/bold]")
-        for task_name in sorted(recipe.task_names()):
-            task = recipe.get_task(task_name)
-            if task and not task.private:
-                logger.info(f"  - {task_name}")
-        logger.info("\nUse [cyan]tt --list[/cyan] for detailed information")
-        logger.info("Use [cyan]tt <task-name>[/cyan] to run a task")
-
+    elif not task_args:
+        list_tasks(logger, tasks_file)
 
 
 def cli():

@@ -48,6 +48,9 @@ class MergedRecipe:
     # Merged task name -> path of the file that defined it (user-visible
     # via Task.source_file / tt --show)
     task_sources: dict[str, str] = field(default_factory=dict)
+    # Full import label ('foo.bar') -> its description. Recorded because a
+    # file that only imports defines no task to recover its label from
+    namespaces: dict[str, str] = field(default_factory=dict)
 
 
 def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
@@ -72,14 +75,21 @@ def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
     """
     name_errors: dict[str, str] = {}
     task_sources: dict[str, str] = {}
+    namespaces: dict[str, str] = {}
     data = _merge_file(
         recipe_path,
         namespace=None,
         import_stack=[],
         name_errors=name_errors,
         task_sources=task_sources,
+        namespaces=namespaces,
     )
-    return MergedRecipe(data=data, name_errors=name_errors, task_sources=task_sources)
+    return MergedRecipe(
+        data=data,
+        name_errors=name_errors,
+        task_sources=task_sources,
+        namespaces=namespaces,
+    )
 
 
 def merge_recipe(recipe_path: Path) -> dict[str, Any]:
@@ -95,6 +105,7 @@ def _merge_file(
     *,
     name_errors: dict[str, str],
     task_sources: dict[str, str],
+    namespaces: dict[str, str],
 ) -> dict[str, Any]:
     """
     Load one file and fold its imports in, applying namespace transforms.
@@ -134,6 +145,12 @@ def _merge_file(
     # absolute reference into another part of the tree and stays as-is.
     local_import_namespaces: set[str] = set()
 
+    # Consumed like 'imports': it describes this one file, so it has no place
+    # in the merged tree
+    description = _take_description(data, file_path)
+    if namespace:
+        namespaces[namespace] = description
+
     imports = _import_specs(data.pop("imports", None), file_path)
     for import_spec in imports:
         child_file = import_spec["file"]
@@ -156,6 +173,7 @@ def _merge_file(
             import_spec.get("run_in", ""),
             name_errors=name_errors,
             task_sources=task_sources,
+            namespaces=namespaces,
         )
         merged_tasks.update(child.get("tasks") or {})
 
@@ -453,6 +471,24 @@ def prune_unreferenced_interpreters(
     }
 
 
+def _take_description(data: dict[str, Any], file_path: Path) -> str:
+    """
+    Remove one file's 'description' and return it, "" if it has none.
+
+    Raises:
+    ValueError: If the description is not a string
+    """
+    description = data.pop("description", None)
+    if description is None:
+        return ""
+    if not isinstance(description, str):
+        raise ValueError(
+            f"{file_path}: description must be a string, not "
+            f"{type(description).__name__}"
+        )
+    return description
+
+
 def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
     """
     Reject unknown top-level keys in one file, with a 'tasks:' hint when the
@@ -463,7 +499,14 @@ def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
     naming that file is the whole value of the message. The schema cannot
     replace this for the same reason.
     """
-    valid_top_level_keys = {"imports", "runners", "interpreters", "tasks", "variables"}
+    valid_top_level_keys = {
+        "description",
+        "imports",
+        "runners",
+        "interpreters",
+        "tasks",
+        "variables",
+    }
 
     # Check if tasks key is missing when there appear to be task definitions
     # at root level, BEFORE checking for unknown keys, for the better message
@@ -492,6 +535,7 @@ def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
             f"Invalid recipe format in {file_path}\n\n"
             f"Unknown top-level keys: {', '.join(sorted(invalid_keys))}\n\n"
             f"Valid top-level keys are:\n"
+            f"  - description  (for summarising the file in --list)\n"
             f"  - imports      (for importing task files)\n"
             f"  - runners      (for runner configuration)\n"
             f"  - interpreters (for interpreter definitions)\n"

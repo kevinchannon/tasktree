@@ -448,6 +448,8 @@ class Recipe:
     # Runner names the CLI selected (--runner). Nothing in the recipe
     # references them, so variable reachability has to be told.
     defined_task_names: frozenset[str] = frozenset()
+    # Full import label -> description, for every import in the tree
+    namespaces: dict[str, str] = field(default_factory=dict)
     # Every task name in the merged recipe, captured before any pruning.
     # State pruning uses this to tell a deleted task's stale entry from
     # the entry of a task that simply wasn't part of this run.
@@ -2202,6 +2204,7 @@ def parse_recipe(
     keep_runners: Iterable[str] = (),
     keep_interpreters: Iterable[str] = (),
     for_display: bool = False,
+    merged: MergedRecipe | None = None,
 ) -> Recipe:
     """
     Parse a recipe file and handle imports recursively.
@@ -2229,6 +2232,8 @@ def parse_recipe(
     for_display: The command only prints, so the schema does not fail it
     unless the recipe cannot be built, and variables are left for the caller
     to evaluate with Recipe.evaluate_for_display
+    merged: recipe_path already merged, to save merging it again. It is
+    pruned in place, so it must not be used again afterwards
 
     Returns:
     Recipe object with all tasks (including recursively imported tasks) and evaluated variables
@@ -2250,7 +2255,8 @@ def parse_recipe(
     # arrive already namespaced, with run_in / pinned-runner selection, dep
     # rewriting and var-reference rewriting applied as dict transforms.
     # Variables are NOT evaluated here (lazy evaluation).
-    merged = merge_recipe_files(recipe_path)
+    if merged is None:
+        merged = merge_recipe_files(recipe_path)
 
     tasks_data = merged.data.get("tasks") or {}
     defined_task_names = (
@@ -2322,6 +2328,7 @@ def _build_recipe(
         _name_errors=dict(merged.name_errors),
         override_runners=frozenset(keep_runners),
         defined_task_names=defined_task_names,
+        namespaces=merged.namespaces,
     )
 
     # Validate that task-level interpreter names reference defined interpreters.
@@ -3194,29 +3201,12 @@ def _parse_named_dependency_args(
     return DependencyInvocation(task_name=task_name, args=normalized_args)
 
 
-def get_recipe(
-    logger: Logger,
-    recipe_file: Optional[str] = None,
-    root_task: Optional[str] = None,
-    prune_unreachable: bool = False,
-    keep_runners: Iterable[str] = (),
-    keep_interpreters: Iterable[str] = (),
-    for_display: bool = False,
-) -> Optional[Recipe]:
+def _locate_recipe(
+    logger: Logger, recipe_file: Optional[str]
+) -> Optional[tuple[Path, Optional[Path]]]:
     """
-    Get parsed recipe or None if not found.
-
-    Args:
-    logger_fn: Logger function for output
-    recipe_file: Optional path to recipe file. If not provided, searches for recipe file.
-    root_task: Optional root task for lazy variable evaluation. If provided, only variables
-    reachable from this task will be evaluated (performance optimization).
-    prune_unreachable: Drop what the request does not use before
-    construction (see parse_recipe).
-    keep_runners: Runner names pruning must retain (CLI --runner override)
-    keep_interpreters: Interpreter names pruning must retain (CLI
-    --interpreter override)
-    for_display: The command only prints (see parse_recipe)
+    The recipe path and project root to parse with, or None if there is no
+    recipe file. A project root of None means the recipe file's parent.
     """
     if recipe_file:
         recipe_path = Path(recipe_file)
@@ -3237,15 +3227,96 @@ def get_recipe(
         # When auto-discovered, project root is recipe file's parent
         project_root = None
 
+    return recipe_path, project_root
+
+
+@dataclass
+class LoadedRecipe:
+    """
+    A recipe file read and merged but not yet built, for a caller that needs
+    its names before deciding what to build.
+
+    Building prunes the merge in place, so read the names first and build from
+    it only once.
+    """
+
+    path: Path
+    # None means the recipe file's parent
+    project_root: Optional[Path]
+    merged: MergedRecipe
+
+    def task_names(self) -> frozenset[str]:
+        return frozenset(self.merged.data.get("tasks") or {})
+
+    def labels(self) -> frozenset[str]:
+        return frozenset(self.merged.namespaces)
+
+
+def load_recipe(
+    logger: Logger, recipe_file: Optional[str] = None
+) -> Optional[LoadedRecipe]:
+    """
+    Find and merge the recipe, without validating or evaluating anything.
+
+    Returns:
+    The merged recipe, or None if there is no recipe file
+    """
+    located = _locate_recipe(logger, recipe_file)
+    if located is None:
+        return None
+    path, project_root = located
+
+    try:
+        merged = merge_recipe_files(path)
+    except Exception as e:
+        logger.error(f"[red]Error parsing recipe: {e}[/red]")
+        raise typer.Exit(1)
+
+    return LoadedRecipe(path, project_root, merged)
+
+
+def get_recipe(
+    logger: Logger,
+    recipe_file: Optional[str] = None,
+    root_task: Optional[str] = None,
+    prune_unreachable: bool = False,
+    keep_runners: Iterable[str] = (),
+    keep_interpreters: Iterable[str] = (),
+    for_display: bool = False,
+    loaded: Optional[LoadedRecipe] = None,
+) -> Optional[Recipe]:
+    """
+    Get parsed recipe or None if not found.
+
+    Args:
+    logger_fn: Logger function for output
+    recipe_file: Optional path to recipe file. If not provided, searches for recipe file.
+    root_task: Optional root task for lazy variable evaluation. If provided, only variables
+    reachable from this task will be evaluated (performance optimization).
+    prune_unreachable: Drop what the request does not use before
+    construction (see parse_recipe).
+    keep_runners: Runner names pruning must retain (CLI --runner override)
+    keep_interpreters: Interpreter names pruning must retain (CLI
+    --interpreter override)
+    for_display: The command only prints (see parse_recipe)
+    loaded: The recipe already loaded by load_recipe, used in place of
+    recipe_file
+    """
+    if loaded is None:
+        loaded = load_recipe(logger, recipe_file)
+    if loaded is None:
+        return None
+
     try:
         return parse_recipe(
-            recipe_path,
-            project_root,
+            loaded.path,
+            loaded.project_root,
             root_task,
             prune_unreachable,
             keep_runners=keep_runners,
             keep_interpreters=keep_interpreters,
             for_display=for_display,
+            merged=loaded.merged,
         )
     except Exception as e:
         logger.error(f"[red]Error parsing recipe: {e}[/red]")

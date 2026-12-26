@@ -5,7 +5,12 @@ from unittest.mock import MagicMock, patch
 
 from rich.table import Table
 
-from tasktree.cli_commands.list_tasks import list_tasks, _format_task_arguments
+from tasktree.cli_commands.list_tasks import (
+    list_tasks,
+    _direct_import_labels,
+    _format_task_arguments,
+    _parent,
+)
 from tasktree.parser import Recipe, Task
 from tasktree.console_logger import ConsoleLogger
 
@@ -240,6 +245,9 @@ class TestListFormatting(unittest.TestCase):
         recipe = MagicMock(spec=Recipe)
         recipe.task_names.return_value = list(tasks_dict.keys())
         recipe.get_task.side_effect = lambda name: tasks_dict.get(name)
+        recipe.namespaces = {
+            name.rpartition(".")[0]: "" for name in tasks_dict if "." in name
+        }
         return recipe
 
     @patch("tasktree.cli_commands.list_tasks.get_recipe")
@@ -337,7 +345,7 @@ class TestListFormatting(unittest.TestCase):
         list_tasks(ConsoleLogger(console_spy))
 
         table = console_spy.print.call_args[0][0]
-        # Table should have 2 rows (one for each task)
+        # One row for the local task, one for the collapsed import
         self.assertEqual(len(table.rows), 2)
 
     @patch("tasktree.cli_commands.list_tasks.get_recipe")
@@ -358,7 +366,7 @@ class TestListFormatting(unittest.TestCase):
         list_tasks(ConsoleLogger(console_spy))
 
         table = console_spy.print.call_args[0][0]
-        self.assertEqual(len(table.rows), 4)
+        self.assertEqual(len(table.rows), 3)
 
     @patch("tasktree.cli_commands.list_tasks.get_recipe")
     def test_list_handles_empty_task_list(self, mock_get_recipe):
@@ -520,6 +528,44 @@ class TestListFormatting(unittest.TestCase):
         table = console_spy.print.call_args[0][0]
         # Should have 0 rows
         self.assertEqual(len(table.rows), 0)
+
+
+class TestParent(unittest.TestCase):
+    """
+    Test finding the import label a dotted name belongs to.
+    """
+
+    def test_local_name_belongs_to_the_root(self):
+        self.assertEqual(_parent("build"), "")
+
+    def test_nested_name_belongs_to_everything_before_the_last_dot(self):
+        self.assertEqual(_parent("foo.bar.deep"), "foo.bar")
+
+
+class TestDirectImportLabels(unittest.TestCase):
+    """
+    Test choosing which import labels to list.
+    """
+
+    NAMESPACES = {"zed": "", "foo": "", "foo.bar": ""}
+
+    def test_only_direct_imports_are_returned_in_order(self):
+        names = ["zed.a", "foo.bar.b"]
+
+        self.assertEqual(
+            _direct_import_labels(self.NAMESPACES, names, ""), ["foo", "zed"]
+        )
+        self.assertEqual(
+            _direct_import_labels(self.NAMESPACES, names, "foo"), ["foo.bar"]
+        )
+
+    def test_import_with_no_visible_task_beneath_it_is_left_out(self):
+        self.assertEqual(
+            _direct_import_labels(self.NAMESPACES, ["zed.a"], ""), ["zed"]
+        )
+
+    def test_task_named_like_an_import_does_not_count_as_beneath_it(self):
+        self.assertEqual(_direct_import_labels(self.NAMESPACES, ["foo"], ""), [])
 
 
 if __name__ == "__main__":

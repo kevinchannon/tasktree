@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import yaml
 
 from tasktree.parser import (
+    load_recipe,
     CONTAINERISED_RUNNER_TYPE,
     DOCKER_RUNNER_ENGINE,
     NIX_RUNNER_TYPE,
@@ -5691,6 +5692,33 @@ class TestRenderStaticFields(unittest.TestCase):
             render_static_value("Builds {{ var.product | upper }}", {"product": "tt"}),
             "Builds TT",
         )
+
+
+class TestLoadRecipe(unittest.TestCase):
+    """
+    Test naming a recipe's tasks and imports without parsing it fully.
+    """
+
+    def names_for(self, files: dict[str, str]):
+        with TemporaryDirectory() as tmpdir:
+            for name, content in files.items():
+                (Path(tmpdir) / name).write_text(content)
+            loaded = load_recipe(MagicMock(), str(Path(tmpdir) / "tasktree.yaml"))
+            return loaded.task_names(), loaded.labels()
+
+    def test_names_tasks_and_labels_at_every_level(self):
+        names = self.names_for(
+            {
+                "tasktree.yaml": "imports:\n  - file: foo.yaml\n    as: foo\n",
+                "foo.yaml": "imports:\n  - file: bar.yaml\n    as: bar\n",
+                "bar.yaml": "tasks:\n  x:\n    cmd: echo x\n",
+            }
+        )
+
+        self.assertEqual(names, ({"foo.bar.x"}, {"foo", "foo.bar"}))
+
+    def test_empty_recipe_names_nothing(self):
+        self.assertEqual(self.names_for({"tasktree.yaml": ""}), (set(), set()))
 
 
 if __name__ == "__main__":
