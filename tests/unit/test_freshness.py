@@ -25,6 +25,27 @@ class TestHostProbe(unittest.TestCase):
                 result["out.txt"]["out.txt"], (base / "out.txt").stat().st_mtime
             )
 
+    def test_absolute_pattern_inside_the_base_dir_is_keyed_relatively(self):
+        """An absolute pattern matches, and shares its key with a relative one."""
+        with TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            (base / "out.txt").write_text("hi")
+            pattern = f"{base.as_posix()}/*.txt"
+
+            result = HostProbe(base).stat_patterns([pattern])
+
+            self.assertEqual(list(result[pattern]), ["out.txt"])
+
+    def test_absolute_pattern_outside_the_base_dir_keeps_its_path(self):
+        with TemporaryDirectory() as tmpdir, TemporaryDirectory() as elsewhere:
+            target = Path(elsewhere) / "lib.a"
+            target.write_text("hi")
+            pattern = target.as_posix()
+
+            result = HostProbe(Path(tmpdir)).stat_patterns([pattern])
+
+            self.assertEqual(list(result[pattern]), [pattern])
+
     def test_glob_expands_to_relative_paths(self):
         """A glob returns matched files keyed by path relative to the base dir."""
         with TemporaryDirectory() as tmpdir:
