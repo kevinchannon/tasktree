@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from tasktree.raw_merge import (
+    merge_recipe_files,
     CircularImportError,
     collect_reachable_task_names,
     merge_recipe,
@@ -1559,6 +1560,28 @@ class TestDepTaskNames(unittest.TestCase):
     def test_shapes_that_are_not_names_contribute_none(self):
         self.assertEqual(dep_task_names(42), [])
         self.assertEqual(dep_task_names([7, None, {3: []}]), [])
+
+
+class TestMergeNamespaces(unittest.TestCase):
+    """
+    Test that the merge records the import tree.
+    """
+
+    def test_every_import_level_is_recorded_under_its_full_label(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tasktree.yaml").write_text(
+                "imports:\n  - file: foo.yaml\n    as: foo\n"
+            )
+            # Imports only, so no task name carries the 'foo' label
+            (root / "foo.yaml").write_text(
+                "imports:\n  - file: bar.yaml\n    as: bar\n"
+            )
+            (root / "bar.yaml").write_text("tasks:\n  x:\n    cmd: echo x\n")
+
+            merged = merge_recipe_files(root / "tasktree.yaml")
+
+            self.assertEqual(sorted(merged.namespaces), ["foo", "foo.bar"])
 
 
 if __name__ == "__main__":

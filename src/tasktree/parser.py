@@ -448,6 +448,8 @@ class Recipe:
     # Runner names the CLI selected (--runner). Nothing in the recipe
     # references them, so variable reachability has to be told.
     defined_task_names: frozenset[str] = frozenset()
+    # Full import label -> description, for every import in the tree
+    namespaces: dict[str, str] = field(default_factory=dict)
     # Every task name in the merged recipe, captured before any pruning.
     # State pruning uses this to tell a deleted task's stale entry from
     # the entry of a task that simply wasn't part of this run.
@@ -2322,6 +2324,7 @@ def _build_recipe(
         _name_errors=dict(merged.name_errors),
         override_runners=frozenset(keep_runners),
         defined_task_names=defined_task_names,
+        namespaces=merged.namespaces,
     )
 
     # Validate that task-level interpreter names reference defined interpreters.

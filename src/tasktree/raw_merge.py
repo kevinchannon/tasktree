@@ -48,6 +48,9 @@ class MergedRecipe:
     # Merged task name -> path of the file that defined it (user-visible
     # via Task.source_file / tt --show)
     task_sources: dict[str, str] = field(default_factory=dict)
+    # Full import label ('foo.bar') -> its description. Recorded because a
+    # file that only imports defines no task to recover its label from
+    namespaces: dict[str, str] = field(default_factory=dict)
 
 
 def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
@@ -72,14 +75,21 @@ def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
     """
     name_errors: dict[str, str] = {}
     task_sources: dict[str, str] = {}
+    namespaces: dict[str, str] = {}
     data = _merge_file(
         recipe_path,
         namespace=None,
         import_stack=[],
         name_errors=name_errors,
         task_sources=task_sources,
+        namespaces=namespaces,
     )
-    return MergedRecipe(data=data, name_errors=name_errors, task_sources=task_sources)
+    return MergedRecipe(
+        data=data,
+        name_errors=name_errors,
+        task_sources=task_sources,
+        namespaces=namespaces,
+    )
 
 
 def merge_recipe(recipe_path: Path) -> dict[str, Any]:
@@ -95,6 +105,7 @@ def _merge_file(
     *,
     name_errors: dict[str, str],
     task_sources: dict[str, str],
+    namespaces: dict[str, str],
 ) -> dict[str, Any]:
     """
     Load one file and fold its imports in, applying namespace transforms.
@@ -149,6 +160,7 @@ def _merge_file(
         if not child_path.exists():
             raise FileNotFoundError(f"Import file not found: {child_path}")
 
+        namespaces[full_namespace] = ""
         child = _merge_file(
             child_path,
             full_namespace,
@@ -156,6 +168,7 @@ def _merge_file(
             import_spec.get("run_in", ""),
             name_errors=name_errors,
             task_sources=task_sources,
+            namespaces=namespaces,
         )
         merged_tasks.update(child.get("tasks") or {})
 
