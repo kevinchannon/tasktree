@@ -148,7 +148,7 @@ class TestPruningAndValidationAgreeOnDeps(SchemaValidationTestCase):
         with self.assertRaises(ValueError) as cm:
             self.parse(
                 "tasks:\n"
-                "  a:\n    cmd: x\n    deps: [{p: [], q: []}]\n"
+                "  a:\n    cmd: x\n    deps: [{p: [1], q: [1]}]\n"
                 "  p:\n    cmd: y\n"
                 "  q:\n    cmd: z\n",
                 prune_unreachable=True,

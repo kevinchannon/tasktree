@@ -18,6 +18,7 @@ FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures"
 # the recipes tt actually runs.
 INTENTIONALLY_INVALID = {
     "e2e_task_name_with_dot/tasktree.yaml": "dotted task names are reserved for namespacing",
+    "env_variable_default_must_be_string/tasktree.yaml": "env defaults are strings",
 }
 
 

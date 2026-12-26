@@ -95,11 +95,7 @@
                   "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
                 },
                 "default": {
-                  "oneOf": [
-                    {"type": "string"},
-                    {"type": "number"},
-                    {"type": "boolean"}
-                  ],
+                  "type": "string",
                   "description": "Value to use if the environment variable is not defined"
                 }
               },
@@ -161,6 +157,7 @@
                       {
                         "type": "object",
                         "description": "Parameterized dependency (task with arguments)",
+                        "propertyNames": {"minLength": 1},
                         "minProperties": 1,
                         "maxProperties": 1,
                         "additionalProperties": {
@@ -168,6 +165,7 @@
                             {
                               "type": "array",
                               "description": "Positional arguments",
+                              "minItems": 1,
                               "items": {}
                             },
                             {
@@ -261,6 +259,7 @@
                   {
                     "type": "object",
                     "description": "Argument with configuration (single key: argument name, value: config object)",
+                    "propertyNames": {"minLength": 1},
                     "minProperties": 1,
                     "maxProperties": 1,
                     "additionalProperties": {
