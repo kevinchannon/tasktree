@@ -209,6 +209,32 @@ class TestLabelWithArguments(ListTestCase):
         )
 
 
+class TestLabelWithRunFlags(ListTestCase):
+    """
+    Test giving an option that only affects running a task with an import label.
+    """
+
+    FILES = IMPORT_TREE
+
+    def test_is_rejected_then_the_top_level_is_listed(self):
+        for flags in (
+            ["--force"],
+            ["--only"],
+            ["--runner", "x"],
+            ["--interpreter", "x"],
+        ):
+            with self.subTest(flags=flags):
+                result = self.tt(*flags, "foo")
+
+                self.assertEqual(result.exit_code, 1)
+                lines = result.stdout.splitlines()
+                self.assertIn(f"does not take {flags[0]}", lines[0])
+                self.assertEqual(
+                    first_words("\n".join(lines[1:])),
+                    ["foo", "zed", "build", "zz-local"],
+                )
+
+
 class TestNestedPrivateImports(ListTestCase):
     """
     Test which imports are listed when private tasks sit several levels down.

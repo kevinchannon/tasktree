@@ -75,17 +75,28 @@ def _list_label(logger: ConsoleLogger, args: Optional[List[str]]) -> str:
     return args[0]
 
 
-def _why_nothing_runs(name: str, labels: frozenset[str]) -> str:
+def _given_flags(**flags: object) -> list[str]:
+    """
+    The command line spellings of the options that were given.
+    """
+    return [f"--{name}" for name, value in flags.items() if value]
+
+
+def _why_nothing_runs(name: str, labels: frozenset[str], run_flags: list[str]) -> str:
     """
     Why a name that is not a task, and was not listed, is an error.
     """
     if name in labels:
-        return f"'{escape(name)}' is an import label, so it takes no arguments"
+        refused = ", ".join(run_flags) or "arguments"
+        return f"'{escape(name)}' is an import label, so it does not take {refused}"
     return f"Task not found: {escape(name)}"
 
 
 def _lists_instead_of_running(
-    logger: ConsoleLogger, args: List[str], loaded: Optional[LoadedRecipe]
+    logger: ConsoleLogger,
+    args: List[str],
+    loaded: Optional[LoadedRecipe],
+    run_flags: list[str],
 ) -> bool:
     """
     Handle arguments that name no task: list the import they label, or report
@@ -100,11 +111,11 @@ def _lists_instead_of_running(
     name, labels = args[0], loaded.labels()
     if name in loaded.task_names():
         return False
-    if name in labels and len(args) == 1:
+    if name in labels and len(args) == 1 and not run_flags:
         list_tasks(logger, label=name, loaded=loaded)
         return True
 
-    logger.error(f"[red]{_why_nothing_runs(name, labels)}[/red]")
+    logger.error(f"[red]{_why_nothing_runs(name, labels, run_flags)}[/red]")
     list_tasks(logger, loaded=loaded)
     raise typer.Exit(1)
 
@@ -236,7 +247,12 @@ def main(
         raise typer.Exit()
 
     loaded = load_recipe(logger, tasks_file) if task_args else None
-    if task_args and not _lists_instead_of_running(logger, task_args, loaded):
+    run_flags = _given_flags(
+        force=force, only=only, runner=runner, interpreter=interpreter
+    )
+    if task_args and not _lists_instead_of_running(
+        logger, task_args, loaded, run_flags
+    ):
         # --only implies --force
         force_execution = force or only or False
         execute_dynamic_task(
