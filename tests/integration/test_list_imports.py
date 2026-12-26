@@ -128,5 +128,31 @@ class TestListOneImport(ListTestCase):
         self.assertIn("foo, foo.bar, hidden, zed", output)
 
 
+class TestFileDescription(ListTestCase):
+    """
+    Test the top-level description of a recipe file.
+    """
+
+    FILES = {
+        "tasktree.yaml": "description: Root\nimports:\n  - file: foo.yaml\n    as: foo\n",
+        "foo.yaml": "description: Foo things\ntasks:\n  x:\n    cmd: echo x\n",
+        "bad.yaml": "description: [a]\ntasks:\n  x:\n    cmd: echo x\n",
+    }
+
+    def test_tasks_still_run_from_described_files(self):
+        result = self.tt("foo.x")
+
+        self.assertEqual(result.exit_code, 0, result.stdout)
+
+    def test_description_must_be_a_string(self):
+        result = self.tt("-T", "bad.yaml", "x")
+
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn(
+            "description must be a string",
+            " ".join(f"{result.stdout}{result.exception}".split()),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

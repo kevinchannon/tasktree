@@ -145,6 +145,10 @@ def _merge_file(
     # absolute reference into another part of the tree and stays as-is.
     local_import_namespaces: set[str] = set()
 
+    # Consumed like 'imports': it describes this one file, so it has no place
+    # in the merged tree
+    _take_description(data, file_path)
+
     imports = _import_specs(data.pop("imports", None), file_path)
     for import_spec in imports:
         child_file = import_spec["file"]
@@ -466,6 +470,24 @@ def prune_unreferenced_interpreters(
     }
 
 
+def _take_description(data: dict[str, Any], file_path: Path) -> str:
+    """
+    Remove one file's 'description' and return it, "" if it has none.
+
+    Raises:
+    ValueError: If the description is not a string
+    """
+    description = data.pop("description", None)
+    if description is None:
+        return ""
+    if not isinstance(description, str):
+        raise ValueError(
+            f"{file_path}: description must be a string, not "
+            f"{type(description).__name__}"
+        )
+    return description
+
+
 def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
     """
     Reject unknown top-level keys in one file, with a 'tasks:' hint when the
@@ -476,7 +498,7 @@ def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
     naming that file is the whole value of the message. The schema cannot
     replace this for the same reason.
     """
-    valid_top_level_keys = {"imports", "runners", "interpreters", "tasks", "variables"}
+    valid_top_level_keys = {"description", "imports", "runners", "interpreters", "tasks", "variables"}
 
     # Check if tasks key is missing when there appear to be task definitions
     # at root level, BEFORE checking for unknown keys, for the better message
@@ -505,6 +527,7 @@ def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
             f"Invalid recipe format in {file_path}\n\n"
             f"Unknown top-level keys: {', '.join(sorted(invalid_keys))}\n\n"
             f"Valid top-level keys are:\n"
+            f"  - description  (for summarising the file in --list)\n"
             f"  - imports      (for importing task files)\n"
             f"  - runners      (for runner configuration)\n"
             f"  - interpreters (for interpreter definitions)\n"

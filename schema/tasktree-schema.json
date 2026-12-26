@@ -5,6 +5,10 @@
   "description": "Schema for Task Tree (tt) recipe files (tasktree.yaml or tt.yaml)",
   "type": "object",
   "properties": {
+    "description": {
+      "description": "Summary of this file, shown by 'tt --list' where the file is imported",
+      "type": "string"
+    },
     "imports": {
       "description": "Import task definitions from other files",
       "type": "array",
