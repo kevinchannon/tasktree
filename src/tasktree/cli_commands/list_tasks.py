@@ -8,15 +8,22 @@ from rich.table import Table
 
 from tasktree import parse_arg_spec
 from tasktree.cli_commands.unresolved import marked
-from tasktree.parser import Recipe, get_recipe
+from tasktree.parser import LoadedRecipe, Recipe, get_recipe
 from tasktree.logging import Logger
 
 
-def list_tasks(logger: Logger, tasks_file: Optional[str] = None, label: str = ""):
+def list_tasks(
+    logger: Logger,
+    tasks_file: Optional[str] = None,
+    label: str = "",
+    loaded: Optional[LoadedRecipe] = None,
+):
     """
     List all available tasks with descriptions.
     """
-    recipe = get_recipe(logger, tasks_file, prune_unreachable=True, for_display=True)
+    recipe = get_recipe(
+        logger, tasks_file, prune_unreachable=True, for_display=True, loaded=loaded
+    )
     if recipe is None:
         logger.error(
             "[red]No recipe file found (tasktree.yaml, tasktree.yml, tt.yaml, or *.tasks)[/red]",

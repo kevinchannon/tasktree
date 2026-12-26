@@ -4,10 +4,12 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from typer.testing import CliRunner
 
 from tasktree.cli import app
+from tasktree.raw_merge import merge_recipe_files
 
 
 class ListTestCase(unittest.TestCase):
@@ -247,6 +249,26 @@ tasks:
 
     def test_private_only_nested_import_is_left_out_of_its_parent(self):
         self.assertEqual(first_words(self.tt("-l", "deep").stdout), ["deep.public"])
+
+
+class TestRecipeIsMergedOnce(ListTestCase):
+    """
+    Test that no command merges the recipe more than once.
+    """
+
+    FILES = IMPORT_TREE
+
+    def test_once_whether_running_or_listing(self):
+        for args in (["build"], ["foo"], ["nope"], ["-l"], ["-T", "tasktree.yaml"]):
+            with (
+                self.subTest(args=args),
+                patch(
+                    "tasktree.parser.merge_recipe_files", wraps=merge_recipe_files
+                ) as merge,
+            ):
+                self.tt(*args)
+
+                self.assertEqual(merge.call_count, 1)
 
 
 class TestFileDescription(ListTestCase):

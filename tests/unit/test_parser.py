@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import yaml
 
 from tasktree.parser import (
-    get_task_and_label_names,
+    load_recipe,
     CONTAINERISED_RUNNER_TYPE,
     DOCKER_RUNNER_ENGINE,
     NIX_RUNNER_TYPE,
@@ -5694,7 +5694,7 @@ class TestRenderStaticFields(unittest.TestCase):
         )
 
 
-class TestGetTaskAndLabelNames(unittest.TestCase):
+class TestLoadRecipe(unittest.TestCase):
     """
     Test naming a recipe's tasks and imports without parsing it fully.
     """
@@ -5703,9 +5703,8 @@ class TestGetTaskAndLabelNames(unittest.TestCase):
         with TemporaryDirectory() as tmpdir:
             for name, content in files.items():
                 (Path(tmpdir) / name).write_text(content)
-            return get_task_and_label_names(
-                MagicMock(), str(Path(tmpdir) / "tasktree.yaml")
-            )
+            loaded = load_recipe(MagicMock(), str(Path(tmpdir) / "tasktree.yaml"))
+            return loaded.task_names(), loaded.labels()
 
     def test_names_tasks_and_labels_at_every_level(self):
         names = self.names_for(

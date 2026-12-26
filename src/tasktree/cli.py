@@ -23,7 +23,7 @@ from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
-from tasktree.parser import get_task_and_label_names
+from tasktree.parser import LoadedRecipe, load_recipe
 from tasktree.process_runner import TaskOutputTypes
 
 app = typer.Typer(
@@ -85,7 +85,7 @@ def _why_nothing_runs(name: str, labels: frozenset[str]) -> str:
 
 
 def _lists_instead_of_running(
-    logger: ConsoleLogger, args: List[str], tasks_file: Optional[str]
+    logger: ConsoleLogger, args: List[str], loaded: Optional[LoadedRecipe]
 ) -> bool:
     """
     Handle arguments that name no task: list the import they label, or report
@@ -94,20 +94,18 @@ def _lists_instead_of_running(
     Returns:
     True if that was done, False if there is a task to run
     """
-    names = get_task_and_label_names(logger, tasks_file)
-    if names is None:
+    if loaded is None:
         return False
 
-    task_names, labels = names
-    name = args[0]
-    if name in task_names:
+    name, labels = args[0], loaded.labels()
+    if name in loaded.task_names():
         return False
     if name in labels and len(args) == 1:
-        list_tasks(logger, tasks_file, name)
+        list_tasks(logger, label=name, loaded=loaded)
         return True
 
     logger.error(f"[red]{_why_nothing_runs(name, labels)}[/red]")
-    list_tasks(logger, tasks_file)
+    list_tasks(logger, loaded=loaded)
     raise typer.Exit(1)
 
 
@@ -237,7 +235,8 @@ def main(
         clean_state(logger, tasks_file)
         raise typer.Exit()
 
-    if task_args and not _lists_instead_of_running(logger, task_args, tasks_file):
+    loaded = load_recipe(logger, tasks_file) if task_args else None
+    if task_args and not _lists_instead_of_running(logger, task_args, loaded):
         # --only implies --force
         force_execution = force or only or False
         execute_dynamic_task(
@@ -249,6 +248,7 @@ def main(
             interpreter=interpreter,
             tasks_file=tasks_file,
             task_output=task_output,
+            loaded=loaded,
         )
     elif not task_args:
         list_tasks(logger, tasks_file)
