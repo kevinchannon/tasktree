@@ -8,26 +8,21 @@ task hash) and the runner variable-class restriction — one shared
 implementation so those consumers cannot disagree about what a subtree
 references.
 
-Extraction is regex-based and deliberately biased toward over-matching:
-evaluating an extra variable is harmless, while missing one breaks rendering
-or hashing.
+Extraction is regex-based, over the spans ``template_spans`` says Jinja will
+evaluate -- the same spans the rewrite below substitutes in, so the two halves
+of this module cannot disagree about where a reference lives. Within a span it
+is biased toward over-matching: evaluating an extra variable is harmless, while
+missing one breaks rendering or hashing.
 """
 
 import re
 from collections.abc import Callable
 from typing import Any
 
-from tasktree.template_spans import sub_in_code
+from tasktree.template_spans import code_spans, sub_in_code
 
 TEMPLATE_PREFIXES = ("var", "arg", "env", "tt", "dep", "self")
 
-# Jinja has two kinds of block and a reference in either is a reference:
-# {{ ... }} prints a value, {% ... %} is a statement, and `{% if var.flag %}`
-# names var.flag just as surely as `{{ var.flag }}` does. Scanning only the
-# first made a variable used solely in a statement invisible -- never
-# evaluated, never hashed -- so the recipe failed at render claiming the
-# variable was not defined.
-_TEMPLATE_BLOCK = re.compile(r"\{\{.*?}}|\{%.*?%}", re.DOTALL)
 # Continuation segments may be purely numeric: positional references like
 # {{ self.inputs.0 }} are documented syntax and must keep their index.
 # The lookbehind matters: \b alone matches after a dot, so `{{ foo.var.x }}`
@@ -162,6 +157,16 @@ def _walk(node: Any, refs: dict[str, set[str]]) -> None:
 
 
 def _extract_from_string(text: str, refs: dict[str, set[str]]) -> None:
-    for block in _TEMPLATE_BLOCK.findall(text):
-        for match in _REFERENCE.finditer(block):
+    """
+    Add the references in one string to ``refs``.
+
+    Scanned over the code spans, not over a regex of its own. Discovery used
+    to end a block at the first ``}}``, which a string literal can contain
+    (``{{ "}}" ~ var.x }}``), and did not know ``{% raw %}`` at all -- so it
+    found references the rewrite did not, and missed ones the rewrite made.
+    A missed reference is the costly direction: the variable is never
+    evaluated, and the render then fails on a variable the recipe defines.
+    """
+    for start, end in code_spans(text):
+        for match in _REFERENCE.finditer(text, start, end):
             refs[match.group(1)].add(match.group(2))

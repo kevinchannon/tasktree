@@ -327,6 +327,40 @@ class TestStringLiteralsAreNotNamespaced(unittest.TestCase):
         )
 
 
+class TestDiscoveryAndRewritingAgree(unittest.TestCase):
+    """
+    The module promises one definition of what a reference is, shared by
+    discovery and rewriting, so the two cannot disagree. They did: discovery
+    used its own naive block regex, which ends a block at the first `}}`
+    even inside a string literal, so `{{ "}}" ~ var.x }}` yielded no
+    references at all while the rewrite handled it correctly.
+
+    Under-matching is the dangerous direction here -- a reference nobody
+    finds is a variable nobody evaluates, and the render then fails on a
+    variable the recipe defines. Raised in the PR #212 review, which
+    verified it by running the code.
+    """
+
+    def test_a_delimiter_in_a_literal_does_not_hide_the_reference(self):
+        self.assertEqual(
+            collect_template_refs('{{ "}}" ~ var.x }}')["var"], {"x"}
+        )
+
+    def test_a_comment_hides_nothing_after_it(self):
+        """An unterminated quote in a comment used to swallow the rest."""
+        self.assertEqual(
+            collect_template_refs('{# {{ "oops #}{{ var.x }}')["var"], {"x"}
+        )
+
+    def test_a_raw_block_contributes_no_references(self):
+        self.assertEqual(
+            collect_template_refs("{% raw %}{{ var.x }}{% endraw %}")["var"], set()
+        )
+
+    def test_whitespace_control_does_not_hide_a_reference(self):
+        self.assertEqual(collect_template_refs("{{- var.x -}}")["var"], {"x"})
+
+
 class TestStatementBlocksAreScanned(unittest.TestCase):
     """
     Jinja has two kinds of block, and a reference in either is a reference.

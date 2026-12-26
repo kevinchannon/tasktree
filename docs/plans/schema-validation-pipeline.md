@@ -145,12 +145,17 @@ unrendered path would be rendered a second time — and a value containing
 `{{ ... }}` executed as a template. Every injection site takes the renderer,
 and it renders against the *dependency's* invocation, not the consumer's.
 
-**Discovery over-matches on purpose; rewriting must not.**
-`collect_template_refs` scans whole blocks, because evaluating one variable too
-many is harmless while missing one breaks rendering or hashing. The rewrites
-go through `template_spans.sub_in_code` instead, which touches only what Jinja
-will evaluate — so a string literal or a `{% raw %}` block keeps what the
-author wrote.
+**Discovery and rewriting share one definition of a reference.** Both go
+through `template_spans`: `collect_template_refs` scans the spans Jinja will
+evaluate and `sub_in_code` substitutes in those same spans, so a string
+literal or a `{% raw %}` block keeps what the author wrote and neither half
+can find a reference the other does not. Discovery had its own block regex
+for a while, and over-matching was called harmless — true of a comment or a
+raw block, but that regex also ended a block at the first `}}`, which a
+string literal can contain, so `{{ "}}" ~ var.x }}` yielded no references at
+all while the rewrite namespaced it. Within a span discovery still
+over-matches deliberately: evaluating one variable too many is harmless,
+missing one breaks rendering or hashing.
 
 **The schema file's location is load-bearing.** It stays at
 `schema/tasktree-schema.json` because the raw-GitHub URL in the READMEs is
