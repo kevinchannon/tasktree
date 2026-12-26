@@ -1502,19 +1502,9 @@ def _parse_inline_interpreter(value: str | dict[str, Any], context: str) -> Inte
     check_runner_template_refs(value, context)
     if isinstance(value, str):
         value = {"cmd": value}
-    allowed = {"cmd", "ext", "preamble"}
-    unknown = set(value) - allowed
-    if unknown:
-        raise ValueError(
-            f"{context}: unknown interpreter field(s): {', '.join(sorted(unknown))}. "
-            f"Allowed: cmd, ext, preamble"
-        )
     cmd = value.get("cmd", "")
     ext = value.get("ext", "")
     preamble = value.get("preamble", "")
-    for field_name, field_value in (("cmd", cmd), ("ext", ext), ("preamble", preamble)):
-        if not isinstance(field_value, str):
-            raise ValueError(f"{context}: interpreter '{field_name}' must be a string")
     try:
         return Interpreter(cmd=cmd, ext=ext, preamble=preamble)
     except InterpreterError as e:
@@ -1532,20 +1522,8 @@ def parse_interpreter_spec(
     """
     if isinstance(value, str):
         return _parse_inline_interpreter(value, context)
-    if not isinstance(value, dict):
-        raise ValueError(
-            f"{context}: 'interpreter' must be a string (shorthand for cmd), or "
-            f"a mapping with either 'cmd' (inline) or 'use' (reference to the "
-            f"interpreters section)"
-        )
     if "use" in value:
-        if set(value) != {"use"}:
-            raise ValueError(
-                f"{context}: an interpreter reference must contain only 'use'"
-            )
         name = value["use"]
-        if not isinstance(name, str):
-            raise ValueError(f"{context}: interpreter 'use' must be a string")
         if name not in interpreters:
             known = ", ".join(sorted(interpreters)) or "(none defined)"
             raise ValueError(
@@ -1570,26 +1548,12 @@ def _parse_interpreters_section(
     section = data.get("interpreters") if data else None
     if section is None:
         return interpreters, ""
-    if not isinstance(section, dict):
-        raise ValueError("'interpreters' must be a mapping of name to definition")
 
     default_interpreter = section.get("default", "")
-    if not isinstance(default_interpreter, str):
-        raise ValueError(
-            "'interpreters: default:' must be a string naming an interpreter "
-            "from the same section"
-        )
 
     for name, spec in section.items():
         if name == "default":
             continue  # Skip the default key itself
-        if not isinstance(spec, (str, dict)):
-            raise ValueError(f"Interpreter '{name}' must be a string or a mapping")
-        if isinstance(spec, dict) and "use" in spec:
-            raise ValueError(
-                f"Interpreter '{name}': 'use' is only valid inside a runner's "
-                f"'interpreter' field, not in the interpreters section"
-            )
         interpreters[name] = _parse_inline_interpreter(spec, f"Interpreter '{name}'")
 
     if default_interpreter and default_interpreter not in interpreters:
