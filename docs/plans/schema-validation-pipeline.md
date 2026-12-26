@@ -225,8 +225,6 @@ should move into it rather than be duplicated.
 - **A bad `self.*` reference in a command is reported when the task renders**,
   not when the execution order is resolved, so earlier tasks in the order run
   first.
-- **`--show` prints templates** for `cmd`, `inputs` and `outputs` rather than
-  substituted text.
 
 ## 5. Remaining work
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, Optional
 
 import typer
 import yaml
@@ -8,6 +9,19 @@ from rich.syntax import Syntax
 
 from tasktree.logging import Logger
 from tasktree.parser import ContainerisedRunner, Recipe, Task, get_recipe
+from tasktree.rendering import render_variables
+from tasktree.task_config import build_task_config
+
+
+def _with_variable_values(value: Any, variables: Mapping[str, Any]) -> Any:
+    """Fill variables into a field, whatever shape the recipe gave it."""
+    if isinstance(value, str):
+        return render_variables(value, variables)
+    if isinstance(value, list):
+        return [_with_variable_values(item, variables) for item in value]
+    if isinstance(value, dict):
+        return {k: _with_variable_values(v, variables) for k, v in value.items()}
+    return value
 
 
 def _resolve_effective_runner(recipe: Recipe, task: Task) -> Optional[str]:
@@ -84,17 +98,22 @@ def show_task(logger: Logger, task_name: str, tasks_file: Optional[str] = None, 
     else:
         logger.info("")
 
+    variables = build_task_config(variables=recipe.evaluated_variables)["var"]
+
+    def filled(value: Any) -> Any:
+        return _with_variable_values(value, variables)
+
     # Create YAML representation
     task_yaml = {
         task_name: {
             "desc": task.desc,
             "deps": task.deps,
-            "inputs": task.inputs,
-            "outputs": task.outputs,
-            "working_dir": task.working_dir,
+            "inputs": filled(task.inputs),
+            "outputs": filled(task.outputs),
+            "working_dir": filled(task.working_dir),
             "runner": task.runner,
             "args": task.args,
-            "cmd": task.cmd,
+            "cmd": filled(task.cmd),
         }
     }
 

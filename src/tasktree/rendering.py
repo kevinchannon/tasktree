@@ -10,6 +10,7 @@ messages. Users should never see a raw Jinja2 traceback.
 """
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from jinja2 import (
@@ -21,7 +22,8 @@ from jinja2 import (
 from jinja2.exceptions import SecurityError
 from jinja2.sandbox import SandboxedEnvironment
 
-from tasktree.template_spans import sub_in_code
+from tasktree.template_refs import collect_template_refs
+from tasktree.template_spans import code_spans, sub_in_code
 
 
 def _finalize(value: Any) -> Any:
@@ -153,6 +155,40 @@ def render(text: str, context: dict[str, Any], task_name: str | None = None) -> 
         raise ValueError(
             f"Template error{where}: {_clean_message(str(e))}"
         ) from e
+
+
+_EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+
+
+def render_variables(text: str, variables: Mapping[str, Any]) -> str:
+    """
+    Fill in the expressions that need only variables, for display.
+
+    Anything else is left as written: it depends on a run that isn't
+    happening. A whole-template render cannot do that, because an undefined
+    name anywhere fails all of it.
+
+    Args:
+    text: Template text
+    variables: The ``var`` namespace, as built for a task's context
+
+    Returns:
+    The text with each expression it could evaluate replaced by its value
+    """
+    spans = code_spans(text)
+
+    def fill(match: re.Match) -> str:
+        expression = match.group(0)
+        is_code = any(match.start() < start < match.end() for start, _ in spans)
+        if not is_code or not collect_template_refs(expression)["var"]:
+            return expression
+        try:
+            return render(expression, {"var": variables})
+        except Exception:
+            # Displaying a task must not fail on what running it would report
+            return expression
+
+    return _EXPRESSION.sub(fill, text)
 
 
 def _clean_message(message: str) -> str:
