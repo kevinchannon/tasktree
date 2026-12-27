@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from typer.testing import CliRunner
 
-from helpers.docker import is_docker_available
+from helpers.docker import built_projects, is_docker_available
 from tasktree.cli import app
 from fixture_utils import copy_fixture_files
 
@@ -630,6 +630,9 @@ tasks:
             original_cwd = os.getcwd()
             try:
                 os.chdir(project_root)
+
+                # The nested call builds the image, in a process of its own
+                built_projects.add(project_root)
 
                 # Run local parent task
                 result = self.runner.invoke(app, ["local-parent"], env=self.env)

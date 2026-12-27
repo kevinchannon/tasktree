@@ -2204,10 +2204,10 @@ class Executor:
             self.logger.trace(f"No cached image fingerprint for '{env_name}'")
             return True
 
-        image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
+        image = self.docker_manager.image_to_run(env, process_runner)
         try:
             current_fp = self.docker_manager.image_content_fingerprint(
-                image_tag, env.platform
+                image, env.platform
             )
         except docker_module.DockerError:
             # A named image can have been removed since the last run, and
@@ -2265,8 +2265,8 @@ class Executor:
         env = self._docker_env_for_top_level_task(task)
         if env is None:
             return None
-        image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
-        return self.docker_manager.image_content_fingerprint(image_tag, env.platform)
+        image = self.docker_manager.image_to_run(env, process_runner)
+        return self.docker_manager.image_content_fingerprint(image, env.platform)
 
     def _cache_key(self, task: Task, args_dict: dict[str, Any]) -> str:
         """

@@ -5,6 +5,7 @@ Provides Docker image building and container execution capabilities.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import subprocess
@@ -38,6 +39,23 @@ class ContainerCommandNotFound(DockerError):
     """
     Raised when an image does not have the command it was asked to run.
     """
+
+
+def project_tag_suffix(project_root: Path) -> str:
+    """
+    Return what tells a project's image tags apart from other projects'.
+    """
+    root = str(project_root.resolve())
+    # Short, to keep tags readable: it only has to tell apart the projects on
+    # one machine
+    return hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+
+
+def _build_environment() -> dict[str, str]:
+    # The build metadata that Docker attaches by default gives an image a new ID
+    # on every build, even when nothing has changed. A nested or parallel tt
+    # would then replace the image that this one is about to run.
+    return {**os.environ, "BUILDX_NO_DEFAULT_ATTESTATIONS": "1"}
 
 
 def _platform_args(platform_name: str) -> list[str]:
@@ -90,7 +108,7 @@ class DockerManager:
 
         Returns:
         Tuple of (image_tag, image_id)
-        - image_tag: Tag like "tt-env-builder", or the image the runner names
+        - image_tag: Tag like "tt-env-builder-3f9a1c2b", or the image the runner names
         - image_id: Full image ID like "sha256:abc123...", or empty for a
           named image, which may not have been pulled yet
 
@@ -112,12 +130,26 @@ class DockerManager:
 
         image_tag = self._build_image(env, process_runner)
 
-        # Get the image ID
+        # Another tt in this project could move the tag before this lookup, if the
+        # Dockerfile changes at that moment. '--iidfile' would avoid that, but with
+        # attestations off it can give an ID that 'docker run' does not find.
         image_id = self._get_image_id(image_tag)
 
         # Cache both tag and ID
         self._built_images[env.name] = (image_tag, image_id)
         return image_tag, image_id
+
+    def image_to_run(
+        self, env: ContainerisedRunner, process_runner: ProcessRunner
+    ) -> str:
+        """
+        Make a runner's image ready, and return what to call it when using it.
+
+        That is its ID where it has one, because another build can move a tag to
+        a different image.
+        """
+        image_tag, image_id = self.ensure_image_built(env, process_runner)
+        return image_id or image_tag
 
     def _build_image(self, env: DockerRunner, process_runner: ProcessRunner) -> str:
         """
@@ -134,8 +166,7 @@ class DockerManager:
             f"context='{context_path}' (from '{env.context}')"
         )
 
-        # Generate image tag
-        image_tag = f"tt-env-{env.name}"
+        image_tag = self._image_tag(env)
 
         # Build the image
         try:
@@ -158,6 +189,7 @@ class DockerManager:
                 docker_build_cmd,
                 check=True,
                 capture_output=False,  # Show build output to user
+                env=_build_environment(),
             )
         except subprocess.CalledProcessError as e:
             raise DockerError(
@@ -170,6 +202,11 @@ class DockerManager:
             )
 
         return image_tag
+
+    def _image_tag(self, env: DockerRunner) -> str:
+        # Tags are shared by the whole machine, so a tag made from the runner's
+        # name alone would let projects overwrite each other's images
+        return f"tt-env-{env.name}-{project_tag_suffix(self._project_root)}"
 
     @staticmethod
     def _check_image_name(env: DockerImageRunner) -> None:
@@ -206,8 +243,7 @@ class DockerManager:
         Raises:
         DockerError: If docker run fails
         """
-        # Ensure image is built (returns tag and ID)
-        image_tag, image_id = self.ensure_image_built(env, process_runner)
+        image = self.image_to_run(env, process_runner)
 
         # Script extension comes verbatim from the interpreter (empty = none).
         script_ext = interpreter.ext
@@ -239,8 +275,7 @@ class DockerManager:
                 if container_working_dir:
                     docker_cmd.extend(["-w", container_working_dir])
 
-                # Add image tag
-                docker_cmd.append(image_tag)
+                docker_cmd.append(image)
 
                 # Execute the script with the interpreter's invocation, used verbatim.
                 docker_cmd.extend(interpreter.invocation + [container_script_path])
@@ -327,11 +362,11 @@ class DockerManager:
             ContainerCommandNotFound: If the image does not have the command.
             DockerError: If the docker command fails in any other way.
         """
-        image_tag, _ = self.ensure_image_built(env, process_runner)
+        image = self.image_to_run(env, process_runner)
         docker_cmd = (
             ["docker", "run", "--rm"]
             + self._base_run_flags(env)
-            + [image_tag]
+            + [image]
             + list(argv)
         )
         try:
@@ -436,7 +471,7 @@ class DockerManager:
         Get the full image ID for a given tag.
 
         Args:
-        image_tag: Docker image tag (e.g., "tt-env-builder")
+        image_tag: Docker image tag (e.g., "tt-env-builder-3f9a1c2b")
 
         Returns:
         Full image ID (e.g., "sha256:abc123def456...")
@@ -450,7 +485,7 @@ class DockerManager:
             raise DockerError(f"Failed to inspect image {image_tag}: {e.stderr}")
 
     @staticmethod
-    def image_content_fingerprint(image_tag: str, platform_name: str = "") -> str:
+    def image_content_fingerprint(image: str, platform_name: str = "") -> str:
         """
         Return a content fingerprint for a built image.
 
@@ -462,7 +497,7 @@ class DockerManager:
         regenerates on every rebuild even when nothing changed.
 
         Args:
-            image_tag: Docker image tag (e.g. "tt-env-builder")
+            image: Image ID or name
 
         Returns:
             A stable fingerprint string for the image's content.
@@ -472,11 +507,11 @@ class DockerManager:
         """
         try:
             return _run_docker_inspect(
-                image_tag, "{{json .RootFS.Layers}}", platform_name
+                image, "{{json .RootFS.Layers}}", platform_name
             )
         except subprocess.CalledProcessError as e:
             raise DockerError(
-                f"Failed to fingerprint image {image_tag}: {e.stderr}"
+                f"Failed to fingerprint image {image}: {e.stderr}"
             )
 
 
@@ -519,7 +554,7 @@ def _run_docker_inspect(
     Run 'docker image inspect' and return the stripped output of a template.
 
     Args:
-    image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
+    image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder-3f9a1c2b")
     template: Go template for what to report
     platform_name: Which of a multi-platform image's variants to report on
 

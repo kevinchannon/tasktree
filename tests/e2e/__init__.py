@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
-from helpers.docker import is_docker_available
+from helpers.docker import built_projects, is_docker_available
 
 
 def run_tasktree_cli(
@@ -30,6 +30,8 @@ def run_tasktree_cli(
         CompletedProcess with returncode, stdout, stderr
     """
     cmd = [sys.executable, "-m", "tasktree.cli"] + args
+
+    built_projects.add(cwd)
 
     # Merge environment variables
     exec_env = {**os.environ, "NO_COLOR": "1"}

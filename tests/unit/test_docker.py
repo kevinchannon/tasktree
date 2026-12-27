@@ -99,7 +99,7 @@ class TestDockerManager(unittest.TestCase):
         tag1, image_id1 = self.manager.ensure_image_built(
             env, make_process_runner(TaskOutputTypes.ALL, logger_stub)
         )
-        self.assertEqual(tag1, "tt-env-builder")
+        self.assertRegex(tag1, r"^tt-env-builder-[0-9a-f]{8}$")
         self.assertEqual(image_id1, "sha256:abc123def456")
         # Should have called docker --version, docker build, and docker inspect
         self.assertEqual(mock_run.call_count, 3)
@@ -108,7 +108,7 @@ class TestDockerManager(unittest.TestCase):
         tag2, image_id2 = self.manager.ensure_image_built(
             env, make_process_runner(TaskOutputTypes.ALL, logger_stub)
         )
-        self.assertEqual(tag2, "tt-env-builder")
+        self.assertEqual(tag2, tag1)
         self.assertEqual(image_id2, "sha256:abc123def456")
         self.assertEqual(mock_run.call_count, 3)  # No additional calls
 
@@ -142,8 +142,26 @@ class TestDockerManager(unittest.TestCase):
         self.assertEqual(build_call_args[0], "docker")
         self.assertEqual(build_call_args[1], "build")
         self.assertEqual(build_call_args[2], "-t")
-        self.assertEqual(build_call_args[3], "tt-env-builder")
+        self.assertRegex(build_call_args[3], r"^tt-env-builder-[0-9a-f]{8}$")
         self.assertEqual(build_call_args[4], "-f")
+
+    @patch("tasktree.docker.subprocess.run")
+    def test_build_turns_off_what_would_change_the_id(self, mock_run):
+        """
+        Test that the build's environment is ours, plus the setting that keeps an
+        unchanged image's ID the same.
+        """
+        env = DockerRunner(name="builder", dockerfile="./Dockerfile", context=".")
+        mock_run.return_value = Mock(stdout="sha256:abc123def456\n")
+
+        with patch.dict("os.environ", {"DOCKER_HOST": "tcp://elsewhere"}):
+            self.manager.ensure_image_built(
+                env, make_process_runner(TaskOutputTypes.ALL, logger_stub)
+            )
+
+        build_env = mock_run.call_args_list[1].kwargs["env"]
+        self.assertEqual(build_env["BUILDX_NO_DEFAULT_ATTESTATIONS"], "1")
+        self.assertEqual(build_env["DOCKER_HOST"], "tcp://elsewhere")
 
     @patch("tasktree.docker.subprocess.run")
     def test_build_command_with_build_args(self, mock_run):
@@ -220,6 +238,24 @@ class TestDockerManager(unittest.TestCase):
         # Verify NO extra flags are included (just the base structure)
         self.assertNotIn("--no-cache", build_call_args)
         self.assertNotIn("-q", build_call_args)
+
+    def test_image_tag_is_the_same_for_the_same_project(self):
+        """
+        Test that a project keeps its tag, so rebuilds replace its own image.
+        """
+        env = DockerRunner(name="builder", dockerfile="./Dockerfile", context=".")
+        same_project = DockerManager(self.project_root / "sub" / "..", logger_stub)
+
+        self.assertEqual(self.manager._image_tag(env), same_project._image_tag(env))
+
+    def test_image_tag_differs_between_projects(self):
+        """
+        Test that projects whose runners share a name do not share a tag.
+        """
+        env = DockerRunner(name="builder", dockerfile="./Dockerfile", context=".")
+        other_project = DockerManager(Path("/fake/other"), logger_stub)
+
+        self.assertNotEqual(self.manager._image_tag(env), other_project._image_tag(env))
 
     def test_resolve_volume_mount_relative(self):
         """
@@ -449,9 +485,10 @@ class TestDockerManager(unittest.TestCase):
 
         docker_cmd = mock_run.call_args[0][0]
         self.assertEqual(docker_cmd[:3], ["docker", "run", "--rm"])
-        self.assertIn("tt-env-builder", docker_cmd)
-        # The argv is appended after the image tag.
-        image_index = docker_cmd.index("tt-env-builder")
+        # By ID, as another build can move the tag to a different image
+        self.assertNotIn("tt-env-builder", docker_cmd)
+        # The argv is appended after the image.
+        image_index = docker_cmd.index("sha256:abc")
         self.assertEqual(
             docker_cmd[image_index + 1:],
             ["sh", "-c", "the-script", "sh", "/base", "*.txt"],
@@ -746,9 +783,9 @@ class TestDockerManager(unittest.TestCase):
         self.assertIn("--cpus=1", run_call_args)
         self.assertIn("--network=host", run_call_args)
 
-        # Verify run args appear before the image tag
+        # Verify run args appear before the image
         # Command structure: docker run --rm [run_args] [volumes] [ports] [env] [image] [shell] -c [cmd]
-        image_index = run_call_args.index("tt-env-builder")
+        image_index = run_call_args.index("sha256:abc123def456")
         memory_index = run_call_args.index("--memory=512m")
         cpus_index = run_call_args.index("--cpus=1")
         network_index = run_call_args.index("--network=host")
@@ -800,7 +837,7 @@ class TestDockerManager(unittest.TestCase):
         # Basic command structure should be present
         self.assertEqual(run_call_args[0], "docker")
         self.assertEqual(run_call_args[1], "run")
-        self.assertIn("tt-env-builder", run_call_args)
+        self.assertIn("sha256:abc123def456", run_call_args)
 
     @patch("tasktree.docker.subprocess.run")
     @patch("tasktree.docker.platform.system")
