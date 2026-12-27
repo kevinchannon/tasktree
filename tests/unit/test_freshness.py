@@ -1,5 +1,7 @@
 """Unit tests for the filesystem freshness probe abstraction."""
 
+import platform
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -162,6 +164,22 @@ class TestRunnerProbe(unittest.TestCase):
         result = RunnerProbe("/work", fake_run).stat_patterns(["a.txt"])
 
         self.assertEqual(result["a.txt"], {"a.txt": 1002.0})
+
+    @unittest.skipIf(platform.system() == "Windows", "needs a POSIX sh")
+    def test_script_succeeds_when_the_last_pattern_matches_nothing(self):
+        """A failing script would be reported as a failure of the user's task."""
+        with TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "a.txt").write_text("a")
+
+            def run_locally(argv):
+                return subprocess.run(
+                    argv, check=True, stdout=subprocess.PIPE, text=True
+                ).stdout
+
+            for patterns in (["absent/*"], ["a.txt", "absent/*"]):
+                with self.subTest(patterns=patterns):
+                    result = RunnerProbe(tmpdir, run_locally).stat_patterns(patterns)
+                    self.assertEqual(result["absent/*"], {})
 
 
 if __name__ == "__main__":

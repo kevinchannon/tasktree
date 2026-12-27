@@ -108,12 +108,16 @@ class RunnerProbe(FreshnessProbe):
     # Reads "$1" as the base dir, then treats the remaining args as glob patterns.
     # Unmatched globs stay literal in sh, and the "-f" test then skips them, so a
     # pattern with no matches simply produces no output.
+    # An "if", not "[ -f ] &&": the script exits with the status of its last
+    # command, and a file that is not there must not count as a failure.
     _SCRIPT = (
         'cd "$1" 2>/dev/null || exit 0\n'
         "shift\n"
         'for pat in "$@"; do\n'
         "  for f in $pat; do\n"
-        '    [ -f "$f" ] && printf \'%s\\t%s\\t%s\\n\' "$pat" "$f" "$(stat -c %Y "$f")"\n'
+        '    if [ -f "$f" ]; then\n'
+        '      printf \'%s\\t%s\\t%s\\n\' "$pat" "$f" "$(stat -c %Y "$f")"\n'
+        "    fi\n"
         "  done\n"
         "done\n"
     )
