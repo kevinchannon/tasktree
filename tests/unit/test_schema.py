@@ -99,6 +99,57 @@ class TestRunnerSchema(unittest.TestCase):
             _validate(_runner_recipe({"type": "virtualised"}))
 
 
+class TestImageRunnerSchema(unittest.TestCase):
+    """
+    Tests for a containerised runner that names an image instead of a Dockerfile.
+    """
+
+    DOCKER = {"type": "containerised", "engine": "docker"}
+
+    def _assert_invalid(self, runner: dict) -> None:
+        with self.assertRaises(jsonschema.ValidationError):
+            _validate(_runner_recipe(runner))
+
+    def test_image_runner_valid(self):
+        _validate(_runner_recipe({**self.DOCKER, "image": "python:3.12-slim"}))
+
+    def test_image_with_run_args_valid(self):
+        _validate(
+            _runner_recipe({**self.DOCKER, "image": "a", "args": {"run": ["--init"]}})
+        )
+
+    def test_dockerfile_with_build_args_valid(self):
+        _validate(
+            _runner_recipe(
+                {**self.DOCKER, "dockerfile": "D", "args": {"build": ["--no-cache"]}}
+            )
+        )
+
+    def test_empty_image_invalid(self):
+        self._assert_invalid({**self.DOCKER, "image": ""})
+
+    def test_neither_image_nor_dockerfile_invalid(self):
+        self._assert_invalid(self.DOCKER)
+
+    def test_both_image_and_dockerfile_invalid(self):
+        self._assert_invalid({**self.DOCKER, "image": "a", "dockerfile": "D"})
+
+    def test_image_without_engine_invalid(self):
+        self._assert_invalid({"type": "containerised", "image": "a"})
+
+    def test_image_with_context_invalid(self):
+        self._assert_invalid({**self.DOCKER, "image": "a", "context": "."})
+
+    def test_image_with_build_args_invalid(self):
+        self._assert_invalid({**self.DOCKER, "image": "a", "args": {"build": ["x"]}})
+
+    def test_image_on_host_runner_invalid(self):
+        self._assert_invalid({"image": "a"})
+
+    def test_image_on_nix_runner_invalid(self):
+        self._assert_invalid({"type": "nix", "flake": ".", "image": "a"})
+
+
 class TestVariableSchema(unittest.TestCase):
     """
     Tests for the variables section: the scalar forms tt accepts as a

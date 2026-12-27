@@ -293,13 +293,17 @@ def _wrong_kind_reason(error: "ValidationError") -> str:
     """
     Reword "should not be valid under {'required': [...]}".
 
-    The schema uses 'not: {required: [...]}' only to keep a runner kind's
-    fields off the other kinds, so the failure always means the author put a
-    field on a runner whose 'type' doesn't have it.
+    The schema uses 'not: {required: [...]}' to keep fields off runners that
+    have no use for them. Usually the runner's 'type' is what rules the field
+    out; where it is something else, the schema says so in a 'description'
+    beside the 'not'.
     """
     negated = error.validator_value if isinstance(error.validator_value, dict) else {}
     forbidden = negated.get("required", [])
     named = ", ".join(f"'{key}'" for key in forbidden)
+    reason = error.schema.get("description") if isinstance(error.schema, dict) else None
+    if reason:
+        return f"{named} is not valid here. {reason}"
     return (
         f"{named} is not valid for this runner's type. Set 'type' (and "
         f"'engine' for containerised runners) to a kind that supports it."
