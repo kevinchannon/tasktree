@@ -171,6 +171,32 @@ class _FakeDocker:
         return [cmd for cmd in self.commands if cmd[1] == verb]
 
 
+class TestImageRunnerPullPolicy(unittest.TestCase):
+    IMAGE = "python:3.12-slim"
+
+    def test_missing_is_the_default(self):
+        self.assertEqual(_image_runner().pull, "missing")
+
+    def test_the_policy_does_not_change_the_hash(self):
+        self.assertEqual(
+            hash_runner_definition(_image_runner()),
+            hash_runner_definition(_image_runner(pull="always")),
+        )
+
+    def test_always_pulls_a_present_image_once_across_runners(self):
+        docker = _FakeDocker(present=[self.IMAGE])
+        manager = DockerManager(Path("/project"), logger_stub)
+        process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
+        with patch("subprocess.run", docker):
+            for name in ("one", "two"):
+                runner = runner_from_config(
+                    name, {**DOCKER, "image": self.IMAGE, "pull": "always"}
+                )
+                manager.ensure_image_built(runner, process_runner)
+
+        self.assertEqual(docker.ran("pull"), [["docker", "pull", self.IMAGE]])
+
+
 class TestImageRunnerImage(unittest.TestCase):
     IMAGE = "python:3.12-slim"
 

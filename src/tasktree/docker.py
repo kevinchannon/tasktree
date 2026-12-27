@@ -48,6 +48,7 @@ class DockerManager:
         self._built_images: dict[
             str, tuple[str, str]
         ] = {}  # env_name -> (image_tag, image_id) cache
+        self._pulled_images: set[str] = set()  # pulled this invocation
 
     @staticmethod
     def _should_add_user_flag() -> bool:
@@ -91,7 +92,7 @@ class DockerManager:
         self._check_docker_available()
 
         if isinstance(env, DockerImageRunner):
-            image_tag = self._pull_if_missing(env, process_runner)
+            image_tag = self._prepare_named_image(env, process_runner)
         else:
             image_tag = self._build_image(env, process_runner)
 
@@ -153,14 +154,16 @@ class DockerManager:
 
         return image_tag
 
-    def _pull_if_missing(
+    def _prepare_named_image(
         self, env: DockerImageRunner, process_runner: ProcessRunner
     ) -> str:
         """
         Make sure the image a runner names is present, and return that name.
 
-        Only a missing image is pulled, so that a run works offline and can
-        use an image that was built locally and never pushed anywhere.
+        By default only a missing image is pulled, so that a run works offline
+        and can use an image that was built locally and never pushed anywhere.
+        A runner with 'pull: always' pulls it, once however many runners share
+        the image.
         """
         # Checked here because a template can render to anything, and docker
         # would read a leading dash as one of its own options
@@ -169,9 +172,16 @@ class DockerManager:
                 f"Runner '{env.name}': '{env.image}' is not an image name"
             )
 
-        if self._is_image_present(env.image):
-            return env.image
+        if env.pull == "always":
+            if env.image not in self._pulled_images:
+                self._pull_image(env, process_runner)
+        elif not self._is_image_present(env.image):
+            self._pull_image(env, process_runner)
+        return env.image
 
+    def _pull_image(
+        self, env: DockerImageRunner, process_runner: ProcessRunner
+    ) -> None:
         try:
             process_runner.run(
                 ["docker", "pull", env.image], check=True, capture_output=False
@@ -181,7 +191,7 @@ class DockerManager:
                 f"Failed to pull image '{env.image}' for runner '{env.name}': "
                 f"docker pull exited with code {e.returncode}"
             ) from e
-        return env.image
+        self._pulled_images.add(env.image)
 
     @staticmethod
     def _is_image_present(image: str) -> bool:

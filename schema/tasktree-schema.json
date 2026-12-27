@@ -429,6 +429,12 @@
           "pattern": "\\S",
           "description": "Container image to run tasks in, as an alternative to building one from a 'dockerfile' (e.g. 'python:3.12-slim', 'ghcr.io/owner/name:tag' or 'name@sha256:...')"
         },
+        "pull": {
+          "type": "string",
+          "enum": ["missing", "always"],
+          "description": "When to pull an 'image': 'missing' (default) pulls only if it is not present locally, 'always' pulls once every time tt runs it",
+          "default": "missing"
+        },
         "context": {
           "type": "string",
           "description": "Path to Docker build context directory (relative to recipe file). Defaults to the directory of the Dockerfile if not specified."
@@ -483,6 +489,7 @@
               { "not": { "required": ["engine"] } },
               { "not": { "required": ["dockerfile"] } },
               { "not": { "required": ["image"] } },
+              { "not": { "required": ["pull"] } },
               { "not": { "required": ["context"] } },
               { "not": { "required": ["volumes"] } },
               { "not": { "required": ["ports"] } },
@@ -537,6 +544,16 @@
         },
         {
           "if": {
+            "required": ["type", "dockerfile"],
+            "properties": { "type": { "const": "containerised" } }
+          },
+          "then": {
+            "description": "It only applies to a runner that names an 'image', and this one builds from a 'dockerfile'.",
+            "not": { "required": ["pull"] }
+          }
+        },
+        {
+          "if": {
             "required": ["type"],
             "properties": { "type": { "const": "nix" } }
           },
@@ -546,6 +563,7 @@
               { "not": { "required": ["engine"] } },
               { "not": { "required": ["dockerfile"] } },
               { "not": { "required": ["image"] } },
+              { "not": { "required": ["pull"] } },
               { "not": { "required": ["context"] } },
               { "not": { "required": ["volumes"] } },
               { "not": { "required": ["ports"] } },

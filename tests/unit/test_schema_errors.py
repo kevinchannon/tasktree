@@ -117,6 +117,12 @@ class TestImageRunnerMessages(unittest.TestCase):
         self.assertIn("Set 'type'", message)
         self.assertNotIn("uses an 'image'", message)
 
+    def test_pull_with_a_dockerfile_is_blamed_on_the_dockerfile(self):
+        message = self._runner_message(dockerfile="D", pull="always")
+        self.assertIn("'pull' is not valid", message)
+        self.assertIn("'image'", message)
+        self.assertNotIn("Set 'type'", message)
+
     def test_neither_source_names_both_choices(self):
         message = self._runner_message()
         self.assertIn("'dockerfile'", message)

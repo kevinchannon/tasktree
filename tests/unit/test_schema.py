@@ -145,6 +145,27 @@ class TestImageRunnerSchema(unittest.TestCase):
             )
         )
 
+    def test_image_with_either_pull_policy_valid(self):
+        for pull in ("missing", "always"):
+            with self.subTest(pull=pull):
+                _validate(
+                    _runner_recipe({**self.DOCKER, "image": "a", "pull": pull})
+                )
+
+    def test_unknown_or_templated_pull_policy_invalid(self):
+        for pull in ("never", "{{ var.pull }}"):
+            with self.subTest(pull=pull):
+                self._assert_invalid({**self.DOCKER, "image": "a", "pull": pull})
+
+    def test_pull_without_an_image_invalid(self):
+        for runner in (
+            {**self.DOCKER, "dockerfile": "D", "pull": "always"},
+            {"pull": "always"},
+            {"type": "nix", "flake": ".", "pull": "always"},
+        ):
+            with self.subTest(runner=runner):
+                self._assert_invalid(runner)
+
     def test_empty_image_invalid(self):
         self._assert_invalid({**self.DOCKER, "image": ""})
 

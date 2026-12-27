@@ -29,7 +29,7 @@ class TestDockerImageRunner(unittest.TestCase):
         (self.project / "source.txt").write_text("data\n")
         self.out = self.project / "out.txt"
 
-    def _write_recipe(self, image: str) -> None:
+    def _write_recipe(self, image: str, pull: str = "missing") -> None:
         (self.project / "tasktree.yaml").write_text(f"""
 variables:
   image: "{image}"
@@ -39,6 +39,7 @@ runners:
     type: containerised
     engine: docker
     image: "{{{{ var.image }}}}"
+    pull: {pull}
 
 tasks:
   build:
@@ -89,6 +90,11 @@ tasks:
         build("FROM alpine:latest\n")
         self._write_recipe(tag)
         first = self._run_successfully()
+
+        # The image is nowhere but here, so asking to pull it has to fail
+        self._write_recipe(tag, pull="always")
+        self.assertNotEqual(self._run().returncode, 0)
+        self._write_recipe(tag)
 
         build("FROM alpine:latest\nRUN touch /changed\n")
         self.assertGreater(self._run_successfully(), first)
