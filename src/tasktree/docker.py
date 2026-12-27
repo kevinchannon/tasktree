@@ -18,7 +18,7 @@ from tasktree.temp_script import TempScript
 
 if TYPE_CHECKING:
     from tasktree.logging import Logger
-    from tasktree.parser import Runner
+    from tasktree.parser import ContainerisedRunner, DockerRunner, Runner
     from tasktree.process_runner import ProcessRunner
 
 
@@ -64,7 +64,7 @@ class DockerManager:
         return platform.system() != "Windows"
 
     def ensure_image_built(
-        self, env: Runner, process_runner: ProcessRunner
+        self, env: ContainerisedRunner, process_runner: ProcessRunner
     ) -> tuple[str, str]:
         """
         Make a runner's image ready, once per invocation: build it from the
@@ -102,7 +102,7 @@ class DockerManager:
         self._built_images[env.name] = (image_tag, image_id)
         return image_tag, image_id
 
-    def _build_image(self, env: Runner, process_runner: ProcessRunner) -> str:
+    def _build_image(self, env: DockerRunner, process_runner: ProcessRunner) -> str:
         """
         Build the image for a runner that has a Dockerfile, and return its tag.
         """
@@ -162,10 +162,11 @@ class DockerManager:
         Only a missing image is pulled, so that a run works offline and can
         use an image that was built locally and never pushed anywhere.
         """
-        if not env.image.strip():
-            # The schema rejects a blank value, but a template can render to one
+        # Checked here because a template can render to anything, and docker
+        # would read a leading dash as one of its own options
+        if not env.image.strip() or env.image.startswith("-"):
             raise DockerError(
-                f"Runner '{env.name}': 'image' is empty once its templates are filled in"
+                f"Runner '{env.name}': '{env.image}' is not an image name"
             )
 
         if self._is_image_present(env.image):
