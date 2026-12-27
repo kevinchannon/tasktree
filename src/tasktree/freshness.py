@@ -26,6 +26,14 @@ from typing import Callable, Iterator
 from tasktree.globbing import PartialMatch, split_at_first_wildcard
 
 
+class CannotLookUpFiles(Exception):
+    """
+    Raised when the place a task runs in has no means of listing its files.
+
+    The message says what is missing.
+    """
+
+
 class FreshnessProbe(ABC):
     """
     Resolves glob patterns to matching files and their mtimes against some
@@ -148,6 +156,7 @@ def _is_directory(entry: os.DirEntry[str]) -> bool:
 _ANY_DEPTH = 9999
 
 _RECORD_END = "//\n"
+_MISSING = "missing "
 
 # Windows allows 32,767 characters in a command. This leaves room for the script
 # and for docker's own arguments.
@@ -224,11 +233,20 @@ class RunnerProbe(FreshnessProbe):
     # link to a directory: "<search number> <f|d> <mtime> <path>//".
     # A line break can be part of a name, but "//" is never part of a path that
     # find prints, so the two together end a record.
+    # An image that cannot do this has to say so: no files found would look like
+    # nothing having changed.
     # Directories that cannot be read are passed over, as they are on the host, so
     # find's exit status is not of interest.
     # Do not group the two halves of the find with parentheses: BusyBox silently
     # never runs an "-exec ... +" inside them.
     _SCRIPT = r"""
+if [ "$(find -H / -maxdepth 0 -exec stat -L -c ok {} + 2>/dev/null)" != ok ]; then
+  for tool in find stat; do
+    command -v "$tool" >/dev/null || { echo "missing $tool"; exit 0; }
+  done
+  echo "missing a version of find and stat with the options it needs"
+  exit 0
+fi
 cd "$1" 2>/dev/null || exit 0
 shift
 n=0
@@ -293,6 +311,8 @@ exit 0
     ) -> Iterator[tuple[_Search, str, float, str]]:
         arguments = [arg for search in searches for arg in search.as_arguments()]
         output = self._run(["sh", "-c", self._SCRIPT, "sh", self._base_dir, *arguments])
+        if output.startswith(_MISSING):
+            raise CannotLookUpFiles(output.removeprefix(_MISSING).strip())
         for record in output.split(_RECORD_END):
             try:
                 number, kind, mtime, path = record.split(" ", 3)

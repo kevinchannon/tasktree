@@ -17,7 +17,7 @@ from typing import Any, Callable, Container, Iterable
 from tasktree import docker as docker_module
 from tasktree import nix as nix_module
 from tasktree.config import ConfigError
-from tasktree.freshness import FreshnessProbe, HostProbe, RunnerProbe
+from tasktree.freshness import CannotLookUpFiles, FreshnessProbe, HostProbe, RunnerProbe
 from tasktree.globbing import expand_braces
 from tasktree.graph import (
     get_implicit_inputs,
@@ -671,9 +671,18 @@ class Executor:
             )
 
         # Check if inputs have changed
-        changed_files = self._check_inputs_changed(
-            task, cached_state, all_inputs, process_runner
-        )
+        try:
+            changed_files = self._check_inputs_changed(
+                task, cached_state, all_inputs, process_runner
+            )
+        except CannotLookUpFiles as e:
+            self.logger.debug(f"Task '{task.name}' will run: cannot look up its files, for want of {e}")
+            return TaskStatus(
+                task_name=task.name,
+                will_run=True,
+                reason="cannot_look_up_files",
+                last_run=datetime.fromtimestamp(cached_state.last_run),
+            )
         if changed_files:
             files_list = ", ".join(changed_files)
             self.logger.debug(f"Task '{task.name}' will run: inputs changed: {files_list}")
@@ -1145,7 +1154,23 @@ class Executor:
             self.state.load()
 
         # Update state
-        self._update_state(task, args_dict, process_runner)
+        try:
+            self._update_state(task, args_dict, process_runner)
+        except CannotLookUpFiles as e:
+            # With no state recorded the task runs next time, which is always safe
+            self._warn_that_files_cannot_be_looked_up(task, args_dict, e)
+
+    def _warn_that_files_cannot_be_looked_up(
+        self, task: Task, args_dict: dict[str, Any], missing: CannotLookUpFiles
+    ) -> None:
+        if not self._get_all_inputs(task, args_dict):
+            # It runs every time in any case
+            return
+        self.logger.warn(
+            f"[yellow]Warning: task '{task.name}' will run every time. Whether its "
+            f"files have changed cannot be checked, because the image of runner "
+            f"'{self._get_effective_runner_name(task)}' does not have {missing}.[/yellow]"
+        )
 
     def _warn_if_cmd_has_shebang(self, cmd: str, interpreter: Interpreter) -> None:
         """Warn if a shebang in the task cmd field will be ineffective.
@@ -2093,9 +2118,12 @@ class Executor:
             container_dir = self._container_working_dir(task, env, host_working_dir)
 
             def run(argv: list[str]) -> str:
-                return self.docker_manager.capture_in_container(
-                    env, argv, process_runner
-                )
+                try:
+                    return self.docker_manager.capture_in_container(
+                        env, argv, process_runner
+                    )
+                except docker_module.ContainerCommandNotFound as e:
+                    raise CannotLookUpFiles(argv[0]) from e
 
             return RunnerProbe(container_dir or str(host_working_dir), run)
 

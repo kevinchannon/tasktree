@@ -22,12 +22,22 @@ if TYPE_CHECKING:
     from tasktree.process_runner import ProcessRunner
 
 
+# The exit code of 'docker run' when the command is not in the image
+_DOCKER_COMMAND_NOT_FOUND = 127
+
+
 class DockerError(Exception):
     """
     Raised when Docker operations fail.
     """
 
     pass
+
+
+class ContainerCommandNotFound(DockerError):
+    """
+    Raised when an image does not have the command it was asked to run.
+    """
 
 
 def _platform_args(platform_name: str) -> list[str]:
@@ -314,7 +324,8 @@ class DockerManager:
             The command's stdout as a string.
 
         Raises:
-            DockerError: If the docker command fails.
+            ContainerCommandNotFound: If the image does not have the command.
+            DockerError: If the docker command fails in any other way.
         """
         image_tag, _ = self.ensure_image_built(env, process_runner)
         docker_cmd = (
@@ -329,7 +340,12 @@ class DockerManager:
             result = subprocess.run(docker_cmd, check=True, capture_output=True)
             return result.stdout.decode("utf-8", errors="surrogateescape")
         except subprocess.CalledProcessError as e:
-            raise DockerError(
+            error = (
+                ContainerCommandNotFound
+                if e.returncode == _DOCKER_COMMAND_NOT_FOUND
+                else DockerError
+            )
+            raise error(
                 f"Docker freshness probe failed with exit code {e.returncode}: "
                 f"{e.stderr.decode('utf-8', errors='replace')}"
             ) from e

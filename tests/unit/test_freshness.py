@@ -16,7 +16,7 @@ from helpers.globs import (
     create_links,
     create_oddly_named_files,
 )
-from tasktree.freshness import HostProbe, RunnerProbe
+from tasktree.freshness import CannotLookUpFiles, HostProbe, RunnerProbe
 
 
 class TestHostProbe(unittest.TestCase):
@@ -358,6 +358,11 @@ class TestRunnerProbe(unittest.TestCase):
             result["*.txt"], {"a\nb.txt": 1.0, "\n0 f 3 c.txt": 2.0, "d.txt": 4.0}
         )
 
+    def test_an_image_that_cannot_list_files_is_an_error(self):
+        """No files found would look like nothing having changed."""
+        with self.assertRaisesRegex(CannotLookUpFiles, "^find$"):
+            self._look_up(["*.txt"], "missing find\n")
+
     def test_ignores_malformed_records(self):
         result, _ = self._look_up(
             ["*.txt"],
@@ -365,7 +370,13 @@ class TestRunnerProbe(unittest.TestCase):
         )
         self.assertEqual(result["*.txt"], {"a.txt": 1002.0})
 
-    @unittest.skipIf(platform.system() == "Windows", "needs a POSIX sh")
+
+@unittest.skipUnless(platform.system() == "Linux", "needs Linux's stat")
+class TestRunnerProbeScript(unittest.TestCase):
+    """
+    Test the real script, with this machine standing in for the container.
+    """
+
     def test_script_succeeds_when_the_last_pattern_matches_nothing(self):
         """A failing script would be reported as a failure of the user's task."""
         with TemporaryDirectory() as tmpdir:
@@ -375,13 +386,6 @@ class TestRunnerProbe(unittest.TestCase):
                 with self.subTest(patterns=patterns):
                     result = RunnerProbe(tmpdir, _run_locally).stat_patterns(patterns)
                     self.assertEqual(result["absent/*"], {})
-
-
-@unittest.skipUnless(platform.system() == "Linux", "needs Linux's stat")
-class TestRunnerProbeScript(unittest.TestCase):
-    """
-    Test the real script, with this machine standing in for the container.
-    """
 
     def test_every_kind_of_pattern(self):
         with TemporaryDirectory() as tmpdir:

@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from helpers.logging import logger_stub
 from tasktree.docker import (
+    ContainerCommandNotFound,
     DockerError,
     DockerManager,
     resolve_container_working_dir,
@@ -401,7 +402,17 @@ class TestDockerManager(unittest.TestCase):
             125, ["docker"], stderr=b"no space left"
         )
 
-        with self.assertRaisesRegex(DockerError, "exit code 125: no space left"):
+        with self.assertRaisesRegex(DockerError, "exit code 125: no space left") as e:
+            self.manager.capture_in_container(env, ["sh"], Mock())
+        self.assertNotIsInstance(e.exception, ContainerCommandNotFound)
+
+    @patch("tasktree.docker.subprocess.run")
+    def test_capture_in_container_tells_a_missing_command_apart(self, mock_run):
+        env = DockerRunner(name="builder", dockerfile="./Dockerfile", context=".")
+        self.manager.ensure_image_built = Mock(return_value=("tt-env-builder", ""))
+        mock_run.side_effect = subprocess.CalledProcessError(127, ["docker"], stderr=b"")
+
+        with self.assertRaises(ContainerCommandNotFound):
             self.manager.capture_in_container(env, ["sh"], Mock())
 
     @patch("tasktree.docker.subprocess.run")
