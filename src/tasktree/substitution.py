@@ -92,26 +92,20 @@ def substitute_variables(
         return PLACEHOLDER_PATTERN.sub(replace_match, text)
 
 
-def substitute_arguments(
-    text: str, args: dict[str, Any], exported_args: set[str] | None = None
-) -> str:
+def substitute_arguments(text: str, args: dict[str, Any]) -> str:
     """
     Substitute {{ arg.name }} placeholders with argument values.
 
     Args:
     text: Text containing {{ arg.name }} placeholders
     args: Dictionary mapping argument names to their values
-    exported_args: Set of argument names that are exported (not available for substitution)
 
     Returns:
     Text with all {{ arg.name }} placeholders replaced
 
     Raises:
-    ValueError: If a referenced argument is not provided or is exported
+    ValueError: If a referenced argument is not provided
     """
-    # Use empty set if None for cleaner handling
-    exported_args = exported_args or set()
-
     def replace_match(match: re.Match) -> str:
         prefix = match.group(1)
         name = match.group(2)
@@ -119,15 +113,6 @@ def substitute_arguments(
         # Only substitute arg: placeholders
         if prefix != "arg":
             return match.group(0)  # Return unchanged
-
-        # Check if argument is exported (not available for substitution)
-        if name in exported_args:
-            raise ValueError(
-                f"Argument '{name}' is exported (defined as ${name}) and cannot be used in template substitution\n"
-                f"Template: {{{{ arg.{name} }}}}\n\n"
-                f"Exported arguments are available as environment variables:\n"
-                f"  cmd: ... ${name} ..."
-            )
 
         if name not in args:
             raise ValueError(
@@ -222,78 +207,6 @@ def substitute_builtin_variables(text: str, builtin_vars: dict[str, str]) -> str
         return builtin_vars[name]
 
     return PLACEHOLDER_PATTERN.sub(replace_match, text)
-
-
-def substitute_dependency_args(
-    template_value: str,
-    parent_task_name: str,
-    parent_args: dict[str, Any],
-    exported_args: set[str] | None = None,
-) -> str:
-    """
-    Substitute {{ arg.* }} templates in dependency argument values.
-
-    This function substitutes parent task's arguments into dependency argument
-    templates. Only {{ arg.* }} placeholders are allowed in dependency arguments.
-
-    Args:
-    template_value: String that may contain {{ arg.* }} placeholders
-    parent_task_name: Name of parent task (for error messages)
-    parent_args: Parent task's argument values
-    exported_args: Set of parent's exported argument names
-
-    Returns:
-    String with {{ arg.* }} placeholders substituted
-
-    Raises:
-    ValueError: If template references undefined arg, uses exported arg,
-    or contains non-arg placeholders ({{ var.* }}, {{ env.* }}, {{ tt.* }})
-
-    Example:
-    >>> substitute_dependency_args("{{ arg.mode }}", "build", {"mode": "debug"})
-    'debug'
-    """
-    # Check for disallowed placeholder types in dependency args
-    # Only {{ arg.* }} is allowed, not {{ var.* }}, {{ env.* }}, or {{ tt.* }}
-    for match in PLACEHOLDER_PATTERN.finditer(template_value):
-        prefix = match.group(1)
-        name = match.group(2)
-
-        if prefix == "var":
-            raise ValueError(
-                f"Task '{parent_task_name}': dependency argument contains {{{{ var.{name} }}}}\n"
-                f"Template: {template_value}\n\n"
-                f"Variables ({{{{ var.* }}}}) are not allowed in dependency arguments.\n"
-                f"A dependency argument passes a value down from the calling task, so only\n"
-                f"that task's arguments are in scope here. Use the variable directly in the\n"
-                f"dependency's own definition instead.\n"
-                f"In dependency arguments, only {{{{ arg.* }}}} templates are supported."
-            )
-        elif prefix == "env":
-            raise ValueError(
-                f"Task '{parent_task_name}': dependency argument contains {{{{ env.{name} }}}}\n"
-                f"Template: {template_value}\n\n"
-                f"Environment variables ({{{{ env.* }}}}) are not allowed in dependency arguments.\n"
-                f"In dependency arguments, only {{{{ arg.* }}}} templates are supported."
-            )
-        elif prefix == "tt":
-            raise ValueError(
-                f"Task '{parent_task_name}': dependency argument contains {{{{ tt.{name} }}}}\n"
-                f"Template: {template_value}\n\n"
-                f"Built-in variables ({{{{ tt.* }}}}) are not allowed in dependency arguments.\n"
-                f"In dependency arguments, only {{{{ arg.* }}}} templates are supported."
-            )
-
-    # Substitute {{ arg.* }} using parent's arguments
-    try:
-        return substitute_arguments(template_value, parent_args, exported_args)
-    except ValueError as e:
-        # Re-raise with more context
-        raise ValueError(
-            f"Task '{parent_task_name}': error in dependency argument substitution\n"
-            f"Template: {template_value}\n"
-            f"Error: {str(e)}"
-        ) from e
 
 
 def substitute_all(text: str, variables: dict[str, str], args: dict[str, Any]) -> str:
