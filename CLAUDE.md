@@ -25,6 +25,9 @@ Tickets and features should be iteratively broken down until they can be impleme
 
 When prompting the user to move to the next stage, estimate the size of the work and indicate whether you think there is sufficient usage to implement the next stage, or not. ("estimated required tokens: X, remaining usage in this session: Y tokens")
 
+#### Track each step as a sub-issue
+When the plan for a GitHub issue is confirmed and work is ready to start, give each step of the plan its own sub-issue on the main issue, so that progress is easy to follow.
+
 #### Local Claude Code work 
 When working locally on a user's machine, Claude Code should NEVER make commits - only stop and ask the user to review and commit, before carrying on with the next incremental change.
 
