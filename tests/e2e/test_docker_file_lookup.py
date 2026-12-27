@@ -43,8 +43,14 @@ class TestDockerFileLookup(unittest.TestCase):
             f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
 
-    def test_task_succeeds_when_an_input_pattern_matches_nothing(self):
+    def test_task_is_up_to_date_when_an_input_pattern_matches_nothing(self):
         self._build()
+        output = self.project_root / "out" / "result.txt"
+        first_built = output.stat().st_mtime_ns
+
+        self._build()
+
+        self.assertEqual(output.stat().st_mtime_ns, first_built, "the task re-ran")
 
     def test_task_reruns_when_its_output_is_deleted(self):
         (self.project_root / "optional").mkdir()

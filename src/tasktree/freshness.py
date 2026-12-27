@@ -15,9 +15,12 @@ disagree with reality and cause a stale task to be skipped.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterator
+
+from tasktree.globbing import PartialMatch, split_at_first_wildcard
 
 
 class FreshnessProbe(ABC):
@@ -60,30 +63,54 @@ class HostProbe(FreshnessProbe):
         result: dict[str, dict[str, float]] = {}
         for pattern in patterns:
             matches: dict[str, float] = {}
-            for match in self._glob(pattern):
-                if match.is_file():
-                    matches[self._key(match)] = match.stat().st_mtime
+            for match in self._files_matching(pattern):
+                matches[self._key(match)] = match.stat().st_mtime
             result[pattern] = matches
         return result
 
-    def _glob(self, pattern: str) -> Iterable[Path]:
-        path = Path(pattern)
-        if not path.is_absolute():
-            return self._base_dir.glob(pattern)
-
-        # pathlib refuses an absolute pattern. Search from its literal prefix
-        # and no higher: listing the parents would miss a Windows short name
-        # and needs permission to read each of them.
-        parts = path.parts
-        wild = next((i for i, part in enumerate(parts) if set("*?[") & set(part)), None)
-        if wild is None:
-            return [path]
-        return Path(*parts[:wild]).glob(Path(*parts[wild:]).as_posix())
+    def _files_matching(self, pattern: str) -> Iterator[Path]:
+        # The part with no wildcards is opened, not searched for: listing its
+        # parents would miss a Windows short name and needs permission to read
+        # each of them.
+        literal, wild = split_at_first_wildcard(pattern)
+        start = self._base_dir / literal
+        if wild:
+            yield from _files_below(start, PartialMatch.start(wild))
+        elif os.path.isfile(start):
+            yield start
 
     def _key(self, match: Path) -> str:
         if match.is_relative_to(self._base_dir):
             match = match.relative_to(self._base_dir)
         return match.as_posix()
+
+
+def _files_below(directory: Path, so_far: PartialMatch) -> Iterator[Path]:
+    """The files that complete a match, reading only directories that could hold one."""
+    for entry in _entries(directory):
+        here = so_far.enter(entry.name)
+        if _is_directory(entry):
+            below = so_far.enter_link(entry.name) if entry.is_symlink() else here
+            if below.can_continue:
+                yield from _files_below(Path(entry.path), below)
+        elif here.is_complete and os.path.isfile(entry.path):
+            yield Path(entry.path)
+
+
+def _entries(directory: Path) -> list[os.DirEntry[str]]:
+    try:
+        with os.scandir(directory) as entries:
+            return list(entries)
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return []
+
+
+def _is_directory(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:
+        # A link that leads back to itself
+        return False
 
 
 class RunnerProbe(FreshnessProbe):

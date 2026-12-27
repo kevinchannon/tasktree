@@ -84,7 +84,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/template_spans.py`** (~190 lines): Which spans of a template Jinja will evaluate, so the rewrites below leave string literals and `{% raw %}` blocks as the author wrote them
 - **`src/tasktree/template_refs.py`** (~170 lines): The generic reference walker — which `{{ prefix.name }}` references a subtree makes — shared by pruning, hashing and the runner restriction so they cannot disagree
 - **`src/tasktree/freshness.py`** (~130 lines): Filesystem probing for input and output patterns, on the host or inside a container
-- **`src/tasktree/globbing.py`** (~100 lines): What a glob pattern means — pure matching of a path against a pattern, with no filesystem access. Not yet used by `freshness.py`
+- **`src/tasktree/globbing.py`** (~140 lines): What a glob pattern means — pure matching of a path against a pattern, with no filesystem access. `freshness.py` uses it to look files up on the host
 - **`src/tasktree/logging.py`** (~100 lines): Logger interface and levels
 - **`src/tasktree/console_logger.py`** (~60 lines): The Rich-backed logger the CLI uses
 - **`src/tasktree/__init__.py`** (~50 lines): Package exports

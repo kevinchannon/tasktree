@@ -1,11 +1,14 @@
 """Unit tests for the filesystem freshness probe abstraction."""
 
+import os
 import platform
 import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from helpers.globs import CASES, create_files
 from tasktree.freshness import HostProbe, RunnerProbe
 
 
@@ -98,6 +101,124 @@ class TestHostProbe(unittest.TestCase):
             base = Path(tmpdir) / "does-not-exist"
             result = HostProbe(base).stat_patterns(["*.txt"])
             self.assertEqual(result, {"*.txt": {}})
+
+    def test_every_kind_of_pattern(self):
+        with TemporaryDirectory() as tmpdir:
+            create_files(Path(tmpdir))
+            for pattern, expected in CASES:
+                with self.subTest(pattern=pattern):
+                    result = HostProbe(Path(tmpdir)).stat_patterns([pattern])
+                    self.assertEqual(sorted(result[pattern]), expected)
+
+    def test_absolute_recursive_pattern(self):
+        with TemporaryDirectory() as tmpdir, TemporaryDirectory() as elsewhere:
+            target = Path(elsewhere) / "build" / "x" / "lib.so"
+            target.parent.mkdir(parents=True)
+            target.write_text("so")
+            pattern = f"{Path(elsewhere).as_posix()}/build/**/*.so"
+
+            result = HostProbe(Path(tmpdir)).stat_patterns([pattern])
+
+            self.assertEqual(list(result[pattern]), [target.as_posix()])
+
+    def test_pattern_above_the_base_dir(self):
+        with TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir) / "project"
+            base.mkdir()
+            (Path(tmpdir) / "shared").mkdir()
+            (Path(tmpdir) / "shared" / "a.h").write_text("h")
+
+            result = HostProbe(base).stat_patterns(["../shared/*.h"])
+
+            self.assertEqual(list(result["../shared/*.h"]), ["../shared/a.h"])
+
+    @unittest.skipUnless(platform.system() == "Windows", "native Windows separators")
+    def test_native_windows_pattern(self):
+        with TemporaryDirectory() as tmpdir:
+            create_files(Path(tmpdir))
+            absolute = f"{tmpdir}\\foo\\**\\d*.bar"
+
+            result = HostProbe(Path(tmpdir)).stat_patterns(
+                ["foo\\**\\d*.bar", absolute]
+            )
+
+            for matches in result.values():
+                self.assertEqual(list(matches), ["foo/one/two/deep.bar"])
+
+    def test_only_double_star_stops_at_a_linked_directory(self):
+        with TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            (base / "real" / "src" / "deep").mkdir(parents=True)
+            (base / "real" / "src" / "deep" / "a.ts").write_text("a")
+            (base / "packages").mkdir()
+            _link_or_skip(self, base / "packages" / "one", base / "real")
+            found = ["packages/one/src/deep/a.ts"]
+
+            for pattern, expected in [
+                ("packages/one/**/*.ts", found),
+                ("packages/*/src/**/*.ts", found),
+                ("packages/**/one/src/*/*.ts", found),
+                ("packages/**/*.ts", []),
+                ("packages/**", []),
+            ]:
+                with self.subTest(pattern=pattern):
+                    result = HostProbe(base).stat_patterns([pattern])
+                    self.assertEqual(list(result[pattern]), expected)
+
+    def test_links_that_lead_nowhere_or_in_a_circle(self):
+        with TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            (base / "a.c").write_text("a")
+            _link_or_skip(self, base / "dangling.c", base / "absent")
+            _link_or_skip(self, base / "self.c", base / "self.c")
+            _link_or_skip(self, base / "loop", base)
+
+            for pattern in ("*.c", "**/*.c"):
+                with self.subTest(pattern=pattern):
+                    result = HostProbe(base).stat_patterns([pattern])
+                    self.assertEqual(list(result[pattern]), ["a.c"])
+
+    @unittest.skipIf(
+        platform.system() == "Windows" or getattr(os, "geteuid", lambda: 1)() == 0,
+        "needs a directory that its owner cannot read",
+    )
+    def test_unreadable_directory_is_passed_over(self):
+        with TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            create_files(base)
+            locked = base / "foo" / "one"
+            locked.chmod(0)
+            try:
+                result = HostProbe(base).stat_patterns(
+                    ["foo/**/*.bar", "foo/one/mid.bar"]
+                )
+            finally:
+                locked.chmod(0o755)
+
+            self.assertEqual(
+                sorted(result["foo/**/*.bar"]), ["foo/.hidden/h.bar", "foo/top.bar"]
+            )
+            self.assertEqual(result["foo/one/mid.bar"], {})
+
+    def test_directories_that_cannot_match_are_not_read(self):
+        with TemporaryDirectory() as tmpdir:
+            create_files(Path(tmpdir))
+            with patch("tasktree.freshness.os.scandir", wraps=os.scandir) as scandir:
+                HostProbe(Path(tmpdir)).stat_patterns(["*/one/*.bar"])
+
+            read = {
+                Path(call.args[0]).relative_to(tmpdir).as_posix()
+                for call in scandir.call_args_list
+            }
+            self.assertEqual(read, {".", "foo", "foo/one", "my dir"})
+
+
+def _link_or_skip(test: unittest.TestCase, link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as e:
+        # Windows allows links only to administrators and in developer mode
+        test.skipTest(f"cannot create a symbolic link: {e}")
 
 
 class TestRunnerProbe(unittest.TestCase):
