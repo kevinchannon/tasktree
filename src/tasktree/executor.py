@@ -670,10 +670,9 @@ class Executor:
                 last_run=datetime.fromtimestamp(cached_state.last_run),
             )
 
-        # Check if inputs have changed
         try:
-            changed_files = self._check_inputs_changed(
-                task, cached_state, all_inputs, process_runner
+            stale = self._check_files(
+                task, args_dict, cached_state, all_inputs, process_runner
             )
         except CannotLookUpFiles as e:
             self.logger.debug(f"Task '{task.name}' will run: cannot look up its files, for want of {e}")
@@ -683,6 +682,48 @@ class Executor:
                 reason="cannot_look_up_files",
                 last_run=datetime.fromtimestamp(cached_state.last_run),
             )
+        if stale:
+            return stale
+
+        # Inputs/outputs are fresh. For a containerised task, the probe above will
+        # have (cache-aware) built the image; if its content fingerprint differs
+        # from the stored one, the environment changed and the task must re-run.
+        if self._image_fingerprint_changed(task, cached_state, process_runner):
+            self.logger.debug(f"Task '{task.name}' will run: container image changed")
+            return TaskStatus(
+                task_name=task.name,
+                will_run=True,
+                reason="environment_changed",
+                last_run=datetime.fromtimestamp(cached_state.last_run),
+            )
+
+        # Task is fresh
+        self.logger.debug(f"Task '{task.name}' is up-to-date, skipping")
+        return TaskStatus(
+            task_name=task.name,
+            will_run=False,
+            reason="fresh",
+            last_run=datetime.fromtimestamp(cached_state.last_run),
+        )
+
+    def _check_files(
+        self,
+        task: Task,
+        args_dict: dict[str, Any],
+        cached_state: TaskState,
+        all_inputs: list[str],
+        process_runner: ProcessRunner,
+    ) -> TaskStatus | None:
+        """
+        Why the task's input or output files mean it has to run, or None if they
+        do not.
+
+        Raises:
+            CannotLookUpFiles: If the task's runner has no means of listing files.
+        """
+        changed_files = self._check_inputs_changed(
+            task, cached_state, all_inputs, process_runner
+        )
         if changed_files:
             files_list = ", ".join(changed_files)
             self.logger.debug(f"Task '{task.name}' will run: inputs changed: {files_list}")
@@ -709,26 +750,7 @@ class Executor:
                 last_run=datetime.fromtimestamp(cached_state.last_run),
             )
 
-        # Inputs/outputs are fresh. For a containerised task, the probe above will
-        # have (cache-aware) built the image; if its content fingerprint differs
-        # from the stored one, the environment changed and the task must re-run.
-        if self._image_fingerprint_changed(task, cached_state, process_runner):
-            self.logger.debug(f"Task '{task.name}' will run: container image changed")
-            return TaskStatus(
-                task_name=task.name,
-                will_run=True,
-                reason="environment_changed",
-                last_run=datetime.fromtimestamp(cached_state.last_run),
-            )
-
-        # Task is fresh
-        self.logger.debug(f"Task '{task.name}' is up-to-date, skipping")
-        return TaskStatus(
-            task_name=task.name,
-            will_run=False,
-            reason="fresh",
-            last_run=datetime.fromtimestamp(cached_state.last_run),
-        )
+        return None
 
     @staticmethod
     def _get_task_output_type(
