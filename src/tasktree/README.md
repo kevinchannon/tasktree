@@ -2373,6 +2373,8 @@ tasks:
 
 **Containers.** Files are looked up with the image's own `sh`, `find` and `stat`, which nearly every image has. If one is missing, the task still works but runs every time, with a warning naming what is missing.
 
+On Windows, a containerised task can have too many patterns to look up. They are passed to Docker in one command, which Windows limits to 32,767 characters: enough for a few hundred patterns, counting those inherited from dependencies and each `{a,b}` alternative. Each linked directory that a wildcard matches counts too, as in `node_modules/*/package.json` where the packages are links. If you reach the limit, use fewer, broader patterns, such as `src/**` in place of a list of files, and avoid wildcards that match many links.
+
 ## State Management
 
 ### How State Works
