@@ -335,8 +335,8 @@ Runner (abstract)                    name, interpreter, working_dir, hash_fields
   `DockerRunner` and `DockerImageRunner` instances.
 - **Hashing keys on the runner class.** `hash_runner_definition` (in `hasher.py`)
   combines the class name with each runner's polymorphic `hash_fields()`
-  (`ContainerisedRunner` contributes args/volumes/ports/env_vars; `DockerRunner`
-  adds dockerfile/context). Changing a runner's kind therefore invalidates cached
+  (`ContainerisedRunner` contributes args/volumes/ports/env_vars and a set `platform`; `DockerRunner`
+  adds dockerfile/context, `DockerImageRunner` adds image). Changing a runner's kind therefore invalidates cached
   task results.
 - **Adding a new engine** (e.g. Podman) means adding it to the schema, adding a
   subclass and an `engine` branch in `containerised_runner_from_config`; a new *non-containerised* kind
