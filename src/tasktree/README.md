@@ -654,7 +654,7 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 
 **Registries.** The registry is part of the image name (`ghcr.io/owner/name:tag`, `harbor.example.com/team/name:1.4`). Run `docker login` once for a private one; tt does not handle credentials.
 
-**Pulling and updating.** Pulling is Docker's job: `docker run` fetches an image that is missing and reports any problem with it, so turning task output off hides that too. A tag already on your machine is never updated; run `docker pull <image>` yourself. A new image re-runs the tasks that use it (only a change to its filesystem layers is noticed, not one to settings such as `ENV`).
+**Pulling and updating.** Pulling is Docker's job: `docker run` fetches an image that is missing and reports any problem with it, so turning task output off hides that too. A tag already on your machine is never updated; run `docker pull <image>` yourself. A new image re-runs the tasks that use it.
 
 **Pinning.** To have everyone run exactly the same image, name its digest: `python:3.12-slim@sha256:...`.
 
@@ -665,6 +665,8 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 **Home directory.** An image you did not build usually has no user with your UID, leaving `$HOME` as `/`, which is not writable. Set `env_vars: {HOME: /tmp}` if a tool needs a home directory. See "User mapping and container identity" below.
 
 **Image build and caching.** TaskTree builds each runner's image at most once per invocation, tagged `tt-env-<runner-name>-<hash>`, where the hash identifies the project so that projects do not share images. (Before the hash was added, the tag was `tt-env-<runner-name>`. Images left under those tags, or by a project you have since moved or deleted, can be listed with `docker images 'tt-env-*'` and removed with `docker image rm`.) Layer caching is entirely Docker's — TaskTree does not track image freshness itself beyond that one-build-per-run behaviour, so a Dockerfile or build-arg change takes effect on the next `docker build` the same way it would from the command line.
+
+**When a changed image re-runs tasks.** Any change to a runner's image re-runs the tasks that use it, whether to its files or to settings such as `ENV` or `USER`. TaskTree compares the image's ID, which Docker can also change when it rebuilds without its cache. So clearing the build cache, or passing `--no-cache` in a runner's build `args`, can re-run tasks when nothing else has changed.
 
 **Automatic project-root mount.** Unless a `volumes` entry already covers it, TaskTree automatically mounts the project root into the container at its own resolved path (e.g. `/home/me/project:/home/me/project`), so relative paths in commands, inputs, and outputs behave the same on the host and in the container.
 

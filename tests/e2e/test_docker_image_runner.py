@@ -128,8 +128,15 @@ tasks:
         self._write_recipe(tag)
         first = self._run_successfully()
 
+        self.assertEqual(self._run_successfully(), first, "Task re-ran while fresh")
+
         build("FROM alpine:latest\nRUN touch /changed\n")
-        self.assertGreater(self._run_successfully(), first)
+        second = self._run_successfully()
+        self.assertGreater(second, first)
+
+        # A setting adds nothing to the image's filesystem, but the task sees it
+        build("FROM alpine:latest\nRUN touch /changed\nENV GREETING=hello\n")
+        self.assertGreater(self._run_successfully(), second)
 
     def _write_uname_recipe(self, source: str, platform: str) -> None:
         (self.project / "tasktree.yaml").write_text(f"""

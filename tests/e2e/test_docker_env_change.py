@@ -1,12 +1,13 @@
-"""E2E tests for environment-change detection via the image content fingerprint.
+"""E2E tests for environment-change detection via the image's ID.
 
 A containerised task must re-run when its build environment changes (e.g. a
 Dockerfile edit), even if its declared inputs/outputs are unchanged. Tasktree no
 longer tracks Docker build inputs host-side; instead it compares the built
-image's content fingerprint (RootFS layers) after the freshness probe builds the
-image. These tests exercise that end-to-end against real Docker.
+image's ID after the freshness probe builds the image. These tests exercise that
+end-to-end against real Docker.
 """
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -70,7 +71,7 @@ tasks:
             mtime_1 = out.stat().st_mtime
 
             # Second run — nothing changed: image rebuild is a cache hit with an
-            # identical content fingerprint, inputs unchanged, output present → skip.
+            # identical ID, inputs unchanged, output present → skip.
             result = run_tasktree_cli(["build"], cwd=project_root, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(
@@ -93,6 +94,35 @@ tasks:
                 mtime_1,
                 "Task did not re-run after the Dockerfile (environment) changed",
             )
+
+    def test_a_change_to_the_images_settings_alone_reruns_the_task(self):
+        """
+        An ENV line adds nothing to the image's filesystem, but the task sees it.
+        """
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            out = project_root / "out.txt"
+            written = []
+
+            for greeting in ("one", "one", "two"):
+                self._write_project(
+                    project_root, f"FROM alpine:latest\nENV GREETING={greeting}\n"
+                )
+                recipe = project_root / "tasktree.yaml"
+                recipe.write_text(
+                    recipe.read_text().replace("cat source.txt", 'echo "$GREETING"')
+                )
+                # _write_project rewrites this input, and a newer input would
+                # re-run the task whether or not the image had changed
+                os.utime(project_root / "source.txt", (0, 0))
+
+                result = run_tasktree_cli(["build"], cwd=project_root, timeout=120)
+
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                written.append((out.read_text(), out.stat().st_mtime_ns))
+
+            self.assertEqual(written[1], written[0], "Task re-ran when nothing changed")
+            self.assertEqual(written[2][0], "two\n")
 
 
 if __name__ == "__main__":

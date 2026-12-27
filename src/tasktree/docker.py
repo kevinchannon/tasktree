@@ -133,7 +133,7 @@ class DockerManager:
         # Another tt in this project could move the tag before this lookup, if the
         # Dockerfile changes at that moment. '--iidfile' would avoid that, but with
         # attestations off it can give an ID that 'docker run' does not find.
-        image_id = self._get_image_id(image_tag)
+        image_id = self.image_id(image_tag)
 
         # Cache both tag and ID
         self._built_images[env.name] = (image_tag, image_id)
@@ -466,53 +466,29 @@ class DockerManager:
             )
 
     @staticmethod
-    def _get_image_id(image_tag: str) -> str:
+    def image_id(image: str, platform_name: str = "") -> str:
         """
-        Get the full image ID for a given tag.
+        Return an image's full ID, Docker's own digest of the whole image.
+
+        Tasks re-run when it changes. Comparing chosen parts of an image instead
+        would risk missing one that matters. The cost is that a rebuild without
+        Docker's cache can change the ID, and so re-run tasks, when nothing else
+        has changed.
 
         Args:
-        image_tag: Docker image tag (e.g., "tt-env-builder-3f9a1c2b")
+            image: Image ID, tag or name
+            platform_name: Which of a multi-platform image's variants to use
 
         Returns:
-        Full image ID (e.g., "sha256:abc123def456...")
-
-        Raises:
-        DockerError: If cannot inspect image
-        """
-        try:
-            return _run_docker_inspect(image_tag)
-        except subprocess.CalledProcessError as e:
-            raise DockerError(f"Failed to inspect image {image_tag}: {e.stderr}")
-
-    @staticmethod
-    def image_content_fingerprint(image: str, platform_name: str = "") -> str:
-        """
-        Return a content fingerprint for a built image.
-
-        The fingerprint is the image's RootFS layer digests, which are
-        content-addressed: it is stable across identical rebuilds but changes
-        whenever the image content does (e.g. a Dockerfile edit or a new base
-        image). This is used to detect environment changes that should force a
-        task re-run. We deliberately do NOT use the image Id, which BuildKit
-        regenerates on every rebuild even when nothing changed.
-
-        Args:
-            image: Image ID or name
-
-        Returns:
-            A stable fingerprint string for the image's content.
+            Full image ID (e.g., "sha256:abc123def456...")
 
         Raises:
             DockerError: If the image cannot be inspected.
         """
         try:
-            return _run_docker_inspect(
-                image, "{{json .RootFS.Layers}}", platform_name
-            )
+            return _run_docker_inspect(image, platform_name)
         except subprocess.CalledProcessError as e:
-            raise DockerError(
-                f"Failed to fingerprint image {image}: {e.stderr}"
-            )
+            raise DockerError(f"Failed to inspect image {image}: {e.stderr}")
 
 
 def resolve_container_working_dir(
@@ -547,19 +523,16 @@ def resolve_container_working_dir(
         return f"/{task_working_dir.lstrip('/')}"
 
 
-def _run_docker_inspect(
-    image_name: str, template: str = "{{.Id}}", platform_name: str = ""
-) -> str:
+def _run_docker_inspect(image_name: str, platform_name: str = "") -> str:
     """
-    Run 'docker image inspect' and return the stripped output of a template.
+    Run 'docker image inspect' and return the image's ID.
 
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder-3f9a1c2b")
-    template: Go template for what to report
     platform_name: Which of a multi-platform image's variants to report on
 
     Returns:
-    Stripped output
+    Image ID
 
     Raises:
     subprocess.CalledProcessError: If image not found or inspect fails
@@ -576,7 +549,7 @@ def _run_docker_inspect(
             "inspect",
             *_platform_args(platform_name),
             "--format",
-            template,
+            "{{.Id}}",
             image_name,
         ],
         check=True,
