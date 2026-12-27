@@ -1,8 +1,13 @@
 """E2E tests for looking up a containerised task's inputs and outputs."""
 
+import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from helpers.globs import CASES, LINK_CASES, create_files, create_links
+from tasktree.freshness import RunnerProbe
 
 from . import is_docker_available, run_tasktree_cli
 
@@ -16,7 +21,7 @@ runners:
 tasks:
   build:
     runner: container
-    inputs: [source.txt, "optional/*.txt"]
+    inputs: [source.txt, "optional/*.txt", "src/**/*.txt"]
     outputs: ["out/*.txt"]
     cmd: mkdir -p out && cp source.txt out/result.txt
 """
@@ -62,6 +67,52 @@ class TestDockerFileLookup(unittest.TestCase):
         self._build()
 
         self.assertTrue(output.exists(), "the task did not re-run")
+
+    def test_task_reruns_when_an_input_at_any_depth_changes(self):
+        deep = self.project_root / "src" / "x" / "y" / "deep.txt"
+        deep.parent.mkdir(parents=True)
+        deep.write_text("1")
+        self._build()
+        output = self.project_root / "out" / "result.txt"
+        first_built = output.stat().st_mtime_ns
+        later = deep.stat().st_mtime + 10
+        os.utime(deep, (later, later))
+
+        self._build()
+
+        self.assertNotEqual(output.stat().st_mtime_ns, first_built)
+
+
+@unittest.skipUnless(is_docker_available(), "Docker not available")
+class TestPatternsInAContainer(unittest.TestCase):
+    """
+    Test that patterns mean in a container what they mean on the host.
+    """
+
+    def _check(self, create, cases) -> None:
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir).resolve()
+            create(root)
+
+            def run(argv: list[str]) -> str:
+                mount = f"{root}:{root}"
+                command = ["docker", "run", "--rm", "-v", mount, "alpine:latest"]
+                return subprocess.run(
+                    command + argv, check=True, stdout=subprocess.PIPE, text=True
+                ).stdout
+
+            result = RunnerProbe(str(root), run).stat_patterns(
+                [pattern for pattern, _ in cases]
+            )
+            for pattern, expected in cases:
+                with self.subTest(pattern=pattern):
+                    self.assertEqual(sorted(result[pattern]), expected)
+
+    def test_every_kind_of_pattern(self):
+        self._check(create_files, CASES)
+
+    def test_links(self):
+        self._check(create_links, LINK_CASES)
 
 
 if __name__ == "__main__":

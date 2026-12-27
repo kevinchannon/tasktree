@@ -50,6 +50,22 @@ CASES = [
     ),
     ("absent/**/*.bar", []),
     ("foo/one/../*.bar", ["foo/one/../top.bar"]),
+    ("foo/*/../*.bar", ["foo/top.bar"]),
+]
+
+# As CASES, for the tree that create_links makes. Only "**" stops at a link to a
+# directory: every other part of a pattern passes through it.
+LINK_CASES = [
+    ("packages/one/**/*.ts", ["packages/one/src/deep/a.ts"]),
+    ("packages/*/src/**/*.ts", ["packages/one/src/deep/a.ts"]),
+    ("packages/**/one/src/*/*.ts", ["packages/one/src/deep/a.ts"]),
+    ("packages/**/*.ts", []),
+    ("packages/**", []),
+    ("*.c", ["a.c", "linked.c"]),
+    ("**/*.c", ["a.c", "linked.c"]),
+    ("linked.c", ["linked.c"]),
+    ("dangling.c", []),
+    ("loop/*/*.c", ["loop/loop/a.c", "loop/loop/linked.c"]),
 ]
 
 
@@ -59,3 +75,17 @@ def create_files(base: Path) -> None:
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
+
+
+def create_links(base: Path) -> None:
+    """Create the files and links that LINK_CASES looks for."""
+    deep = base / "real" / "src" / "deep"
+    deep.mkdir(parents=True)
+    (deep / "a.ts").write_text("a")
+    (base / "packages").mkdir()
+    (base / "packages" / "one").symlink_to(base / "real", target_is_directory=True)
+    (base / "a.c").write_text("a")
+    (base / "linked.c").symlink_to(base / "a.c")
+    (base / "dangling.c").symlink_to(base / "absent")
+    (base / "self.c").symlink_to(base / "self.c")
+    (base / "loop").symlink_to(base, target_is_directory=True)

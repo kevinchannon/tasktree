@@ -1,10 +1,16 @@
 """Unit tests for matching paths against glob patterns."""
 
 import unittest
+from functools import reduce
 from pathlib import PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
-from tasktree.globbing import matches
+from tasktree.globbing import PartialMatch, split_at_first_wildcard
+
+
+def matches(pattern: str, path: str) -> bool:
+    segments = path.split("/") if path else []
+    return reduce(PartialMatch.enter, segments, PartialMatch.start(pattern)).is_complete
 
 
 class TestMatches(unittest.TestCase):
@@ -91,19 +97,9 @@ class TestMatches(unittest.TestCase):
     def test_double_star_within_a_segment_is_a_star(self):
         self._check("a**.js", ["a.js", "abc.js"], ["a/b.js"])
 
-    def test_absolute_pattern(self):
-        self._check("/build/**/*.so", ["/build/a.so", "/build/x/y/a.so"], ["/a.so"])
-
-    def test_absolute_and_relative_do_not_match_each_other(self):
-        self._check("/a/*.c", [], ["a/x.c"])
-        self._check("**/*.c", [], ["/a/x.c"])
-        self._check("**", [], ["/a", "/a/b"])
-        self._check("/**", ["/a", "/a/b"], ["a"])
-
     def test_redundant_separators_and_dots_are_ignored(self):
         self._check("./src/*.c", ["src/a.c"], ["a.c"])
         self._check("src//./*.c", ["src/a.c"], ["a.c"])
-        self._check("src/*.c", ["./src/a.c"], [])
 
     def test_trailing_separator_is_ignored(self):
         self._check("foo/", ["foo"], ["foo/a"])
@@ -120,8 +116,6 @@ class TestMatches(unittest.TestCase):
         with patch("tasktree.globbing.PurePath", PureWindowsPath):
             self._check(r"src\**\*.c", ["src/a.c", "src/x/y/a.c"], ["a.c"])
             self._check(r"src\sub/*.c", ["src/sub/a.c"], ["src/a.c"])
-            self._check(r"C:\src\*.c", ["C:/src/a.c"], ["D:/src/a.c", "src/a.c"])
-            self._check("/build/*.so", ["/build/a.so"], ["build/a.so"])
 
     def test_backslash_is_part_of_a_name_elsewhere(self):
         with patch("tasktree.globbing.PurePath", PurePosixPath):
@@ -133,8 +127,41 @@ class TestMatches(unittest.TestCase):
         self._check("/".join(["**/d"] * 12) + "/nope", [], [deep_path])
         self._check("/".join(["**"] * 12) + "/nope", [], [deep_path])
 
-    def test_parent_directory_is_literal(self):
-        self._check("../shared/*.h", ["../shared/a.h"], ["shared/a.h"])
+    def test_parent_directory_after_a_wildcard(self):
+        self._check("*/../a.c", ["a.c"], ["x/a.c"])
+        self._check("*/x/../a.c", ["y/a.c"], ["a.c", "y/x/a.c"])
+        self._check("**/../a.c", ["a.c", "x/y/a.c"], ["b.c"])
+
+
+class TestSplitAtFirstWildcard(unittest.TestCase):
+    """
+    Test finding the part of a pattern that needs no search.
+    """
+
+    def _check(self, *cases: tuple[str, tuple[str, str]]) -> None:
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(split_at_first_wildcard(pattern), expected)
+
+    def test_split(self):
+        self._check(
+            ("src/x/*.c", ("src/x", "*.c")),
+            ("src/a?/b/*.c", ("src", "a?/b/*.c")),
+            ("[ab]/c", (".", "[ab]/c")),
+            ("*.c", (".", "*.c")),
+            ("src/a.c", ("src/a.c", "")),
+            ("../shared/*.h", ("../shared", "*.h")),
+            ("/build/**/*.so", ("/build", "**/*.so")),
+            ("/*.so", ("/", "*.so")),
+        )
+
+    def test_windows_separators(self):
+        with patch("tasktree.globbing.PurePath", PureWindowsPath):
+            self._check(
+                (r"src\x\*\a.c", ("src/x", "*/a.c")),
+                (r"C:\src\**\*.c", ("C:/src", "**/*.c")),
+                ("/build/*.so", ("/build", "*.so")),
+            )
 
 
 if __name__ == "__main__":

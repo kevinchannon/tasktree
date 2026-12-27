@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from helpers.globs import CASES, create_files
+from helpers.globs import CASES, LINK_CASES, create_files, create_links
 from tasktree.freshness import HostProbe, RunnerProbe
 
 
@@ -145,38 +145,44 @@ class TestHostProbe(unittest.TestCase):
             for matches in result.values():
                 self.assertEqual(list(matches), ["foo/one/two/deep.bar"])
 
-    def test_only_double_star_stops_at_a_linked_directory(self):
-        with TemporaryDirectory() as tmpdir:
-            base = Path(tmpdir)
-            (base / "real" / "src" / "deep").mkdir(parents=True)
-            (base / "real" / "src" / "deep" / "a.ts").write_text("a")
-            (base / "packages").mkdir()
-            _link_or_skip(self, base / "packages" / "one", base / "real")
-            found = ["packages/one/src/deep/a.ts"]
-
-            for pattern, expected in [
-                ("packages/one/**/*.ts", found),
-                ("packages/*/src/**/*.ts", found),
-                ("packages/**/one/src/*/*.ts", found),
-                ("packages/**/*.ts", []),
-                ("packages/**", []),
-            ]:
-                with self.subTest(pattern=pattern):
-                    result = HostProbe(base).stat_patterns([pattern])
-                    self.assertEqual(list(result[pattern]), expected)
-
-    def test_links_that_lead_nowhere_or_in_a_circle(self):
+    def test_a_file_deleted_during_the_lookup_is_left_out(self):
         with TemporaryDirectory() as tmpdir:
             base = Path(tmpdir)
             (base / "a.c").write_text("a")
-            _link_or_skip(self, base / "dangling.c", base / "absent")
-            _link_or_skip(self, base / "self.c", base / "self.c")
-            _link_or_skip(self, base / "loop", base)
+            with patch.object(Path, "stat", side_effect=FileNotFoundError):
+                result = HostProbe(base).stat_patterns(["*.c"])
 
-            for pattern in ("*.c", "**/*.c"):
+            self.assertEqual(result, {"*.c": {}})
+
+    @unittest.skipUnless(platform.system() == "Windows", "Windows junctions")
+    def test_double_star_does_not_enter_a_junction(self):
+        with TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            (base / "a.c").write_text("a")
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(base / "loop"), str(base)],
+                check=True,
+                capture_output=True,
+            )
+
+            result = HostProbe(base).stat_patterns(["**/*.c", "loop/*.c", "*/*.c"])
+
+            self.assertEqual(list(result["**/*.c"]), ["a.c"])
+            self.assertEqual(list(result["loop/*.c"]), ["loop/a.c"])
+            self.assertEqual(list(result["*/*.c"]), ["loop/a.c"])
+
+    def test_links(self):
+        with TemporaryDirectory() as tmpdir:
+            try:
+                create_links(Path(tmpdir))
+            except OSError as e:
+                # Windows allows links only to administrators and in developer mode
+                self.skipTest(f"cannot create a symbolic link: {e}")
+
+            for pattern, expected in LINK_CASES:
                 with self.subTest(pattern=pattern):
-                    result = HostProbe(base).stat_patterns([pattern])
-                    self.assertEqual(list(result[pattern]), ["a.c"])
+                    result = HostProbe(Path(tmpdir)).stat_patterns([pattern])
+                    self.assertEqual(sorted(result[pattern]), expected)
 
     @unittest.skipIf(
         platform.system() == "Windows" or getattr(os, "geteuid", lambda: 1)() == 0,
@@ -213,78 +219,90 @@ class TestHostProbe(unittest.TestCase):
             self.assertEqual(read, {".", "foo", "foo/one", "my dir"})
 
 
-def _link_or_skip(test: unittest.TestCase, link: Path, target: Path) -> None:
-    try:
-        link.symlink_to(target, target_is_directory=target.is_dir())
-    except OSError as e:
-        # Windows allows links only to administrators and in developer mode
-        test.skipTest(f"cannot create a symbolic link: {e}")
-
-
 class TestRunnerProbe(unittest.TestCase):
     """
-    Test the container freshness probe (parsing + invocation), with a stub runner
-    standing in for the actual container execution.
+    Test the container freshness probe, with a stub standing in for the container.
     """
 
-    def test_passes_base_dir_and_patterns_to_runner(self):
-        """The probe invokes the runner with the base dir and each pattern as args."""
-        captured = {}
+    def _look_up(self, patterns: list[str], *replies: str):
+        """
+        Look patterns up in a container that gives these replies, one per run.
+
+        Returns the result and the arguments the script was given in each run.
+        """
+        remaining = list(replies)
+        runs = []
 
         def fake_run(argv):
-            captured["argv"] = argv
-            return ""
+            self.assertEqual(argv[:2], ["sh", "-c"])
+            runs.append(argv[4:])
+            return remaining.pop(0)
 
-        RunnerProbe("/work", fake_run).stat_patterns(["a.txt", "build/*.bin"])
+        return RunnerProbe("/work", fake_run).stat_patterns(patterns), runs
 
-        argv = captured["argv"]
-        self.assertEqual(argv[0], "sh")
-        self.assertEqual(argv[1], "-c")
-        # After the script and the "sh" argv[0] sentinel come the base dir + patterns.
-        self.assertEqual(argv[3:], ["sh", "/work", "a.txt", "build/*.bin"])
+    def test_asks_only_for_what_each_pattern_could_match(self):
+        """Each search is a place to start, how deep to go, and a name to look for."""
+        for pattern, search in [
+            ("a.txt", ["./a.txt", "0", "*"]),
+            ("*.c", ["./.", "1", "*.c"]),
+            ("src/*/x[ab]y.c", ["./src", "2", "*y.c"]),
+            ("src/**/*.c", ["./src", "9999", "*.c"]),
+            ("src/**", ["./src", "9999", "*"]),
+            ("/build/*.so", ["/build", "1", "*.so"]),
+            ("-x/*.c", ["./-x", "1", "*.c"]),
+        ]:
+            with self.subTest(pattern=pattern):
+                _, runs = self._look_up([pattern], "")
+                self.assertEqual(runs, [["/work", *search]])
 
-    def test_parses_output_into_per_pattern_mtimes(self):
-        """Tab-separated 'pattern\\trelpath\\tmtime' lines parse into the result map."""
-        def fake_run(argv):
-            return (
-                "build/*.bin\tbuild/a.bin\t1000\n"
-                "build/*.bin\tbuild/b.bin\t1001\n"
-                "a.txt\ta.txt\t1002\n"
-            )
-
-        result = RunnerProbe("/work", fake_run).stat_patterns(
-            ["a.txt", "build/*.bin", "absent/*"]
+    def test_all_patterns_share_one_run(self):
+        result, runs = self._look_up(
+            ["a.txt", "build/*.bin", "absent/*"],
+            "1 f 1000 ./build/a.bin\n1 f 1001 ./build/b.bin\n0 f 1002 ./a.txt\n",
         )
 
+        self.assertEqual(len(runs), 1)
         self.assertEqual(result["a.txt"], {"a.txt": 1002.0})
         self.assertEqual(
             result["build/*.bin"], {"build/a.bin": 1000.0, "build/b.bin": 1001.0}
         )
-        # A pattern with no output line maps to an empty dict (not missing).
         self.assertEqual(result["absent/*"], {})
+
+    def test_listed_files_that_do_not_match_are_left_out(self):
+        result, _ = self._look_up(
+            ["src/*/a?.c"], "0 f 1 ./src/x/ab.c\n0 f 1 ./src/x/abc.c\n0 f 1 ./src/ab.c\n"
+        )
+        self.assertEqual(result, {"src/*/a?.c": {"src/x/ab.c": 1.0}})
+
+    def test_a_named_link_to_a_directory_is_searched_in_a_second_run(self):
+        result, runs = self._look_up(
+            ["packages/*/src/**/*.ts"],
+            "0 d 0 ./packages/one\n",
+            "0 f 5 ./packages/one/src/x/a.ts\n",
+        )
+
+        self.assertEqual(runs[1], ["/work", "./packages/one", "9999", "*.ts"])
+        self.assertEqual(
+            result["packages/*/src/**/*.ts"], {"packages/one/src/x/a.ts": 5.0}
+        )
+
+    def test_double_star_does_not_enter_a_link(self):
+        _, runs = self._look_up(["packages/**/*.ts"], "0 d 0 ./packages/one\n")
+        self.assertEqual(len(runs), 1)
 
     def test_empty_patterns_short_circuits(self):
         """No patterns means no container call and an empty result."""
-        called = False
-
-        def fake_run(argv):
-            nonlocal called
-            called = True
-            return ""
-
-        result = RunnerProbe("/work", fake_run).stat_patterns([])
+        result, runs = self._look_up([])
 
         self.assertEqual(result, {})
-        self.assertFalse(called, "runner should not be invoked for empty patterns")
+        self.assertEqual(runs, [], "runner should not be invoked for empty patterns")
 
     def test_ignores_malformed_lines(self):
-        """Lines that are not 3 tab-separated fields are skipped."""
-        def fake_run(argv):
-            return "garbage line\na.txt\ta.txt\t1002\n\n"
-
-        result = RunnerProbe("/work", fake_run).stat_patterns(["a.txt"])
-
-        self.assertEqual(result["a.txt"], {"a.txt": 1002.0})
+        """A line break in a file name leaves lines that are not records."""
+        result, _ = self._look_up(
+            ["*.txt"], "garbage line\n0 f ? ./b.txt\n9 f 1 ./c.txt\n0 f 1002 ./a.txt\n\n"
+        )
+        self.assertEqual(result["*.txt"], {"a.txt": 1002.0})
 
     @unittest.skipIf(platform.system() == "Windows", "needs a POSIX sh")
     def test_script_succeeds_when_the_last_pattern_matches_nothing(self):
@@ -292,15 +310,41 @@ class TestRunnerProbe(unittest.TestCase):
         with TemporaryDirectory() as tmpdir:
             (Path(tmpdir) / "a.txt").write_text("a")
 
-            def run_locally(argv):
-                return subprocess.run(
-                    argv, check=True, stdout=subprocess.PIPE, text=True
-                ).stdout
-
             for patterns in (["absent/*"], ["a.txt", "absent/*"]):
                 with self.subTest(patterns=patterns):
-                    result = RunnerProbe(tmpdir, run_locally).stat_patterns(patterns)
+                    result = RunnerProbe(tmpdir, _run_locally).stat_patterns(patterns)
                     self.assertEqual(result["absent/*"], {})
+
+
+@unittest.skipUnless(platform.system() == "Linux", "needs Linux's stat")
+class TestRunnerProbeScript(unittest.TestCase):
+    """
+    Test the real script, with this machine standing in for the container.
+    """
+
+    def test_every_kind_of_pattern(self):
+        with TemporaryDirectory() as tmpdir:
+            create_files(Path(tmpdir))
+            result = RunnerProbe(tmpdir, _run_locally).stat_patterns(
+                [pattern for pattern, _ in CASES]
+            )
+            for pattern, expected in CASES:
+                with self.subTest(pattern=pattern):
+                    self.assertEqual(sorted(result[pattern]), expected)
+
+    def test_links(self):
+        with TemporaryDirectory() as tmpdir:
+            create_links(Path(tmpdir))
+            result = RunnerProbe(tmpdir, _run_locally).stat_patterns(
+                [pattern for pattern, _ in LINK_CASES]
+            )
+            for pattern, expected in LINK_CASES:
+                with self.subTest(pattern=pattern):
+                    self.assertEqual(sorted(result[pattern]), expected)
+
+
+def _run_locally(argv: list[str]) -> str:
+    return subprocess.run(argv, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
 if __name__ == "__main__":

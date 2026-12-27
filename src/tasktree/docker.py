@@ -324,8 +324,14 @@ class DockerManager:
             + list(argv)
         )
         try:
+            # File names come back as the bytes they are stored as, which need not
+            # be in the encoding of the host's locale
             result = subprocess.run(
-                docker_cmd, check=True, capture_output=True, text=True
+                docker_cmd,
+                check=True,
+                capture_output=True,
+                encoding="utf-8",
+                errors="surrogateescape",
             )
             return result.stdout
         except subprocess.CalledProcessError as e:

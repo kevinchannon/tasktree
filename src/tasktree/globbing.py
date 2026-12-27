@@ -15,41 +15,24 @@ Matching is case-sensitive on every platform, and hidden files are not special.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from functools import reduce
 from pathlib import PurePath
 
 _ANY_DIRECTORIES = "**"
 _WILDCARDS = frozenset("*?[")
 
 
-def matches(pattern: str, path: str) -> bool:
-    """
-    Whether a file's path matches a glob pattern.
-
-    An absolute pattern matches only absolute paths, and a relative pattern only
-    relative ones. The path is taken to be a file's, so a pattern's trailing
-    separator says nothing and is ignored.
-
-    Args:
-        pattern: As written in the recipe, so on Windows ``\\`` may separate.
-        path: Always separated by ``/``.
-    """
-    pattern = _with_forward_slashes(pattern)
-    if pattern.startswith("/") != path.startswith("/"):
-        return False
-    return reduce(
-        PartialMatch.enter, _segments(path), PartialMatch.start(pattern)
-    ).is_complete
-
-
 def split_at_first_wildcard(pattern: str) -> tuple[str, str]:
     """
     Split a pattern into the path to search from and the pattern to look for there.
 
-    The second part is empty if there are no wildcards. Both use ``/``.
+    The second part is empty if there are no wildcards. Both use ``/``, though on
+    Windows the pattern itself may use ``\\``.
     """
+    # Elsewhere a backslash is an ordinary character in a file name, so which
+    # characters separate is left to the platform's own path type
     parts = PurePath(pattern).parts
     literal = next(
         (i for i, part in enumerate(parts) if _WILDCARDS & set(part)), len(parts)
@@ -75,7 +58,7 @@ class PartialMatch:
 
     @classmethod
     def start(cls, pattern: str) -> PartialMatch:
-        segments = _segments(_with_forward_slashes(pattern))
+        segments = _without_wild_parents(_segments(PurePath(pattern).as_posix()))
         if segments and segments[-1] == _ANY_DIRECTORIES:
             # Only files are matched, so there must be a name after the directories
             segments.append("*")
@@ -90,6 +73,17 @@ class PartialMatch:
     def can_continue(self) -> bool:
         """Whether something further down the path could match."""
         return any(position < len(self.pattern) for position in self.positions)
+
+    @property
+    def max_depth(self) -> int | None:
+        """How many more segments a matching path can have, or None for any number."""
+        remaining = self.pattern[min(self.positions, default=len(self.pattern)) :]
+        return None if _ANY_DIRECTORIES in remaining else len(remaining)
+
+    @property
+    def literal_ending(self) -> str:
+        """What the name of every matching file ends with, as far as is plain to see."""
+        return re.split(r"[*?\[\]]", self.pattern[-1])[-1] if self.pattern else ""
 
     def enter(self, segment: str) -> PartialMatch:
         """Match one more segment of the path."""
@@ -130,11 +124,22 @@ class PartialMatch:
         return PartialMatch(self.pattern, frozenset(reached))
 
 
-def _with_forward_slashes(pattern: str) -> str:
-    # Elsewhere a backslash is an ordinary character in a file name, so which
-    # characters separate is left to the platform's own path type
-    return PurePath(pattern).as_posix()
-
-
 def _segments(path: str) -> list[str]:
     return [segment for segment in path.split("/") if segment not in ("", ".")]
+
+
+def _without_wild_parents(segments: list[str]) -> list[str]:
+    """
+    Resolve each ``..`` that follows a wildcard, as in ``src/*/../a.c``.
+
+    No listing contains a ``..``, so it could never be matched. ``**/..`` becomes
+    ``**``: the parent of any directory below is itself any directory.
+    """
+    resolved: list[str] = []
+    for segment in segments:
+        follows_wildcard = any(_WILDCARDS & set(previous) for previous in resolved)
+        if segment != ".." or not follows_wildcard:
+            resolved.append(segment)
+        elif resolved[-1] != _ANY_DIRECTORIES:
+            resolved.pop()
+    return resolved

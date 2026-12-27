@@ -16,8 +16,11 @@ disagree with reality and cause a stale task to be skipped.
 from __future__ import annotations
 
 import os
+import stat
 from abc import ABC, abstractmethod
-from pathlib import Path
+from dataclasses import dataclass
+from functools import reduce
+from pathlib import Path, PurePosixPath
 from typing import Callable, Iterator
 
 from tasktree.globbing import PartialMatch, split_at_first_wildcard
@@ -64,7 +67,11 @@ class HostProbe(FreshnessProbe):
         for pattern in patterns:
             matches: dict[str, float] = {}
             for match in self._files_matching(pattern):
-                matches[self._key(match)] = match.stat().st_mtime
+                try:
+                    matches[self._key(match)] = match.stat().st_mtime
+                except FileNotFoundError:
+                    # Deleted since it was listed
+                    continue
             result[pattern] = matches
         return result
 
@@ -90,7 +97,7 @@ def _files_below(directory: Path, so_far: PartialMatch) -> Iterator[Path]:
     for entry in _entries(directory):
         here = so_far.enter(entry.name)
         if _is_directory(entry):
-            below = so_far.enter_link(entry.name) if entry.is_symlink() else here
+            below = so_far.enter_link(entry.name) if _is_link(entry) else here
             if below.can_continue:
                 yield from _files_below(Path(entry.path), below)
         elif here.is_complete and os.path.isfile(entry.path):
@@ -105,6 +112,18 @@ def _entries(directory: Path) -> list[os.DirEntry[str]]:
         return []
 
 
+def _is_link(entry: os.DirEntry[str]) -> bool:
+    if entry.is_symlink():
+        return True
+    # A Windows junction is not a symbolic link, but can lead in a circle too.
+    # DirEntry.is_junction needs Python 3.12.
+    junction = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+    return (
+        junction is not None
+        and entry.stat(follow_symlinks=False).st_reparse_tag == junction
+    )
+
+
 def _is_directory(entry: os.DirEntry[str]) -> bool:
     try:
         return entry.is_dir()
@@ -113,41 +132,97 @@ def _is_directory(entry: os.DirEntry[str]) -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class _Search:
+    """Somewhere in a container to look for the files that complete a match."""
+
+    pattern: str
+    start: str
+    so_far: PartialMatch
+
+    @classmethod
+    def for_pattern(cls, pattern: str) -> _Search:
+        literal, wild = split_at_first_wildcard(pattern)
+        # The "./" keeps find from reading a name that starts with "-" as an option
+        start = literal if literal.startswith("/") else f"./{literal}"
+        return cls(pattern, start, PartialMatch.start(wild))
+
+    def as_arguments(self) -> list[str]:
+        depth = self.so_far.max_depth
+        ending = self.so_far.literal_ending.replace("\\", "\\\\")
+        return [self.start, str(_ANY_DEPTH if depth is None else depth), f"*{ending}"]
+
+    def finds(self, path: str) -> bool:
+        return self._entering(self._below_start(path)).is_complete
+
+    def through_link(self, path: str) -> _Search | None:
+        """Where to look next, given that this path is a link to a directory."""
+        *parents, name = self._below_start(path) or [""]
+        beyond = self._entering(parents).enter_link(name)
+        return _Search(self.pattern, path, beyond) if beyond.can_continue else None
+
+    def _entering(self, segments: list[str]) -> PartialMatch:
+        return reduce(PartialMatch.enter, segments, self.so_far)
+
+    def _below_start(self, path: str) -> list[str]:
+        return [part for part in path[len(self.start) :].split("/") if part]
+
+
+# Deeper than any path can be: find has no way to say "no limit"
+_ANY_DEPTH = 9999
+
+
 class RunnerProbe(FreshnessProbe):
     """
     A :class:`FreshnessProbe` that resolves patterns inside a container.
 
-    It runs a small portable shell snippet in the runner (via an injected
-    callable) that, for each pattern, expands the glob relative to the base
-    directory and prints the matching regular files with their mtimes. This means
-    paths are resolved in the container's filesystem view -- correct even when a
-    runner remaps the working directory to a non-project-root volume.
+    The container only lists files, using ``sh``, ``find`` and ``stat``. Which of
+    them match is decided here, so a pattern means what it means on the host
+    whatever shell the image has. Paths are resolved in the container's filesystem
+    view -- correct even when a runner remaps the working directory to a
+    non-project-root volume.
 
-    Limitations (by design):
-    - Uses the container shell's globbing, which does NOT expand ``**``
-      recursively (``sh`` treats it as a single ``*``).
-    - Mtimes come from ``stat -c %Y`` (whole seconds), so a file rewritten within
-      the same second as the previous capture may not be detected. This is
-      internally consistent: a task's state never mixes host and runner mtimes
-      because the runner is part of the task's cache key.
+    A pattern that names a link to a directory costs a second container, because
+    whether to look beyond a link is also decided here.
+
+    Mtimes come from ``stat -c %Y`` (whole seconds), so a file rewritten within the
+    same second as the previous capture may not be detected. This is internally
+    consistent: a task's state never mixes host and runner mtimes because the
+    runner is part of the task's cache key.
     """
 
-    # Reads "$1" as the base dir, then treats the remaining args as glob patterns.
-    # Unmatched globs stay literal in sh, and the "-f" test then skips them, so a
-    # pattern with no matches simply produces no output.
-    # An "if", not "[ -f ] &&": the script exits with the status of its last
-    # command, and a file that is not there must not count as a failure.
-    _SCRIPT = (
-        'cd "$1" 2>/dev/null || exit 0\n'
-        "shift\n"
-        'for pat in "$@"; do\n'
-        "  for f in $pat; do\n"
-        '    if [ -f "$f" ]; then\n'
-        '      printf \'%s\\t%s\\t%s\\n\' "$pat" "$f" "$(stat -c %Y "$f")"\n'
-        "    fi\n"
-        "  done\n"
-        "done\n"
-    )
+    # Takes the base dir, then three arguments for each search: where to start, how
+    # deep to go, and a name to look for. Prints a line for each file and for each
+    # link to a directory: "<search number> <f|d> <mtime> <path>".
+    # Directories that cannot be read are passed over, as they are on the host, so
+    # find's exit status is not of interest.
+    # Do not group the two halves of the find with parentheses: BusyBox silently
+    # never runs an "-exec ... +" inside them.
+    _SCRIPT = r"""
+cd "$1" 2>/dev/null || exit 0
+shift
+n=0
+while [ $# -gt 0 ]; do
+  if [ -e "$1" ]; then
+    find -H "$1" -maxdepth "$2" \
+      -type f -name "$3" -exec stat -L -c "$n f %Y %n" {} + -o \
+      -type l -exec sh -c '
+        n=$1
+        shift
+        for path in "$@"; do
+          if [ -d "$path" ]; then
+            printf "%s d 0 %s\n" "$n" "$path"
+          elif [ -f "$path" ]; then
+            stat -L -c "$n f %Y %n" "$path"
+          fi
+        done
+      ' sh "$n" {} + 2>/dev/null
+  fi
+  shift 3
+  n=$((n + 1))
+done
+exit 0
+"""
 
     def __init__(self, base_dir: str, run: Callable[[list[str]], str]):
         """
@@ -162,22 +237,26 @@ class RunnerProbe(FreshnessProbe):
 
     def stat_patterns(self, patterns: list[str]) -> dict[str, dict[str, float]]:
         result: dict[str, dict[str, float]] = {pattern: {} for pattern in patterns}
-        if not patterns:
-            return result
-
-        argv = ["sh", "-c", self._SCRIPT, "sh", self._base_dir, *patterns]
-        output = self._run(argv)
-
-        for line in output.splitlines():
-            parts = line.split("\t")
-            if len(parts) != 3:
-                continue
-            pattern, rel_path, mtime = parts
-            if pattern not in result:
-                continue
-            try:
-                result[pattern][rel_path] = float(mtime)
-            except ValueError:
-                continue
-
+        searches = [_Search.for_pattern(pattern) for pattern in result]
+        while searches:
+            links = []
+            for search, kind, mtime, path in self._list(searches):
+                if kind == "d":
+                    links.append(search.through_link(path))
+                elif search.finds(path):
+                    result[search.pattern][PurePosixPath(path).as_posix()] = mtime
+            searches = [search for search in links if search]
         return result
+
+    def _list(
+        self, searches: list[_Search]
+    ) -> Iterator[tuple[_Search, str, float, str]]:
+        arguments = [arg for search in searches for arg in search.as_arguments()]
+        output = self._run(["sh", "-c", self._SCRIPT, "sh", self._base_dir, *arguments])
+        for line in output.split("\n"):
+            try:
+                number, kind, mtime, path = line.split(" ", 3)
+                yield searches[int(number)], kind, float(mtime), path
+            except (ValueError, IndexError):
+                # The rest of a file name that has a line break in it
+                continue
