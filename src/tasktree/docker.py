@@ -41,6 +41,16 @@ class ContainerCommandNotFound(DockerError):
     """
 
 
+def project_tag_suffix(project_root: Path) -> str:
+    """
+    Return what tells a project's image tags apart from other projects'.
+    """
+    root = str(project_root.resolve())
+    # Short, to keep tags readable: it only has to tell apart the projects on
+    # one machine
+    return hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+
+
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
 
@@ -174,9 +184,7 @@ class DockerManager:
     def _image_tag(self, env: DockerRunner) -> str:
         # Tags are shared by the whole machine, so a tag made from the runner's
         # name alone would let projects overwrite each other's images
-        root = str(self._project_root.resolve())
-        project_id = hashlib.sha256(root.encode("utf-8", "surrogateescape"))
-        return f"tt-env-{env.name}-{project_id.hexdigest()[:8]}"
+        return f"tt-env-{env.name}-{project_tag_suffix(self._project_root)}"
 
     @staticmethod
     def _check_image_name(env: DockerImageRunner) -> None:
@@ -443,7 +451,7 @@ class DockerManager:
         Get the full image ID for a given tag.
 
         Args:
-        image_tag: Docker image tag (e.g., "tt-env-builder")
+        image_tag: Docker image tag (e.g., "tt-env-builder-3f9a1c2b")
 
         Returns:
         Full image ID (e.g., "sha256:abc123def456...")
@@ -469,7 +477,7 @@ class DockerManager:
         regenerates on every rebuild even when nothing changed.
 
         Args:
-            image_tag: Docker image tag (e.g. "tt-env-builder")
+            image_tag: Docker image tag (e.g. "tt-env-builder-3f9a1c2b")
 
         Returns:
             A stable fingerprint string for the image's content.
@@ -526,7 +534,7 @@ def _run_docker_inspect(
     Run 'docker image inspect' and return the stripped output of a template.
 
     Args:
-    image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
+    image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder-3f9a1c2b")
     template: Go template for what to report
     platform_name: Which of a multi-platform image's variants to report on
 

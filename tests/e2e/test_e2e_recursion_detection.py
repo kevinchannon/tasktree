@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from helpers.docker import is_docker_available
+from helpers.docker import built_projects, is_docker_available
 from . import run_tasktree_cli
 
 
@@ -136,6 +136,7 @@ tasks:
             )
 
             # Run tt via subprocess
+            built_projects.add(Path(tmpdir))
             result = subprocess.run(
                 ["python3", "-m", "tasktree.cli", "docker-recursive"],
                 cwd=tmpdir,
