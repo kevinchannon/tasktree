@@ -1,6 +1,8 @@
 """Unit tests for matching paths against glob patterns."""
 
 import unittest
+from pathlib import PurePosixPath, PureWindowsPath
+from unittest.mock import patch
 
 from tasktree.globbing import matches
 
@@ -53,6 +55,12 @@ class TestMatches(unittest.TestCase):
     def test_unclosed_bracket_is_literal(self):
         self._check("a[b", ["a[b"], ["ab"])
 
+    def test_a_set_can_hold_a_closing_bracket(self):
+        self._check("[]a]", ["]", "a"], ["b", "[]a]"])
+
+    def test_a_separator_always_separates_even_inside_brackets(self):
+        self._check("a[/]b", ["a[/]b"], ["a/b"])
+
     def test_a_set_holding_a_special_character_makes_it_literal(self):
         self._check("a[*]", ["a*"], ["ab", "a"])
         self._check("a[?]", ["a?"], ["ab"])
@@ -89,11 +97,41 @@ class TestMatches(unittest.TestCase):
     def test_absolute_and_relative_do_not_match_each_other(self):
         self._check("/a/*.c", [], ["a/x.c"])
         self._check("**/*.c", [], ["/a/x.c"])
+        self._check("**", [], ["/a", "/a/b"])
+        self._check("/**", ["/a", "/a/b"], ["a"])
 
     def test_redundant_separators_and_dots_are_ignored(self):
         self._check("./src/*.c", ["src/a.c"], ["a.c"])
         self._check("src//./*.c", ["src/a.c"], ["a.c"])
         self._check("src/*.c", ["./src/a.c"], [])
+
+    def test_trailing_separator_is_ignored(self):
+        self._check("foo/", ["foo"], ["foo/a"])
+
+    def test_empty_pattern_matches_no_file(self):
+        self._check("", [], ["a", "a/b"])
+
+    def test_no_pattern_matches_an_empty_path(self):
+        self._check("a", [], [""])
+        self._check("*", [], [""])
+        self._check("**", [], [""])
+
+    def test_backslash_is_a_separator_on_windows(self):
+        with patch("tasktree.globbing.PurePath", PureWindowsPath):
+            self._check(r"src\**\*.c", ["src/a.c", "src/x/y/a.c"], ["a.c"])
+            self._check(r"src\sub/*.c", ["src/sub/a.c"], ["src/a.c"])
+            self._check(r"C:\src\*.c", ["C:/src/a.c"], ["D:/src/a.c", "src/a.c"])
+            self._check("/build/*.so", ["/build/a.so"], ["build/a.so"])
+
+    def test_backslash_is_part_of_a_name_elsewhere(self):
+        with patch("tasktree.globbing.PurePath", PurePosixPath):
+            self._check(r"src\*.c", [r"src\a.c"], ["src/a.c"])
+
+    def test_many_double_stars_stay_fast(self):
+        """Trying every way to share out the directories would take hours here."""
+        deep_path = "/".join(["d"] * 40)
+        self._check("/".join(["**/d"] * 12) + "/nope", [], [deep_path])
+        self._check("/".join(["**"] * 12) + "/nope", [], [deep_path])
 
     def test_parent_directory_is_literal(self):
         self._check("../shared/*.h", ["../shared/a.h"], ["shared/a.h"])
