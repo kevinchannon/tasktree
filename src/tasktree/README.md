@@ -658,7 +658,7 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 
 **Pinning.** To have everyone run exactly the same image, name its digest: `python:3.12-slim@sha256:...`.
 
-**Platform.** `platform` applies to both `image` and `dockerfile` runners, and is passed to Docker as it is. Running another architecture relies on Docker's emulation.
+**Platform.** `platform` applies to both `image` and `dockerfile` runners, and is passed to Docker as it is. It needs a Docker that supports `docker image inspect --platform`. Running another architecture relies on Docker's emulation.
 
 **Entrypoints.** The image's `ENTRYPOINT` is left in place. If it swallows the command, clear it with `args: {run: ["--entrypoint", ""]}`.
 

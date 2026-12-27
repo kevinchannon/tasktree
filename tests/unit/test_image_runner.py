@@ -243,16 +243,19 @@ class TestRunnerPlatform(unittest.TestCase):
         flags = manager._base_run_flags(_image_runner(platform="linux/amd64"))
         self.assertEqual(flags[flags.index("--platform") + 1], "linux/amd64")
 
-    def test_an_older_docker_is_asked_without_the_option(self):
+    def test_a_failed_lookup_is_not_retried_without_the_platform(self):
+        commands = []
+
         def docker(cmd, **_kwargs):
-            if "--platform" in cmd:
-                raise subprocess.CalledProcessError(125, cmd, stderr="")
-            return Mock(stdout="[\"sha256:layer\"]\n")
+            commands.append(cmd)
+            raise subprocess.CalledProcessError(125, cmd, stderr="unknown flag")
 
         with patch("subprocess.run", docker):
-            fingerprint = DockerManager.image_content_fingerprint("a", "linux/amd64")
+            with self.assertRaisesRegex(DockerError, "unknown flag"):
+                DockerManager.image_content_fingerprint("a", "linux/amd64")
 
-        self.assertEqual(fingerprint, '["sha256:layer"]')
+        self.assertEqual(len(commands), 1)
+        self.assertIn("--platform", commands[0])
 
     def test_only_a_set_platform_changes_the_hash(self):
         plain = _image_runner()

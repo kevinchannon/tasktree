@@ -504,9 +504,7 @@ def _run_docker_inspect(
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
     template: Go template for what to report
-    platform_name: Which of a multi-platform image's variants to report on.
-        A Docker too old to be asked holds only one, so a failed request is
-        repeated without it.
+    platform_name: Which of a multi-platform image's variants to report on
 
     Returns:
     Stripped output
@@ -517,18 +515,20 @@ def _run_docker_inspect(
     PermissionError: If docker daemon is unavailable
     """
 
-    def inspect(options: list[str]) -> str:
-        result = subprocess.run(
-            ["docker", "image", "inspect", *options, "--format", template, image_name],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return result.stdout.strip()
-
-    try:
-        return inspect(_platform_args(platform_name))
-    except subprocess.CalledProcessError:
-        if not platform_name:
-            raise
-        return inspect([])
+    # A failure is not retried without the platform: that could answer for a
+    # variant other than the one the user asked for
+    result = subprocess.run(
+        [
+            "docker",
+            "image",
+            "inspect",
+            *_platform_args(platform_name),
+            "--format",
+            template,
+            image_name,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
