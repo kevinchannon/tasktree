@@ -5,6 +5,7 @@ Provides Docker image building and container execution capabilities.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import subprocess
@@ -90,7 +91,7 @@ class DockerManager:
 
         Returns:
         Tuple of (image_tag, image_id)
-        - image_tag: Tag like "tt-env-builder", or the image the runner names
+        - image_tag: Tag like "tt-env-builder-3f9a1c2b", or the image the runner names
         - image_id: Full image ID like "sha256:abc123...", or empty for a
           named image, which may not have been pulled yet
 
@@ -134,8 +135,7 @@ class DockerManager:
             f"context='{context_path}' (from '{env.context}')"
         )
 
-        # Generate image tag
-        image_tag = f"tt-env-{env.name}"
+        image_tag = self._image_tag(env)
 
         # Build the image
         try:
@@ -170,6 +170,13 @@ class DockerManager:
             )
 
         return image_tag
+
+    def _image_tag(self, env: DockerRunner) -> str:
+        # Tags are shared by the whole machine, so a tag made from the runner's
+        # name alone would let projects overwrite each other's images
+        root = str(self._project_root.resolve())
+        project_id = hashlib.sha256(root.encode("utf-8", "surrogateescape"))
+        return f"tt-env-{env.name}-{project_id.hexdigest()[:8]}"
 
     @staticmethod
     def _check_image_name(env: DockerImageRunner) -> None:
