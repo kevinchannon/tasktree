@@ -21,9 +21,9 @@ runners:
 tasks:
   build:
     runner: container
-    inputs: [source.txt, "optional/*.txt", "src/**/*.txt"]
-    outputs: ["out/*.txt"]
-    cmd: mkdir -p out && cp source.txt out/result.txt
+    inputs: [source.txt, "optional/*.txt", "src/**/*.{md,txt}"]
+    outputs: ["out/{result,copy}.txt"]
+    cmd: mkdir -p out && cp source.txt out/result.txt && cp source.txt out/copy.txt
 """
 
 

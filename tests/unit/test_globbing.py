@@ -5,7 +5,7 @@ from functools import reduce
 from pathlib import PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
-from tasktree.globbing import PartialMatch, split_at_first_wildcard
+from tasktree.globbing import PartialMatch, expand_braces, split_at_first_wildcard
 
 
 def matches(pattern: str, path: str) -> bool:
@@ -162,6 +162,46 @@ class TestSplitAtFirstWildcard(unittest.TestCase):
                 (r"C:\src\**\*.c", ("C:/src", "**/*.c")),
                 ("/build/*.so", ("/build", "*.so")),
             )
+
+
+class TestExpandBraces(unittest.TestCase):
+    """
+    Test turning a pattern with alternatives into one pattern for each.
+    """
+
+    def _check(self, pattern: str, expected: list[str]) -> None:
+        with self.subTest(pattern=pattern):
+            self.assertEqual(expand_braces(pattern), expected)
+
+    def test_no_braces(self):
+        self._check("src/**/*.c", ["src/**/*.c"])
+
+    def test_alternatives(self):
+        self._check("{a,b}", ["a", "b"])
+        self._check("src/*.{js,ts,jsx}", ["src/*.js", "src/*.ts", "src/*.jsx"])
+
+    def test_an_alternative_can_be_empty(self):
+        self._check("a.c{,.bak}", ["a.c", "a.c.bak"])
+
+    def test_alternatives_can_hold_wildcards_and_separators(self):
+        self._check("{src/**,lib}/*.c", ["src/**/*.c", "lib/*.c"])
+
+    def test_several_groups_give_every_combination(self):
+        self._check("{a,b}/{c,d}", ["a/c", "a/d", "b/c", "b/d"])
+
+    def test_groups_can_nest(self):
+        self._check("x{a,{b,c}d}", ["xa", "xbd", "xcd"])
+
+    def test_repeated_alternatives_are_given_once(self):
+        self._check("{a,a}", ["a"])
+
+    def test_braces_that_hold_no_comma_or_do_not_close_are_literal(self):
+        for pattern in ("{a}", "{}", "{a,b", "a,b}", "a,b"):
+            self._check(pattern, [pattern])
+        self._check("{a}{b,c}", ["{a}b", "{a}c"])
+
+    def test_a_brace_in_a_set_is_literal(self):
+        self._check("[{]a,b}", ["[{]a,b}"])
 
 
 if __name__ == "__main__":

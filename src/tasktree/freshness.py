@@ -132,6 +132,10 @@ def _is_directory(entry: os.DirEntry[str]) -> bool:
         return False
 
 
+# Deeper than any path can be: find has no way to say "no limit"
+_ANY_DEPTH = 9999
+
+
 @dataclass(frozen=True)
 class _Search:
     """Somewhere in a container to look for the files that complete a match."""
@@ -166,10 +170,6 @@ class _Search:
 
     def _below_start(self, path: str) -> list[str]:
         return [part for part in path[len(self.start) :].split("/") if part]
-
-
-# Deeper than any path can be: find has no way to say "no limit"
-_ANY_DEPTH = 9999
 
 
 class RunnerProbe(FreshnessProbe):

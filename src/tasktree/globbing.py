@@ -9,6 +9,7 @@ they are, and asks which of them match.
 - ``[abc]``, ``[a-z]`` and ``[!abc]`` are one character in, or not in, a set.
 - ``**`` as a whole segment is any number of directories, including none. At the
   end of a pattern it is every file below.
+- ``{a,b}`` is either alternative, as if each were written as its own pattern.
 
 Matching is case-sensitive on every platform, and hidden files are not special.
 """
@@ -22,6 +23,26 @@ from pathlib import PurePath
 
 _ANY_DIRECTORIES = "**"
 _WILDCARDS = frozenset("*?[")
+_ALTERNATIVES = re.compile(r"(?<!\[)\{([^{}]*,[^{}]*)\}")
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """
+    Turn a pattern with alternatives, as in ``*.{c,h}``, into one pattern for each.
+
+    Braces that hold no comma are literal, as is one in a set (``[{]``).
+    """
+    innermost = _ALTERNATIVES.search(pattern)
+    if innermost is None:
+        return [pattern]
+
+    before, after = pattern[: innermost.start()], pattern[innermost.end() :]
+    expanded = [
+        result
+        for alternative in innermost[1].split(",")
+        for result in expand_braces(before + alternative + after)
+    ]
+    return list(dict.fromkeys(expanded))
 
 
 def split_at_first_wildcard(pattern: str) -> tuple[str, str]:

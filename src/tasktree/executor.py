@@ -12,12 +12,13 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from tasktree import docker as docker_module
 from tasktree import nix as nix_module
 from tasktree.config import ConfigError
 from tasktree.freshness import FreshnessProbe, HostProbe, RunnerProbe
+from tasktree.globbing import expand_braces
 from tasktree.graph import (
     get_implicit_inputs,
     resolve_execution_order,
@@ -32,6 +33,12 @@ from tasktree.process_runner import ProcessRunner, TaskOutputTypes
 from tasktree.state import StateManager, TaskState
 from tasktree.hasher import hash_runner_definition
 from tasktree.temp_script import TempScript
+
+
+def _with_braces_expanded(patterns: Iterable[str]) -> list[str]:
+    # Before the lookup, not in it, so that each alternative of an output has to
+    # exist: a lookup only reports a pattern that matches nothing at all
+    return [expanded for pattern in patterns for expanded in expand_braces(pattern)]
 
 
 def _supports_fileno(stream) -> bool:
@@ -1835,7 +1842,7 @@ class Executor:
             self.recipe, task, args_dict, render_pattern=self.render_pattern
         )
         all_inputs.extend(implicit_inputs)
-        return all_inputs
+        return _with_braces_expanded(all_inputs)
 
     # TODO: Understand why task isn't used
     def _check_runner_changed(
@@ -1973,7 +1980,9 @@ class Executor:
         Returns:
         List of rendered output path patterns (glob patterns as strings)
         """
-        return list(self._rendered_self_maps(task, args_dict)["outputs_indexed"])
+        return _with_braces_expanded(
+            self._rendered_self_maps(task, args_dict)["outputs_indexed"]
+        )
 
     def _check_outputs_missing(
         self,
