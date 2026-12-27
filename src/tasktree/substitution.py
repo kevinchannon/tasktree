@@ -1,8 +1,9 @@
 """
-Placeholder substitution for variables, arguments, and environment variables.
+Placeholder substitution for the text that is not rendered with Jinja.
 
 This module provides functions to substitute {{ var.name }}, {{ arg.name }},
-and {{ env.NAME }} placeholders with their corresponding values.
+{{ dep.task.outputs.name }} and {{ self.inputs.name }} placeholders with their
+corresponding values.
 """
 
 import re
@@ -106,6 +107,7 @@ def substitute_arguments(text: str, args: dict[str, Any]) -> str:
     Raises:
     ValueError: If a referenced argument is not provided
     """
+
     def replace_match(match: re.Match) -> str:
         prefix = match.group(1)
         name = match.group(2)
@@ -127,110 +129,6 @@ def substitute_arguments(text: str, args: dict[str, Any]) -> str:
         return str(value)
 
     return PLACEHOLDER_PATTERN.sub(replace_match, text)
-
-
-def substitute_environment(text: str) -> str:
-    """
-    Substitute {{ env.NAME }} placeholders with environment variable values.
-
-    Environment variables are read from os.environ at substitution time.
-
-    Args:
-    text: Text containing {{ env.NAME }} placeholders
-
-    Returns:
-    Text with all {{ env.NAME }} placeholders replaced
-
-    Raises:
-    ValueError: If a referenced environment variable is not set
-
-    Example:
-    >>> os.environ['USER'] = 'alice'
-    >>> substitute_environment("Hello {{ env.USER }}")
-    'Hello alice'
-    """
-    import os
-
-    def replace_match(match: re.Match) -> str:
-        prefix = match.group(1)
-        name = match.group(2)
-
-        # Only substitute env: placeholders
-        if prefix != "env":
-            return match.group(0)  # Return unchanged
-
-        value = os.environ.get(name)
-        if value is None:
-            raise ValueError(f"Environment variable '{name}' is not set")
-
-        return value
-
-    return PLACEHOLDER_PATTERN.sub(replace_match, text)
-
-
-def substitute_builtin_variables(text: str, builtin_vars: dict[str, str]) -> str:
-    """
-    Substitute {{ tt.name }} placeholders with built-in variable values.
-
-    Built-in variables are system-provided values that tasks can reference.
-
-    Args:
-    text: Text containing {{ tt.name }} placeholders
-    builtin_vars: Dictionary mapping built-in variable names to their string values
-
-    Returns:
-    Text with all {{ tt.name }} placeholders replaced
-
-    Raises:
-    ValueError: If a referenced built-in variable is not defined
-
-    Example:
-    >>> builtin_vars = {'project_root': '/home/user/project', 'task_name': 'build'}
-    >>> substitute_builtin_variables("Root: {{ tt.project_root }}", builtin_vars)
-    'Root: /home/user/project'
-    """
-
-    def replace_match(match: re.Match) -> str:
-        prefix = match.group(1)
-        name = match.group(2)
-
-        # Only substitute tt: placeholders
-        if prefix != "tt":
-            return match.group(0)  # Return unchanged
-
-        if name not in builtin_vars:
-            raise ValueError(
-                f"Built-in variable '{{{{ tt.{name} }}}}' is not defined. "
-                f"Available built-in variables: {', '.join(sorted(builtin_vars.keys()))}"
-            )
-
-        return builtin_vars[name]
-
-    return PLACEHOLDER_PATTERN.sub(replace_match, text)
-
-
-def substitute_all(text: str, variables: dict[str, str], args: dict[str, Any]) -> str:
-    """
-    Substitute all placeholder types: variables, arguments, environment.
-
-    Substitution order: variables → arguments → environment.
-    This allows variables to contain arg/env placeholders.
-
-    Args:
-    text: Text containing placeholders
-    variables: Dictionary mapping variable names to their string values
-    args: Dictionary mapping argument names to their values
-
-    Returns:
-    Text with all placeholders replaced
-
-    Raises:
-    ValueError: If any referenced variable, argument, or environment variable is not defined
-    """
-    text = substitute_variables(text, variables)
-    text = substitute_arguments(text, args)
-    text = substitute_environment(text)
-    return text
 
 
 def substitute_dependency_outputs(
