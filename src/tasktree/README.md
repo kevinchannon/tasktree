@@ -2333,12 +2333,45 @@ In this example:
 
 ## Glob Patterns
 
-Input and output patterns support standard glob syntax:
+Input and output patterns are looked up in the filesystem of the task's runner, and mean the same thing in every runner. Tasktree interprets them itself, so it does not matter which shell the runner has, or which globs that shell supports.
 
-- `src/*.rs` — All Rust files in `src/`
-- `src/**/*.rs` — All Rust files recursively
-- `{file1,file2}` — Specific files
-- `**/*.{js,ts}` — Multiple extensions recursively
+| Pattern | Matches | Example |
+|---|---|---|
+| `?` | one character, but not `/` | `log.?` |
+| `*` | any number of characters, but not `/` | `src/*.rs` |
+| `[abc]`, `[a-z]` | one character in the set | `part[0-9].csv` |
+| `[!abc]` | one character not in the set | `[!_]*.py` |
+| `**` | any number of directories, including none | `src/**/*.rs` |
+| `**` at the end | every file below, at any depth | `assets/**` |
+| `{a,b}` | either alternative | `src/**/*.{js,ts}` |
+
+- **Only files match**, never directories. To track everything in a directory, use `assets/**`.
+- **Hidden files match** like any others.
+- **Wildcards are case-sensitive** on every platform: `*.c` does not match `MAIN.C`. A part of a pattern with no wildcard in it is looked up by name, so there it is up to the filesystem, and those of Windows and macOS usually ignore case.
+- **`{a,b}` is the same as writing a pattern for each alternative**, so in `outputs` there must be a file for each. Groups can be nested, as in `{a,b/{c,d}}`. A group cannot start with `{{`, which begins a template.
+- **`**` must be a whole path segment.** Anywhere else, as in `a**.js`, it means `*`.
+- **`**` does not go through links to directories**, but the other parts of a pattern do. If `packages/one` is a link, `packages/*/src/*.ts` finds files in it and `packages/**/*.ts` does not.
+- **To match a special character itself, put it in brackets:** `x[[]1].js` matches `x[1].js`, and `[*]` matches `*`.
+- **On Windows, `\` can be used in place of `/`**, for host and containerised tasks alike. Elsewhere it is an ordinary character in a file name.
+
+Exclusions (`!pattern`) and extended globs such as `+(a|b)` are not supported.
+
+**Quoting.** YAML gives some characters a meaning of their own. Put a pattern in single quotes if it starts with `*`, `{`, `[` or `!`, or if it contains a `{a,b}` group and is in a `[...]` list. Do not put a pattern containing `\` in double quotes, where YAML treats it as an escape:
+
+```yaml
+tasks:
+  bundle:
+    inputs:
+      - src/**/*.{js,ts}
+      - '**/*.css'
+      - '{package,tsconfig}.json'
+    outputs: ['dist/app.{js,css}']
+    cmd: npm run build
+```
+
+**Patterns in commands.** `{{ self.inputs.name }}` puts the pattern into the command as you wrote it, so there it is the task's own shell that interprets it.
+
+**Containers.** Files are looked up with the image's own `sh`, `find` and `stat`, which nearly every image has. If one is missing, the task still works but runs every time, with a warning naming what is missing.
 
 ## State Management
 

@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch, call
 
 from helpers.logging import logger_stub
 from tasktree.executor import Executor
+from tasktree.freshness import CannotLookUpFiles
 from tasktree.interpreter import Interpreter
 from tasktree.parser import DockerRunner, HostRunner, NixRunner, Recipe, Runner, Task, parse_recipe
 from tasktree.process_runner import ProcessRunner, TaskOutputTypes, make_process_runner
@@ -1431,6 +1432,35 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             changed = executor._check_inputs_changed(task, cached_state, ["bin/*"])
 
             self.assertIn("bin/exe1", changed)
+
+    def test_a_task_runs_if_either_lookup_of_its_files_is_impossible(self):
+        """Neither check may count on the other having found this out first."""
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "in.txt").write_text("1")
+            (project_root / "out.txt").write_text("1")
+            task = Task(name="test", cmd="x", inputs=["in.txt"], outputs=["out.txt"])
+            recipe = Recipe(
+                tasks={"test": task},
+                project_root=project_root,
+                recipe_path=project_root / "tasktree.yaml",
+            )
+            executor = Executor(
+                recipe, StateManager(project_root), logger_stub, make_process_runner
+            )
+            process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
+            executor._update_state(task, {}, process_runner)
+            status = executor.check_task_status(task, {}, process_runner)
+            self.assertEqual(status.reason, "fresh")
+
+            for check in ["_check_inputs_changed", "_check_outputs_missing"]:
+                with (
+                    self.subTest(check=check),
+                    patch.object(executor, check, side_effect=CannotLookUpFiles("find")),
+                ):
+                    status = executor.check_task_status(task, {}, process_runner)
+                    self.assertTrue(status.will_run)
+                    self.assertEqual(status.reason, "cannot_look_up_files")
 
 
 class TestUidGidBuiltinVariables(unittest.TestCase):

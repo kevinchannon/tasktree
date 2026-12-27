@@ -12,12 +12,13 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Container, Iterable
 
 from tasktree import docker as docker_module
 from tasktree import nix as nix_module
 from tasktree.config import ConfigError
-from tasktree.freshness import FreshnessProbe, HostProbe, RunnerProbe
+from tasktree.freshness import CannotLookUpFiles, FreshnessProbe, HostProbe, RunnerProbe
+from tasktree.globbing import expand_braces
 from tasktree.graph import (
     get_implicit_inputs,
     resolve_execution_order,
@@ -32,6 +33,28 @@ from tasktree.process_runner import ProcessRunner, TaskOutputTypes
 from tasktree.state import StateManager, TaskState
 from tasktree.hasher import hash_runner_definition
 from tasktree.temp_script import TempScript
+
+
+def _with_braces_expanded(patterns: Iterable[str]) -> list[str]:
+    # Before the lookup, not in it, so that each alternative of an output has to
+    # exist: a lookup only reports a pattern that matches nothing at all
+    return [expanded for pattern in patterns for expanded in expand_braces(pattern)]
+
+
+def _deleted_files(
+    probe: FreshnessProbe, tracked: list[str], found: Container[str]
+) -> list[str]:
+    """
+    The tracked files that are gone, given those that the patterns just found.
+
+    A file no longer found may still be there, if it is the pattern that changed.
+    Only those are asked about, as for a container that means starting another.
+    """
+    not_found = [path for path in tracked if path not in found]
+    if not not_found:
+        return []
+    existing = probe.existing_files(not_found)
+    return [path for path in not_found if path not in existing]
 
 
 def _supports_fileno(stream) -> bool:
@@ -647,7 +670,57 @@ class Executor:
                 last_run=datetime.fromtimestamp(cached_state.last_run),
             )
 
-        # Check if inputs have changed
+        try:
+            stale = self._check_files(
+                task, args_dict, cached_state, all_inputs, process_runner
+            )
+        except CannotLookUpFiles as e:
+            self.logger.debug(f"Task '{task.name}' will run: cannot look up its files, for want of {e}")
+            return TaskStatus(
+                task_name=task.name,
+                will_run=True,
+                reason="cannot_look_up_files",
+                last_run=datetime.fromtimestamp(cached_state.last_run),
+            )
+        if stale:
+            return stale
+
+        # Inputs/outputs are fresh. For a containerised task, the probe above will
+        # have (cache-aware) built the image; if its content fingerprint differs
+        # from the stored one, the environment changed and the task must re-run.
+        if self._image_fingerprint_changed(task, cached_state, process_runner):
+            self.logger.debug(f"Task '{task.name}' will run: container image changed")
+            return TaskStatus(
+                task_name=task.name,
+                will_run=True,
+                reason="environment_changed",
+                last_run=datetime.fromtimestamp(cached_state.last_run),
+            )
+
+        # Task is fresh
+        self.logger.debug(f"Task '{task.name}' is up-to-date, skipping")
+        return TaskStatus(
+            task_name=task.name,
+            will_run=False,
+            reason="fresh",
+            last_run=datetime.fromtimestamp(cached_state.last_run),
+        )
+
+    def _check_files(
+        self,
+        task: Task,
+        args_dict: dict[str, Any],
+        cached_state: TaskState,
+        all_inputs: list[str],
+        process_runner: ProcessRunner,
+    ) -> TaskStatus | None:
+        """
+        Why the task's input or output files mean it has to run, or None if they
+        do not.
+
+        Raises:
+            CannotLookUpFiles: If the task's runner has no means of listing files.
+        """
         changed_files = self._check_inputs_changed(
             task, cached_state, all_inputs, process_runner
         )
@@ -677,26 +750,7 @@ class Executor:
                 last_run=datetime.fromtimestamp(cached_state.last_run),
             )
 
-        # Inputs/outputs are fresh. For a containerised task, the probe above will
-        # have (cache-aware) built the image; if its content fingerprint differs
-        # from the stored one, the environment changed and the task must re-run.
-        if self._image_fingerprint_changed(task, cached_state, process_runner):
-            self.logger.debug(f"Task '{task.name}' will run: container image changed")
-            return TaskStatus(
-                task_name=task.name,
-                will_run=True,
-                reason="environment_changed",
-                last_run=datetime.fromtimestamp(cached_state.last_run),
-            )
-
-        # Task is fresh
-        self.logger.debug(f"Task '{task.name}' is up-to-date, skipping")
-        return TaskStatus(
-            task_name=task.name,
-            will_run=False,
-            reason="fresh",
-            last_run=datetime.fromtimestamp(cached_state.last_run),
-        )
+        return None
 
     @staticmethod
     def _get_task_output_type(
@@ -1122,7 +1176,23 @@ class Executor:
             self.state.load()
 
         # Update state
-        self._update_state(task, args_dict, process_runner)
+        try:
+            self._update_state(task, args_dict, process_runner)
+        except CannotLookUpFiles as e:
+            # With no state recorded the task runs next time, which is always safe
+            self._warn_that_files_cannot_be_looked_up(task, args_dict, e)
+
+    def _warn_that_files_cannot_be_looked_up(
+        self, task: Task, args_dict: dict[str, Any], missing: CannotLookUpFiles
+    ) -> None:
+        if not self._get_all_inputs(task, args_dict):
+            # It runs every time in any case
+            return
+        self.logger.warn(
+            f"[yellow]Warning: task '{task.name}' will run every time. Whether its "
+            f"files have changed cannot be checked, because the image of runner "
+            f"'{self._get_effective_runner_name(task)}' does not have {missing}.[/yellow]"
+        )
 
     def _warn_if_cmd_has_shebang(self, cmd: str, interpreter: Interpreter) -> None:
         """Warn if a shebang in the task cmd field will be ineffective.
@@ -1835,7 +1905,7 @@ class Executor:
             self.recipe, task, args_dict, render_pattern=self.render_pattern
         )
         all_inputs.extend(implicit_inputs)
-        return all_inputs
+        return _with_braces_expanded(all_inputs)
 
     # TODO: Understand why task isn't used
     def _check_runner_changed(
@@ -1925,10 +1995,8 @@ class Executor:
         # fingerprints, etc.) and are not file paths — skip them.
         cached_files = [p for p in cached_state.input_state if not p.startswith("_")]
 
-        # Resolve current matches plus the existence of previously-tracked files
-        # in a single probe (so the container variant needs only one round-trip).
         probe = self._freshness_probe(task, process_runner)
-        stat = probe.stat_patterns(all_inputs + cached_files)
+        stat = probe.stat_patterns(all_inputs)
 
         current: dict[str, float] = {}
         for pattern in all_inputs:
@@ -1948,10 +2016,9 @@ class Executor:
 
         # Also detect files that were previously tracked as inputs but are now
         # deleted (no longer matched and no longer present on disk).
-        for cached_path in cached_files:
-            if cached_path not in current and not stat.get(cached_path):
-                self.logger.trace(f"Previously-tracked input file '{cached_path}' has been deleted")
-                changed_files.append(cached_path)
+        for cached_path in _deleted_files(probe, cached_files, current):
+            self.logger.trace(f"Previously-tracked input file '{cached_path}' has been deleted")
+            changed_files.append(cached_path)
 
         return changed_files
 
@@ -1973,7 +2040,9 @@ class Executor:
         Returns:
         List of rendered output path patterns (glob patterns as strings)
         """
-        return list(self._rendered_self_maps(task, args_dict)["outputs_indexed"])
+        return _with_braces_expanded(
+            self._rendered_self_maps(task, args_dict)["outputs_indexed"]
+        )
 
     def _check_outputs_missing(
         self,
@@ -2013,10 +2082,9 @@ class Executor:
         )
         self.logger.trace(f"Checking {len(output_paths)} output pattern(s) for task '{task.name}'")
 
-        # One probe resolves both pattern matches and the existence of
-        # previously-tracked output files.
         probe = self._freshness_probe(task, process_runner)
-        stat = probe.stat_patterns(output_paths + cached_files)
+        stat = probe.stat_patterns(output_paths)
+        current = {path for matches in stat.values() for path in matches}
 
         for pattern in output_paths:
             matches = stat.get(pattern, {})
@@ -2030,10 +2098,9 @@ class Executor:
         # deleted. This catches the case where a glob like "build/bin/*" previously
         # matched [exe1, exe2] but now only matches [exe2] — exe1 is missing even
         # though the pattern still has matches.
-        for file_path in cached_files:
-            if not stat.get(file_path):
-                self.logger.trace(f"Previously-tracked output file '{file_path}' is now missing")
-                missing_patterns.append(file_path)
+        for file_path in _deleted_files(probe, cached_files, current):
+            self.logger.trace(f"Previously-tracked output file '{file_path}' is now missing")
+            missing_patterns.append(file_path)
 
         return missing_patterns
 
@@ -2073,9 +2140,12 @@ class Executor:
             container_dir = self._container_working_dir(task, env, host_working_dir)
 
             def run(argv: list[str]) -> str:
-                return self.docker_manager.capture_in_container(
-                    env, argv, process_runner
-                )
+                try:
+                    return self.docker_manager.capture_in_container(
+                        env, argv, process_runner
+                    )
+                except docker_module.ContainerCommandNotFound as e:
+                    raise CannotLookUpFiles(argv[0]) from e
 
             return RunnerProbe(container_dir or str(host_working_dir), run)
 
