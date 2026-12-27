@@ -79,6 +79,17 @@ class TestDependencyArgRendering(unittest.TestCase):
         self.assertEqual(self._run("main").exit_code, 0)
         self.assertEqual(ran.read_text().count("run"), 2)
 
+    def test_a_changed_variable_runs_the_dependency_and_the_task_again(self):
+        self._write('["{{ var.n }}"]')
+        self.assertEqual(self._run("main").exit_code, 0)
+
+        recipe = self.root / "tasktree.yaml"
+        recipe.write_text(recipe.read_text().replace("n: hello", "n: goodbye"))
+        self.assertEqual(self._run("main").exit_code, 0)
+
+        self.assertTrue((self.root / "goodbye.txt").exists())
+        self.assertEqual((self.root / "ran.txt").read_text().count("run"), 2)
+
     def test_an_imported_task_uses_its_own_files_variables(self):
         (self.root / "lib.yaml").write_text(RECIPE % '["{{ var.n }}"]')
         (self.root / "tasktree.yaml").write_text(

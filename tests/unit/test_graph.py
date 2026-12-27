@@ -735,6 +735,12 @@ class TestResolveDependencyInvocation(unittest.TestCase):
     def test_a_boolean_is_written_as_yaml_does(self):
         self.assertEqual(self._resolve(["{{ arg.on }}"], on=True), {"mode": "true"})
 
+    def test_references_in_a_raw_block_are_left_as_written(self):
+        for text in ("{{ arg.typo }}", "{{ self.inputs.x }}", "{{ tt.timestamp }}"):
+            with self.subTest(text=text):
+                filled_in = self._resolve([f"{{% raw %}}{text}{{% endraw %}}"])
+                self.assertEqual(filled_in, {"mode": text})
+
     def test_built_in_variables_are_filled_in(self):
         for name, expected in (
             ("project_root", str(Path("/project").resolve())),

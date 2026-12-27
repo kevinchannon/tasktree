@@ -103,17 +103,32 @@ def resolve_dependency_invocation(
     DependencyInvocation("build", {"mode": "production"})
     """
     # Anything of another shape is for parse_dependency_spec to accept or refuse
-    if isinstance(dep_spec, dict) and len(dep_spec) == 1:
+    if not isinstance(dep_spec, dict) or len(dep_spec) != 1:
+        return parse_dependency_spec(dep_spec, recipe)
 
-        def fill(value: str) -> str:
-            return _render_dependency_arg(
-                value, parent_task_name, parent_args, parent_exported_args, recipe
-            )
+    builtins = {
+        **host_builtin_variables(recipe.project_root, recipe.recipe_path),
+        "task_name": parent_task_name,
+    }
+    context = build_dependency_arg_config(
+        variables=recipe.evaluated_variables,
+        args=parent_args,
+        exported_args=parent_exported_args,
+        builtins=builtins,
+    )
 
-        task_name, arg_spec = next(iter(dep_spec.items()))
-        dep_spec = {task_name: map_strings(arg_spec, fill)}
+    def check_refs(refs: dict[str, set[str]]) -> None:
+        _check_refs_are_available(refs)
+        _check_refs_are_defined("Built-in variable", refs["tt"], builtins)
+        _check_refs_are_defined(
+            "Argument", refs["arg"], parent_args, unusable=parent_exported_args
+        )
 
-    return parse_dependency_spec(dep_spec, recipe)
+    def fill(value: str) -> str:
+        return _render_dependency_arg(value, parent_task_name, context, check_refs)
+
+    task_name, arg_spec = next(iter(dep_spec.items()))
+    return parse_dependency_spec({task_name: map_strings(arg_spec, fill)}, recipe)
 
 
 _TIME_VARIES = (
@@ -136,34 +151,15 @@ _UNAVAILABLE_BUILTINS = {
 def _render_dependency_arg(
     value: str,
     parent_task_name: str,
-    parent_args: dict[str, Any],
-    parent_exported_args: set[str],
-    recipe: Recipe,
+    context: dict[str, Any],
+    check_refs: Callable[[dict[str, set[str]]], None],
 ) -> str:
     """
     Fill in the templates in one argument that a task passes to a dependency.
     """
     try:
-        builtins = {
-            **host_builtin_variables(recipe.project_root, recipe.recipe_path),
-            "task_name": parent_task_name,
-        }
-        refs = collect_template_refs(value)
-        _check_refs_are_available(refs)
-        _check_refs_are_defined("Built-in variable", refs["tt"], builtins)
-        _check_refs_are_defined(
-            "Argument", refs["arg"], parent_args, unusable=parent_exported_args
-        )
-        return render(
-            value,
-            build_dependency_arg_config(
-                variables=recipe.evaluated_variables,
-                args=parent_args,
-                exported_args=parent_exported_args,
-                builtins=builtins,
-            ),
-            parent_task_name,
-        )
+        check_refs(collect_template_refs(value))
+        return render(value, context, parent_task_name)
     except ValueError as e:
         raise ValueError(
             f"Task '{parent_task_name}': cannot fill in an argument for a dependency\n"
