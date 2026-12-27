@@ -689,6 +689,9 @@ class Recipe:
                     env.working_dir, self.evaluated_variables
                 )
 
+            if isinstance(env, DockerImageRunner):
+                env.image = substitute_variables(env.image, self.evaluated_variables)
+
             # Container-only fields: only present on containerised runners
             if isinstance(env, ContainerisedRunner):
                 if env.volumes:

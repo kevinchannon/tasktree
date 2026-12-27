@@ -26,7 +26,7 @@ from tasktree.graph import (
 )
 from tasktree.hasher import hash_args, hash_task, make_cache_key
 from tasktree.logging import Logger, LogLevel
-from tasktree.parser import ArgSpec, DockerArgs, Recipe, Task, Runner, HostRunner, ContainerisedRunner, NixRunner, platform_default_interpreter, container_default_interpreter, nix_default_interpreter
+from tasktree.parser import ArgSpec, DockerArgs, Recipe, Task, Runner, HostRunner, ContainerisedRunner, DockerImageRunner, NixRunner, platform_default_interpreter, container_default_interpreter, nix_default_interpreter
 from tasktree.interpreter import Interpreter
 from tasktree.process_runner import ProcessRunner, TaskOutputTypes
 from tasktree.state import StateManager, TaskState
@@ -1322,11 +1322,14 @@ class Executor:
                 preamble=subst(env.interpreter.preamble) if env.interpreter.preamble else "",
             )
 
-        # Substitute in dockerfile (builtin vars first, then env vars)
-        substituted_dockerfile = subst(env.dockerfile) if env.dockerfile else ""
-
-        # Substitute in context (builtin vars first, then env vars)
-        substituted_context = subst(env.context) if env.context else ""
+        # Where the image comes from differs by kind of runner
+        if isinstance(env, DockerImageRunner):
+            image_source = {"image": subst(env.image)}
+        else:
+            image_source = {
+                "dockerfile": subst(env.dockerfile) if env.dockerfile else "",
+                "context": subst(env.context) if env.context else "",
+            }
 
         # Create new environment with substituted values
         return replace(
@@ -1337,8 +1340,7 @@ class Executor:
             working_dir=substituted_working_dir,
             args=DockerArgs(build=substituted_build_args, run=substituted_run_args),
             interpreter=substituted_interpreter,
-            dockerfile=substituted_dockerfile,
-            context=substituted_context,
+            **image_source,
         )
 
     def _run_task_in_docker(
