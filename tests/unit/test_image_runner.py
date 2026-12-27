@@ -111,6 +111,58 @@ class TestImageRunnerTemplates(unittest.TestCase):
 
             self.assertEqual(recipe.runners["py"].image, "python:3.12-slim")
 
+    @patch.dict(os.environ, {"ARCH": "arm64"})
+    def test_platform_templates_are_filled_in(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tasktree.yaml").write_text(
+                "variables:\n"
+                "  os: linux\n"
+                "runners:\n"
+                "  py:\n"
+                "    type: containerised\n"
+                "    engine: docker\n"
+                "    image: a\n"
+                '    platform: "{{ var.os }}/{{ env.ARCH }}"\n'
+                "tasks:\n"
+                "  t:\n"
+                "    runner: py\n"
+                "    cmd: echo\n"
+            )
+            recipe = parse_recipe(root / "tasktree.yaml")
+            recipe.evaluate_variables("t")
+            executor = Executor(
+                recipe, StateManager(root), logger_stub, make_process_runner
+            )
+
+            rendered = executor._substitute_builtin_in_runner(
+                recipe.runners["py"], {"task_name": "t"}
+            )
+
+            self.assertEqual(rendered.platform, "linux/arm64")
+
+    def test_an_image_that_is_gone_counts_as_changed(self):
+        executor = Executor(
+            Recipe(tasks={}, project_root=Path("."), recipe_path=Path("t.yaml")),
+            Mock(),
+            logger_stub,
+            make_process_runner,
+        )
+        cached = Mock(input_state={"_runner_image_fp_py": "[]"})
+
+        with patch.object(
+            executor, "_docker_env_for_top_level_task", return_value=_image_runner()
+        ), patch.object(
+            executor, "_get_effective_runner_name", return_value="py"
+        ), patch("subprocess.run", _FakeDocker()):
+            changed = executor._image_fingerprint_changed(
+                Mock(),
+                cached,
+                make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            )
+
+        self.assertTrue(changed)
+
     def test_per_task_references_are_refused(self):
         for reference in ("{{ arg.tag }}", "{{ dep.a.outputs.b }}"):
             with self.subTest(reference=reference), TemporaryDirectory() as tmpdir:
