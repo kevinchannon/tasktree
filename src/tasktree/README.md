@@ -1062,6 +1062,45 @@ tasks:
 - **No mixed positional and named**: Choose one form per dependency
 - **Single-key dicts**: `{task1: [x], task2: [y]}` is invalid (multi-key not allowed)
 
+**Templates in arguments:**
+
+The arguments passed to a dependency can be [templates](#template-substitution), so a task can pass on its own arguments, or a value worked out from them:
+
+```yaml
+variables:
+  registry: registry.example.com
+
+tasks:
+  build:
+    args: [image, mode]
+    cmd: echo "Building {{ arg.image }} in {{ arg.mode }} mode"
+
+  deploy:
+    args: [environment]
+    deps:
+      - build:
+          image: "{{ var.registry }}/app-{{ arg.environment }}"
+          mode: "{% if arg.environment == 'prod' %}release{% else %}debug{% endif %}"
+    cmd: echo "Deploying to {{ arg.environment }}"
+```
+
+They are filled in while Task Tree works out which tasks to run, so only what is known by then can be used. That is `{{ arg.* }}`, `{{ var.* }}`, `{{ env.* }}` and most of `{{ tt.* }}`, where `arg` and `tt.task_name` are those of the calling task. These are reported as an error:
+
+| Cannot be used | Why not |
+|----------------|---------|
+| [Exported arguments](#exported-arguments) (`$name`) | They are only available as environment variables in the command |
+| `{{ self.* }}` | A task's own inputs and outputs are filled in later |
+| `{{ dep.* }}` | The outputs of dependencies are not known until the dependencies are |
+| `{{ tt.working_dir }}` | It is not known until the task runs |
+| `{{ tt.timestamp }}`, `{{ tt.timestamp_unix }}` | Dependencies are worked out several times in a run, and each could get a different time |
+
+To pass literal braces to a dependency, wrap them in a [`{% raw %}` block](#gotcha-literal----in-commands):
+
+```yaml
+deps:
+  - list-containers: ["{% raw %}{{ .Names }}{% endraw %}"]
+```
+
 **Validation:**
 
 Validation happens at graph construction time with clear error messages:

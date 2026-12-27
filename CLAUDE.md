@@ -67,7 +67,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/executor.py`** (~2,260 lines): Task execution logic, incremental execution engine, state tracking, built-in variables, subprocess management, and the rendering of task fields and patterns at the point each is used
 - **`src/tasktree/graph.py`** (~730 lines): Dependency resolution using graphlib.TopologicalSorter, parameterized dependencies, cycle detection, implicit inputs inherited from dependencies
 - **`src/tasktree/raw_merge.py`** (~680 lines): Import merging on plain dicts — namespacing, `run_in` blanket overrides, pinned-runner rewrites, variable-reference rewriting, reachability and pruning — all before any object is built, so the schema has a tree to validate
-- **`src/tasktree/substitution.py`** (~520 lines): The remaining regex substituters: dependency outputs, self-references, dependency arguments, and runner fields. Task fields render through `rendering.py` instead
+- **`src/tasktree/substitution.py`** (~330 lines): The remaining regex substituters: dependency outputs, self-references, and runner fields. Task fields, and the arguments passed to dependencies, render through `rendering.py` instead
 - **`src/tasktree/docker.py`** (~490 lines): Docker image building and container execution, user mapping, volume mounts, build args
 - **`src/tasktree/process_runner.py`** (~410 lines): Subprocess execution and task output modes
 - **`src/tasktree/config.py`** (~300 lines): Machine-level configuration loading — a second entry point for runner construction, which validates its runner against the recipe schema's runner definition
@@ -194,7 +194,7 @@ Tasks are defined in YAML with the following structure:
 tasks:
   task-name:
     desc: Description (optional)
-    deps: [dependency-tasks]  # Can include parameterized dependencies: dep-name(arg1, key=value)
+    deps: [dependency-tasks]  # Can include parameterized dependencies: {dep-name: [arg1]} or {dep-name: {key: value}}
     inputs:
       - pattern1  # Anonymous glob patterns
       - name: glob-pattern  # Named inputs for reference
@@ -296,7 +296,8 @@ Tasks can pass arguments to their dependencies:
 tasks:
   caller:
     deps:
-      - dependency(value1, key=value2)  # Positional and named args
+      - dependency: [value1, "{{ arg.mode }}"]  # Positional args
+      - dependency: { key: "{{ var.name }}" }  # Named args
 ```
 
 ### Runner Architecture
