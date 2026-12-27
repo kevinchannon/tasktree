@@ -164,6 +164,39 @@ class TestImageRunnerTemplates(unittest.TestCase):
 
         self.assertTrue(changed)
 
+    def test_the_image_that_runs_is_the_one_fingerprinted(self):
+        dockerfile_runner = DockerRunner(name="py", dockerfile="Dockerfile", context=".")
+        for runner, image in (
+            (dockerfile_runner, "sha256:abc"),
+            (_image_runner(), "python:3.12-slim"),
+        ):
+            with self.subTest(image=image):
+                executor = Executor(
+                    Recipe(tasks={}, project_root=Path("."), recipe_path=Path("t.yaml")),
+                    Mock(),
+                    logger_stub,
+                    make_process_runner,
+                )
+                process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
+                cached = Mock(input_state={"_runner_image_fp_py": "[]"})
+                fingerprint = Mock(return_value="[]")
+                executor.docker_manager.image_content_fingerprint = fingerprint
+
+                with patch.object(
+                    executor, "_docker_env_for_top_level_task", return_value=runner
+                ), patch.object(
+                    executor, "_get_effective_runner_name", return_value="py"
+                ), patch("subprocess.run", return_value=Mock(stdout="sha256:abc\n")):
+                    executor._current_image_fingerprint(Mock(), process_runner)
+                    changed = executor._image_fingerprint_changed(
+                        Mock(), cached, process_runner
+                    )
+
+                self.assertFalse(changed)
+                self.assertEqual(
+                    [call.args[0] for call in fingerprint.call_args_list], [image] * 2
+                )
+
     def test_per_task_references_are_refused(self):
         for reference in ("{{ arg.tag }}", "{{ dep.a.outputs.b }}"):
             with self.subTest(reference=reference), TemporaryDirectory() as tmpdir:

@@ -483,7 +483,7 @@ class DockerManager:
             raise DockerError(f"Failed to inspect image {image_tag}: {e.stderr}")
 
     @staticmethod
-    def image_content_fingerprint(image_tag: str, platform_name: str = "") -> str:
+    def image_content_fingerprint(image: str, platform_name: str = "") -> str:
         """
         Return a content fingerprint for a built image.
 
@@ -495,7 +495,7 @@ class DockerManager:
         regenerates on every rebuild even when nothing changed.
 
         Args:
-            image_tag: Docker image tag (e.g. "tt-env-builder-3f9a1c2b")
+            image: Image ID or name
 
         Returns:
             A stable fingerprint string for the image's content.
@@ -505,11 +505,11 @@ class DockerManager:
         """
         try:
             return _run_docker_inspect(
-                image_tag, "{{json .RootFS.Layers}}", platform_name
+                image, "{{json .RootFS.Layers}}", platform_name
             )
         except subprocess.CalledProcessError as e:
             raise DockerError(
-                f"Failed to fingerprint image {image_tag}: {e.stderr}"
+                f"Failed to fingerprint image {image}: {e.stderr}"
             )
 
 
