@@ -1334,6 +1334,7 @@ class Executor:
         # Create new environment with substituted values
         return replace(
             env,
+            platform=subst(env.platform),
             volumes=substituted_volumes,
             env_vars=substituted_env_vars,
             ports=substituted_ports,
@@ -2134,7 +2135,9 @@ class Executor:
             return True
 
         image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
-        current_fp = self.docker_manager.image_content_fingerprint(image_tag)
+        current_fp = self.docker_manager.image_content_fingerprint(
+            image_tag, env.platform
+        )
         if current_fp != cached_fp:
             self.logger.trace(f"Image content fingerprint changed for '{env_name}'")
             return True
@@ -2188,7 +2191,7 @@ class Executor:
         if env is None:
             return None
         image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
-        return self.docker_manager.image_content_fingerprint(image_tag)
+        return self.docker_manager.image_content_fingerprint(image_tag, env.platform)
 
     def _cache_key(self, task: Task, args_dict: dict[str, Any]) -> str:
         """

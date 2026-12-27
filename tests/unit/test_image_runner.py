@@ -152,7 +152,8 @@ class TestImageRunnerTemplates(unittest.TestCase):
 class _FakeDocker:
     """Stands in for subprocess.run, holding the images that are 'present'."""
 
-    def __init__(self, present=(), pull_fails=False):
+    def __init__(self, present=(), pull_fails=False, platform="linux/arm64"):
+        self.platform = platform
         self.present = set(present)
         self.pull_fails = pull_fails
         self.commands = []
@@ -165,6 +166,10 @@ class _FakeDocker:
             if self.pull_fails:
                 raise subprocess.CalledProcessError(1, cmd)
             self.present.add(cmd[-1])
+        if "{{.Os}}/{{.Architecture}}" in cmd:
+            # Real Docker succeeds, with blanks, for a platform it lacks
+            asked = cmd[cmd.index("--platform") + 1] if "--platform" in cmd else None
+            return Mock(stdout=self.platform if asked in (None, self.platform) else "/")
         return Mock(stdout="sha256:abc\n")
 
     def ran(self, verb):
@@ -195,6 +200,66 @@ class TestImageRunnerPullPolicy(unittest.TestCase):
                 manager.ensure_image_built(runner, process_runner)
 
         self.assertEqual(docker.ran("pull"), [["docker", "pull", self.IMAGE]])
+
+
+class TestRunnerPlatform(unittest.TestCase):
+    IMAGE = "python:3.12-slim"
+
+    def _ensure(self, docker, **fields):
+        manager = DockerManager(Path("/project"), logger_stub)
+        with patch("subprocess.run", docker):
+            manager.ensure_image_built(
+                _image_runner(**fields),
+                make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            )
+        return manager
+
+    def test_a_present_image_of_another_platform_is_pulled(self):
+        docker = _FakeDocker(present=[self.IMAGE])
+        self._ensure(docker, platform="linux/amd64")
+        self.assertEqual(
+            docker.ran("pull"),
+            [["docker", "pull", "--platform", "linux/amd64", self.IMAGE]],
+        )
+
+    def test_a_present_image_of_the_platform_is_not_pulled(self):
+        for platform in ("linux/arm64", "linux/aarch64", "linux/arm64/v8"):
+            with self.subTest(platform=platform):
+                docker = _FakeDocker()
+                with patch("tasktree.docker._run_docker_inspect") as inspect:
+                    inspect.return_value = "linux/arm64"
+                    self._ensure(docker, platform=platform)
+                self.assertEqual(docker.ran("pull"), [])
+
+    def test_a_shorthand_platform_is_refused(self):
+        with self.assertRaisesRegex(DockerError, "os/arch"):
+            self._ensure(_FakeDocker(), platform="arm64")
+
+    def test_the_platform_reaches_the_container(self):
+        manager = DockerManager(Path("/project"), logger_stub)
+        flags = manager._base_run_flags(_image_runner(platform="linux/amd64"))
+        self.assertEqual(flags[flags.index("--platform") + 1], "linux/amd64")
+
+    def test_an_older_docker_is_asked_without_the_option(self):
+        def docker(cmd, **_kwargs):
+            if "--platform" in cmd:
+                raise subprocess.CalledProcessError(
+                    125, cmd, stderr="unknown flag: --platform"
+                )
+            return Mock(stdout="[\"sha256:layer\"]\n")
+
+        with patch("subprocess.run", docker):
+            fingerprint = DockerManager.image_content_fingerprint("a", "linux/amd64")
+
+        self.assertEqual(fingerprint, '["sha256:layer"]')
+
+    def test_only_a_set_platform_changes_the_hash(self):
+        plain = _image_runner()
+        self.assertNotIn("platform", plain.hash_fields())
+        self.assertNotEqual(
+            hash_runner_definition(plain),
+            hash_runner_definition(_image_runner(platform="linux/amd64")),
+        )
 
 
 class TestImageRunnerImage(unittest.TestCase):

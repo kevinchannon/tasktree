@@ -9,6 +9,44 @@ from tempfile import TemporaryDirectory
 from . import is_docker_available, run_tasktree_cli
 
 
+FOREIGN_IMAGE = "alpine:3.19"
+
+
+def _server_architecture() -> str:
+    result = subprocess.run(
+        ["docker", "version", "--format", "{{.Server.Arch}}"],
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _foreign_platform() -> str:
+    return "linux/amd64" if _server_architecture() != "amd64" else "linux/arm64"
+
+
+def _foreign_machine() -> str:
+    return "x86_64" if _foreign_platform() == "linux/amd64" else "aarch64"
+
+
+def _can_run_foreign_images() -> bool:
+    if not is_docker_available():
+        return False
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--platform",
+            _foreign_platform(),
+            FOREIGN_IMAGE,
+            "true",
+        ],
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
 class TestDockerImageRunner(unittest.TestCase):
     """
     Run tasks in a named image against real Docker.
@@ -98,6 +136,36 @@ tasks:
 
         build("FROM alpine:latest\nRUN touch /changed\n")
         self.assertGreater(self._run_successfully(), first)
+
+    def _write_uname_recipe(self, source: str, platform: str) -> None:
+        (self.project / "tasktree.yaml").write_text(f"""
+runners:
+  box:
+    type: containerised
+    engine: docker
+    {source}
+    platform: {platform}
+
+tasks:
+  build:
+    runner: box
+    cmd: uname -m > out.txt
+""")
+
+    def test_the_native_platform_can_be_named_for_both_kinds_of_runner(self):
+        (self.project / "Dockerfile").write_text("FROM alpine:latest\n")
+        for source in ("image: alpine:latest", "dockerfile: Dockerfile"):
+            with self.subTest(source=source):
+                self._write_uname_recipe(source, f"linux/{_server_architecture()}")
+                self._run_successfully()
+
+    @unittest.skipUnless(_can_run_foreign_images(), "No emulation for other platforms")
+    def test_another_platform_is_pulled_and_run(self):
+        # A tag of its own: an older Docker keeps one platform under each
+        self._write_uname_recipe(f"image: {FOREIGN_IMAGE}", _foreign_platform())
+        self._run_successfully()
+
+        self.assertEqual(self.out.read_text().strip(), _foreign_machine())
 
     def test_an_image_that_cannot_be_pulled_is_named_in_the_error(self):
         self._write_recipe("localhost:9/tasktree/absent:1")

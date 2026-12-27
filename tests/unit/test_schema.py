@@ -166,6 +166,24 @@ class TestImageRunnerSchema(unittest.TestCase):
             with self.subTest(runner=runner):
                 self._assert_invalid(runner)
 
+    def test_platform_valid_for_either_kind_of_docker_runner(self):
+        for source in ({"image": "a"}, {"dockerfile": "D"}):
+            with self.subTest(source=source):
+                _validate(
+                    _runner_recipe(
+                        {**self.DOCKER, **source, "platform": "linux/amd64"}
+                    )
+                )
+
+    def test_platform_off_a_docker_runner_invalid(self):
+        for runner in (
+            {"platform": "linux/amd64"},
+            {"type": "nix", "flake": ".", "platform": "linux/amd64"},
+            {**self.DOCKER, "image": "a", "platform": " "},
+        ):
+            with self.subTest(runner=runner):
+                self._assert_invalid(runner)
+
     def test_empty_image_invalid(self):
         self._assert_invalid({**self.DOCKER, "image": ""})
 

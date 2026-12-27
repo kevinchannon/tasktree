@@ -134,6 +134,7 @@ class ContainerisedRunner(Runner):
     ports: list[str] = field(default_factory=list)  # Port mappings
     env_vars: dict[str, str] = field(default_factory=dict)  # Environment variables
     run_as_root: bool = False  # If True, skip user mapping (run as root in container)
+    platform: str = ""  # 'os/arch' of the image; empty leaves it to Docker
 
     def hash_fields(self) -> dict:
         return {
@@ -142,6 +143,8 @@ class ContainerisedRunner(Runner):
             "volumes": sorted(self.volumes),
             "ports": sorted(self.ports),
             "env_vars": dict(sorted(self.env_vars.items())),
+            # Only when set, so that adding the field re-ran nothing
+            **({"platform": self.platform} if self.platform else {}),
         }
 
 
@@ -697,6 +700,10 @@ class Recipe:
 
             # Container-only fields: only present on containerised runners
             if isinstance(env, ContainerisedRunner):
+                env.platform = substitute_variables(
+                    env.platform, self.evaluated_variables
+                )
+
                 if env.volumes:
                     env.volumes = [
                         substitute_variables(vol, self.evaluated_variables)
@@ -2003,6 +2010,7 @@ def containerised_runner_from_config(
         ports=config.get("ports", []),
         env_vars=config.get("env_vars", {}),
         run_as_root=config.get("run_as_root", False),
+        platform=config.get("platform", ""),
     )
     if "image" in config:
         return DockerImageRunner(

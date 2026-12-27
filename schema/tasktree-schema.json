@@ -435,6 +435,11 @@
           "description": "When to pull an 'image': 'missing' (default) pulls only if it is not present locally, 'always' pulls once every time tt runs it",
           "default": "missing"
         },
+        "platform": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Platform for the image, as 'os/arch' (e.g. 'linux/amd64'). Used to build or pull it and to run it. Default: Docker's own choice"
+        },
         "context": {
           "type": "string",
           "description": "Path to Docker build context directory (relative to recipe file). Defaults to the directory of the Dockerfile if not specified."
@@ -490,6 +495,7 @@
               { "not": { "required": ["dockerfile"] } },
               { "not": { "required": ["image"] } },
               { "not": { "required": ["pull"] } },
+              { "not": { "required": ["platform"] } },
               { "not": { "required": ["context"] } },
               { "not": { "required": ["volumes"] } },
               { "not": { "required": ["ports"] } },
@@ -564,6 +570,7 @@
               { "not": { "required": ["dockerfile"] } },
               { "not": { "required": ["image"] } },
               { "not": { "required": ["pull"] } },
+              { "not": { "required": ["platform"] } },
               { "not": { "required": ["context"] } },
               { "not": { "required": ["volumes"] } },
               { "not": { "required": ["ports"] } },

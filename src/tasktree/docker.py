@@ -30,6 +30,19 @@ class DockerError(Exception):
     pass
 
 
+# Other names Docker accepts for an architecture, which it reports differently
+_ARCHITECTURE_ALIASES = {"x86_64": "amd64", "aarch64": "arm64"}
+
+
+def _os_and_architecture(platform_name: str) -> list[str]:
+    parts = platform_name.lower().split("/")[:2]
+    return [_ARCHITECTURE_ALIASES.get(part, part) for part in parts]
+
+
+def _platform_args(platform_name: str) -> list[str]:
+    return ["--platform", platform_name] if platform_name else []
+
+
 class DockerManager:
     """
     Manages Docker image building and container execution.
@@ -48,7 +61,8 @@ class DockerManager:
         self._built_images: dict[
             str, tuple[str, str]
         ] = {}  # env_name -> (image_tag, image_id) cache
-        self._pulled_images: set[str] = set()  # pulled this invocation
+        # (image, platform) pairs pulled this invocation
+        self._pulled_images: set[tuple[str, str]] = set()
 
     @staticmethod
     def _should_add_user_flag() -> bool:
@@ -90,6 +104,7 @@ class DockerManager:
 
         # Check if docker is available
         self._check_docker_available()
+        self._check_platform(env)
 
         if isinstance(env, DockerImageRunner):
             image_tag = self._prepare_named_image(env, process_runner)
@@ -102,6 +117,16 @@ class DockerManager:
         # Cache both tag and ID
         self._built_images[env.name] = (image_tag, image_id)
         return image_tag, image_id
+
+    @staticmethod
+    def _check_platform(env: ContainerisedRunner) -> None:
+        # A shorthand such as 'arm64' could never be matched against what
+        # Docker reports, so the image would be pulled on every run
+        if env.platform and len(_os_and_architecture(env.platform)) != 2:
+            raise DockerError(
+                f"Runner '{env.name}': platform '{env.platform}' should be "
+                f"'os/arch', such as 'linux/amd64'"
+            )
 
     def _build_image(self, env: DockerRunner, process_runner: ProcessRunner) -> str:
         """
@@ -131,6 +156,7 @@ class DockerManager:
                 "-f",
                 str(dockerfile_path),
             ]
+            docker_build_cmd.extend(_platform_args(env.platform))
 
             # Add build args if environment has them
             docker_build_cmd.extend(env.args.build)
@@ -173,9 +199,9 @@ class DockerManager:
             )
 
         if env.pull == "always":
-            if env.image not in self._pulled_images:
+            if (env.image, env.platform) not in self._pulled_images:
                 self._pull_image(env, process_runner)
-        elif not self._is_image_present(env.image):
+        elif not self._is_image_present(env.image, env.platform):
             self._pull_image(env, process_runner)
         return env.image
 
@@ -184,22 +210,28 @@ class DockerManager:
     ) -> None:
         try:
             process_runner.run(
-                ["docker", "pull", env.image], check=True, capture_output=False
+                ["docker", "pull", *_platform_args(env.platform), env.image],
+                check=True,
+                capture_output=False,
             )
         except subprocess.CalledProcessError as e:
             raise DockerError(
                 f"Failed to pull image '{env.image}' for runner '{env.name}': "
                 f"docker pull exited with code {e.returncode}"
             ) from e
-        self._pulled_images.add(env.image)
+        self._pulled_images.add((env.image, env.platform))
 
     @staticmethod
-    def _is_image_present(image: str) -> bool:
+    def _is_image_present(image: str, platform_name: str) -> bool:
         try:
-            _run_docker_inspect(image)
+            found = _run_docker_inspect(image, "{{.Os}}/{{.Architecture}}", platform_name)
         except subprocess.CalledProcessError:
             return False
-        return True
+        # Asked about a platform it does not have, Docker can succeed and
+        # report blanks, so the answer has to be read
+        return not platform_name or _os_and_architecture(
+            found
+        ) == _os_and_architecture(platform_name)
 
     def run_in_container(
         self,
@@ -305,6 +337,7 @@ class DockerManager:
         if not env.run_as_root and self._should_add_user_flag():
             flags.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
 
+        flags.extend(_platform_args(env.platform))
         flags.extend(env.args.run)
 
         # Auto-mount the project root at its own (resolved) path unless the user
@@ -463,7 +496,7 @@ class DockerManager:
             raise DockerError(f"Failed to inspect image {image_tag}: {e.stderr}")
 
     @staticmethod
-    def image_content_fingerprint(image_tag: str) -> str:
+    def image_content_fingerprint(image_tag: str, platform_name: str = "") -> str:
         """
         Return a content fingerprint for a built image.
 
@@ -484,20 +517,9 @@ class DockerManager:
             DockerError: If the image cannot be inspected.
         """
         try:
-            result = subprocess.run(
-                [
-                    "docker",
-                    "image",
-                    "inspect",
-                    "--format",
-                    "{{json .RootFS.Layers}}",
-                    image_tag,
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
+            return _run_docker_inspect(
+                image_tag, "{{json .RootFS.Layers}}", platform_name
             )
-            return result.stdout.strip()
         except subprocess.CalledProcessError as e:
             raise DockerError(
                 f"Failed to fingerprint image {image_tag}: {e.stderr}"
@@ -536,25 +558,43 @@ def resolve_container_working_dir(
         return f"/{task_working_dir.lstrip('/')}"
 
 
-def _run_docker_inspect(image_name: str) -> str:
+def _run_docker_inspect(
+    image_name: str, template: str = "{{.Id}}", platform_name: str = ""
+) -> str:
     """
-    Run 'docker image inspect --format={{.Id}}' and return the stripped image ID.
+    Run 'docker image inspect' and return the stripped output of a template.
 
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
+    template: Go template for what to report
+    platform_name: Which of a multi-platform image's variants to report on.
+        A Docker too old to be asked holds only one, so it is asked plainly.
 
     Returns:
-    Stripped image ID string
+    Stripped output
 
     Raises:
     subprocess.CalledProcessError: If image not found or inspect fails
     FileNotFoundError: If docker is not installed
     PermissionError: If docker daemon is unavailable
     """
-    result = subprocess.run(
-        ["docker", "image", "inspect", "--format={{.Id}}", image_name],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout.strip()
+
+    def inspect(options: list[str]) -> str:
+        result = subprocess.run(
+            ["docker", "image", "inspect", *options, "--format", template, image_name],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    try:
+        return inspect(_platform_args(platform_name))
+    except subprocess.CalledProcessError as e:
+        if platform_name and _lacks_platform_option(e.stderr or ""):
+            return inspect([])
+        raise
+
+
+def _lacks_platform_option(stderr: str) -> bool:
+    return "unknown flag: --platform" in stderr or "requires API version" in stderr
