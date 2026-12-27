@@ -39,18 +39,6 @@ def _os_and_architecture(platform_name: str) -> list[str]:
     return [_ARCHITECTURE_ALIASES.get(part, part) for part in parts]
 
 
-def _means_missing(stderr: str) -> bool:
-    """
-    Whether a failed lookup says Docker simply does not have the image, rather
-    than that it could not be asked: no daemon, no permission, a bad name.
-    """
-    reason = stderr.lower()
-    return (
-        "no such image" in reason
-        or "does not provide the specified platform" in reason
-    )
-
-
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
 
@@ -213,7 +201,7 @@ class DockerManager:
         if env.pull == "always":
             if (env.image, env.platform) not in self._pulled_images:
                 self._pull_image(env, process_runner)
-        elif not self._is_image_present(env):
+        elif not self._is_image_present(env.image, env.platform):
             self._pull_image(env, process_runner)
         return env.image
 
@@ -238,23 +226,18 @@ class DockerManager:
         self._pulled_images.add((env.image, env.platform))
 
     @staticmethod
-    def _is_image_present(env: DockerImageRunner) -> bool:
+    def _is_image_present(image: str, platform_name: str) -> bool:
+        # Why a lookup failed is not asked: the pull that follows meets the
+        # same trouble, and Docker's account of it is the one worth showing
         try:
-            found = _run_docker_inspect(
-                env.image, "{{.Os}}/{{.Architecture}}", env.platform
-            )
-        except subprocess.CalledProcessError as e:
-            if _means_missing(e.stderr or ""):
-                return False
-            raise DockerError(
-                f"Could not look up image '{env.image}' for runner "
-                f"'{env.name}': {(e.stderr or '').strip()}"
-            ) from e
+            found = _run_docker_inspect(image, "{{.Os}}/{{.Architecture}}", platform_name)
+        except subprocess.CalledProcessError:
+            return False
         # Asked about a platform it does not have, Docker can succeed and
         # report blanks, so the answer has to be read
-        return not env.platform or _os_and_architecture(
+        return not platform_name or _os_and_architecture(
             found
-        ) == _os_and_architecture(env.platform)
+        ) == _os_and_architecture(platform_name)
 
     def run_in_container(
         self,
@@ -591,7 +574,8 @@ def _run_docker_inspect(
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
     template: Go template for what to report
     platform_name: Which of a multi-platform image's variants to report on.
-        A Docker too old to be asked holds only one, so it is asked plainly.
+        A Docker too old to be asked holds only one, so a failed request is
+        repeated without it.
 
     Returns:
     Stripped output
@@ -613,11 +597,7 @@ def _run_docker_inspect(
 
     try:
         return inspect(_platform_args(platform_name))
-    except subprocess.CalledProcessError as e:
-        if platform_name and _lacks_platform_option(e.stderr or ""):
-            return inspect([])
-        raise
-
-
-def _lacks_platform_option(stderr: str) -> bool:
-    return "unknown flag: --platform" in stderr or "requires API version" in stderr
+    except subprocess.CalledProcessError:
+        if not platform_name:
+            raise
+        return inspect([])
