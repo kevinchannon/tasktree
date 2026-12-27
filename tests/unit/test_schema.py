@@ -118,6 +118,26 @@ class TestImageRunnerSchema(unittest.TestCase):
             _runner_recipe({**self.DOCKER, "image": "a", "args": {"run": ["--init"]}})
         )
 
+    def test_image_with_the_other_container_fields_valid(self):
+        _validate(
+            _runner_recipe(
+                {
+                    **self.DOCKER,
+                    "image": "a",
+                    "volumes": [".:/src"],
+                    "ports": ["8080:80"],
+                    "env_vars": {"A": "b"},
+                    "run_as_root": True,
+                }
+            )
+        )
+
+    def test_templated_image_valid(self):
+        _validate(_runner_recipe({**self.DOCKER, "image": "{{ var.registry }}/a"}))
+
+    def test_blank_image_invalid(self):
+        self._assert_invalid({**self.DOCKER, "image": "  "})
+
     def test_dockerfile_with_build_args_valid(self):
         _validate(
             _runner_recipe(

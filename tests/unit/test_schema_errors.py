@@ -112,6 +112,11 @@ class TestImageRunnerMessages(unittest.TestCase):
     def _runner_message(self, **fields) -> str:
         return _message({"runners": {"r": {**self.DOCKER, **fields}}})
 
+    def test_a_host_runner_is_told_about_its_type_not_the_image(self):
+        message = _message({"runners": {"r": {"image": "a", "context": "."}}})
+        self.assertIn("Set 'type'", message)
+        self.assertNotIn("uses an 'image'", message)
+
     def test_neither_source_names_both_choices(self):
         message = self._runner_message()
         self.assertIn("'dockerfile'", message)
