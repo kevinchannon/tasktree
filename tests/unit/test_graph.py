@@ -735,9 +735,38 @@ class TestResolveDependencyInvocation(unittest.TestCase):
     def test_a_boolean_is_written_as_yaml_does(self):
         self.assertEqual(self._resolve(["{{ arg.on }}"], on=True), {"mode": "true"})
 
+    def test_built_in_variables_are_filled_in(self):
+        for name, expected in (
+            ("project_root", str(Path("/project").resolve())),
+            ("recipe_dir", str(Path("/project").resolve())),
+            ("task_name", "main"),
+            ("user_home", str(Path.home())),
+        ):
+            with self.subTest(name=name):
+                filled_in = self._resolve([f"{{{{ tt.{name} }}}}"])
+                self.assertEqual(filled_in, {"mode": expected})
+
+    def test_built_in_variables_not_known_in_time_are_refused(self):
+        for name, why in (
+            ("working_dir", "not known until the task runs"),
+            ("timestamp", "could get a different time"),
+            ("timestamp_unix", "could get a different time"),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                    ValueError, rf"tt\.{name} }}}} cannot be used here: .*{why}"
+                ):
+                    self._resolve([f"{{{{ tt.{name} }}}}"])
+
+    def test_a_missing_built_in_variable_is_reported_with_those_that_exist(self):
+        with self.assertRaisesRegex(
+            ValueError, r"'typo' is not defined. Available: .*project_root"
+        ):
+            self._resolve(["{{ tt.typo }}"])
+
     def test_a_missing_argument_is_reported_with_those_that_exist(self):
         with self.assertRaisesRegex(
-            ValueError, r"'typo' is not defined. Available arguments: a, b$"
+            ValueError, r"'typo' is not defined. Available: a, b$"
         ):
             self._resolve(["{{ arg.typo }}"], b=1, a=1, secret="s")
 

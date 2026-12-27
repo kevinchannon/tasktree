@@ -2,7 +2,7 @@
 Dependency resolution using topological sorting.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Set
 from graphlib import TopologicalSorter
 from typing import Any
 
@@ -11,6 +11,7 @@ from tasktree.parser import (
     Recipe,
     Task,
     DependencyInvocation,
+    host_builtin_variables,
     parse_arg_spec,
     parse_dependency_spec,
 )
@@ -64,8 +65,9 @@ def resolve_dependency_invocation(
     """
     Fill in the templates in a dependency's arguments, and parse the result.
 
-    The arguments can use the parent task's arguments, recipe variables and
-    environment variables. parse_dependency_spec then converts and validates them.
+    The arguments can use the parent task's arguments, recipe variables,
+    environment variables and most built-in variables. parse_dependency_spec then
+    converts and validates them.
 
     Args:
     dep_spec: Dependency specification (str or dict with task name and args)
@@ -114,11 +116,20 @@ def resolve_dependency_invocation(
     return parse_dependency_spec(dep_spec, recipe)
 
 
+_TIME_VARIES = (
+    "dependencies are worked out several times in a run, "
+    "and each could get a different time"
+)
+
 # Why each of these cannot be used in the arguments passed to a dependency
-_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
-    "tt": "built-in variables are not available there",
+_UNAVAILABLE_NAMESPACES = {
     "self": "a task's own inputs and outputs are filled in later",
     "dep": "the outputs of dependencies are not known until the dependencies are",
+}
+_UNAVAILABLE_BUILTINS = {
+    "working_dir": "it is not known until the task runs",
+    "timestamp": _TIME_VARIES,
+    "timestamp_unix": _TIME_VARIES,
 }
 
 
@@ -133,13 +144,23 @@ def _render_dependency_arg(
     Fill in the templates in one argument that a task passes to a dependency.
     """
     try:
-        _check_dependency_arg_refs(value, parent_args, parent_exported_args)
+        builtins = {
+            **host_builtin_variables(recipe.project_root, recipe.recipe_path),
+            "task_name": parent_task_name,
+        }
+        refs = collect_template_refs(value)
+        _check_refs_are_available(refs)
+        _check_refs_are_defined("Built-in variable", refs["tt"], builtins)
+        _check_refs_are_defined(
+            "Argument", refs["arg"], parent_args, unusable=parent_exported_args
+        )
         return render(
             value,
             build_dependency_arg_config(
                 variables=recipe.evaluated_variables,
                 args=parent_args,
                 exported_args=parent_exported_args,
+                builtins=builtins,
             ),
             parent_task_name,
         )
@@ -151,23 +172,41 @@ def _render_dependency_arg(
         ) from e
 
 
-def _check_dependency_arg_refs(
-    value: str, parent_args: dict[str, Any], parent_exported_args: set[str]
-) -> None:
-    refs = collect_template_refs(value)
-    for prefix, reason in _UNAVAILABLE_IN_DEPENDENCY_ARGS.items():
+def _check_refs_are_available(refs: dict[str, set[str]]) -> None:
+    for prefix, reason in _UNAVAILABLE_NAMESPACES.items():
         for name in sorted(refs[prefix]):
             raise ValueError(
                 f"{{{{ {prefix}.{name} }}}} cannot be used here: {reason}.\n"
-                f"Use {{{{ arg.* }}}}, {{{{ var.* }}}} or {{{{ env.* }}}} instead."
+                f"Use {{{{ arg.* }}}}, {{{{ var.* }}}}, {{{{ env.* }}}} "
+                f"or {{{{ tt.* }}}} instead."
             )
-    for name in sorted(ref.split(".")[0] for ref in refs["arg"]):
-        if name not in parent_args and name not in parent_exported_args:
-            available = ", ".join(sorted(set(parent_args) - parent_exported_args))
-            raise ValueError(
-                f"Argument '{name}' is not defined. "
-                f"Available arguments: {available or '(none)'}"
-            )
+    for name in sorted(_first_segments(refs["tt"]) & _UNAVAILABLE_BUILTINS.keys()):
+        raise ValueError(
+            f"{{{{ tt.{name} }}}} cannot be used here: {_UNAVAILABLE_BUILTINS[name]}."
+        )
+
+
+def _check_refs_are_defined(
+    kind: str,
+    names: set[str],
+    defined: Mapping[str, Any],
+    unusable: Set[str] = frozenset(),
+) -> None:
+    """
+    Report a name that is not defined, with those that are.
+
+    Ones that exist but cannot be used are left for the render, which says why.
+    """
+    for name in sorted(_first_segments(names) - defined.keys() - unusable):
+        available = ", ".join(sorted(defined.keys() - unusable))
+        raise ValueError(
+            f"{kind} '{name}' is not defined. Available: {available or '(none)'}"
+        )
+
+
+def _first_segments(names: set[str]) -> set[str]:
+    """The names themselves, without any attribute or method that follows them."""
+    return {name.split(".")[0] for name in names}
 
 
 class CycleError(Exception):

@@ -13,19 +13,20 @@ from tasktree.cli import app
 RECIPE = """
 variables:
   n: hello
+  from_command: { eval: echo evaluated }
 tasks:
   dep:
     args: [who]
     inputs: [in.txt]
     outputs: ["{{ arg.who }}.txt"]
-    cmd: echo "{{ arg.who }}" > "{{ arg.who }}.txt"
+    cmd: echo done > "{{ arg.who }}.txt"
   main:
     args:
       - a: { default: given }
       - $shell_only: { default: hidden }
     deps: [{ dep: %s }]
-    outputs: [main.txt]
-    cmd: echo run >> main.txt
+    outputs: [ran.txt]
+    cmd: echo run >> ran.txt
 """
 
 
@@ -48,9 +49,11 @@ class TestDependencyArgRendering(unittest.TestCase):
     def test_templates_are_filled_in(self):
         for template, expected in (
             ("{{ var.n }}", "hello"),
+            ("{{ var.from_command }}", "evaluated"),
             ("{{ env.TT_TEST_WHO }}", "from-env"),
             ("{{ arg.a }}", "given"),
             ("{{arg.a}}", "given"),
+            ("{{ tt.task_name }}", "main"),
             ("{{ arg.a | upper }}-{{ var.n }}", "GIVEN-hello"),
             ("{% if arg.a == 'given' %}yes{% else %}no{% endif %}", "yes"),
             ("{% raw %}{{ .Names }}{% endraw %}", "{{ .Names }}"),
@@ -62,11 +65,11 @@ class TestDependencyArgRendering(unittest.TestCase):
                     output.unlink(missing_ok=True)
                     result = self._run("--force", "main")
                     self.assertEqual(result.exit_code, 0, result.output)
-                    self.assertEqual(output.read_text(), f"{expected}\n")
+                    self.assertTrue(output.exists(), os.listdir(self.root))
 
     def test_what_a_dependency_wrote_is_an_input_of_the_task(self):
         self._write('["{{ var.n }}"]')
-        ran = self.root / "main.txt"
+        ran = self.root / "ran.txt"
 
         for _ in range(2):
             self.assertEqual(self._run("main").exit_code, 0)
@@ -93,10 +96,9 @@ class TestDependencyArgRendering(unittest.TestCase):
         for template, said in (
             ("{{ self.inputs.x }}", "{{ self.inputs.x }} cannot be used here"),
             ("{{ dep.dep.outputs.x }}", "{{ dep.dep.outputs.x }} cannot be used here"),
-            ("{{ tt.user_name }}", "{{ tt.user_name }} cannot be used here"),
+            ("{{ tt.timestamp }}", "{{ tt.timestamp }} cannot be used here"),
             ("{{ arg.typo }}", "Argument 'typo' is not defined"),
             ("{{ arg.shell_only }}", "Argument 'shell_only' is exported"),
-            ("{{ var.typo }}", "'typo' is not defined"),
             ("{{ env.TT_TEST_UNSET }}", "'TT_TEST_UNSET' is not set"),
             ("{{ .Names }}", "Malformed template"),
         ):
@@ -108,8 +110,17 @@ class TestDependencyArgRendering(unittest.TestCase):
                 self.assertIsInstance(result.exception, SystemExit)
                 self.assertIn(said, output)
                 self.assertNotIn("Traceback", output)
-                if "var.typo" not in template:  # Found before tasks are looked at
-                    self.assertIn("Task 'main': cannot fill in an argument", output)
+                self.assertIn("Task 'main': cannot fill in an argument", output)
+
+    def test_a_variable_that_is_not_defined_is_a_recipe_error(self):
+        # Found while evaluating variables, before any dependency is looked at
+        self._write('["{{ var.typo }}"]')
+
+        result = self._run("main")
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIsInstance(result.exception, SystemExit)
+        self.assertIn("'typo' is not defined", " ".join(result.output.split()))
 
 
 if __name__ == "__main__":

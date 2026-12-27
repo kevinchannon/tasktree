@@ -249,6 +249,7 @@ def build_dependency_arg_config(
     variables: Mapping[str, str],
     args: Mapping[str, Any],
     exported_args: set[str],
+    builtins: Mapping[str, str],
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """
@@ -261,18 +262,20 @@ def build_dependency_arg_config(
     variables: Evaluated recipe variables (the ``var`` namespace)
     args: The calling task's argument values, exported ones included
     exported_args: Names of the exported ones, which a template cannot use
+    builtins: The built-in variables known by then (the ``tt`` namespace)
     env: Environment variables (the ``env`` namespace); defaults to a snapshot
     of ``os.environ``
 
     Returns:
-    A context dict with ``var``, ``arg`` and ``env`` keys suitable for passing
-    to ``rendering.render``.
+    A context dict with ``var``, ``arg``, ``env`` and ``tt`` keys suitable for
+    passing to ``rendering.render``.
     """
     regular_args = {k: v for k, v in args.items() if k not in exported_args}
     return {
         "var": _VarNamespace(variables),
         "arg": _ArgNamespace(regular_args, exported_args),
         "env": _EnvNamespace(env if env is not None else os.environ),
+        "tt": dict(builtins),
     }
 
 
