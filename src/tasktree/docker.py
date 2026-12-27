@@ -487,28 +487,25 @@ class DockerManager:
     @staticmethod
     def image_content_fingerprint(image: str, platform_name: str = "") -> str:
         """
-        Return a content fingerprint for a built image.
+        Return a fingerprint that changes whenever an image does.
 
-        The fingerprint is the image's RootFS layer digests, which are
-        content-addressed: it is stable across identical rebuilds but changes
-        whenever the image content does (e.g. a Dockerfile edit or a new base
-        image). This is used to detect environment changes that should force a
-        task re-run. We deliberately do NOT use the image Id, which BuildKit
-        regenerates on every rebuild even when nothing changed.
+        This is used to detect environment changes that should force a task
+        re-run. It is the image's ID, Docker's own digest of the whole image,
+        because choosing the parts to compare risks missing one that matters. The
+        cost is that a rebuild without Docker's cache can change the ID, and so
+        re-run tasks, when nothing else has changed.
 
         Args:
             image: Image ID or name
 
         Returns:
-            A stable fingerprint string for the image's content.
+            The image's fingerprint.
 
         Raises:
             DockerError: If the image cannot be inspected.
         """
         try:
-            return _run_docker_inspect(
-                image, "{{json .RootFS.Layers}}", platform_name
-            )
+            return _run_docker_inspect(image, platform_name=platform_name)
         except subprocess.CalledProcessError as e:
             raise DockerError(
                 f"Failed to fingerprint image {image}: {e.stderr}"

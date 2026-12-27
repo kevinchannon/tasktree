@@ -164,6 +164,36 @@ class TestImageRunnerTemplates(unittest.TestCase):
 
         self.assertTrue(changed)
 
+    def test_a_task_reruns_only_if_the_id_of_its_image_changed(self):
+        dockerfile_runner = DockerRunner(name="py", dockerfile="Dockerfile", context=".")
+        for runner in (dockerfile_runner, _image_runner()):
+            for current_id, expected in (("sha256:old", False), ("sha256:new", True)):
+                with self.subTest(runner=type(runner).__name__, id=current_id):
+                    executor = Executor(
+                        Recipe(
+                            tasks={}, project_root=Path("."), recipe_path=Path("t.yaml")
+                        ),
+                        Mock(),
+                        logger_stub,
+                        make_process_runner,
+                    )
+                    cached = Mock(input_state={"_runner_image_fp_py": "sha256:old"})
+
+                    with patch.object(
+                        executor, "_docker_env_for_top_level_task", return_value=runner
+                    ), patch.object(
+                        executor, "_get_effective_runner_name", return_value="py"
+                    ), patch(
+                        "subprocess.run", return_value=Mock(stdout=f"{current_id}\n")
+                    ):
+                        changed = executor._image_fingerprint_changed(
+                            Mock(),
+                            cached,
+                            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+                        )
+
+                    self.assertEqual(changed, expected)
+
     def test_the_image_that_runs_is_the_one_fingerprinted(self):
         dockerfile_runner = DockerRunner(name="py", dockerfile="Dockerfile", context=".")
         for runner, image in (

@@ -413,21 +413,19 @@ class TestDockerManager(unittest.TestCase):
         self.assertIn(expected_mount, run_call_args)
 
     @patch("tasktree.docker.subprocess.run")
-    def test_image_content_fingerprint_uses_rootfs_layers(self, mock_run):
+    def test_image_content_fingerprint_is_the_image_id(self, mock_run):
         """
-        image_content_fingerprint returns the image's RootFS layer digests
-        (content-addressed), inspected via the RootFS.Layers format.
+        image_content_fingerprint returns Docker's digest of the whole image, so
+        that no part of it is left out.
         """
-        mock_run.return_value = Mock(
-            stdout='["sha256:aaa","sha256:bbb"]\n'
-        )
+        mock_run.return_value = Mock(stdout="sha256:aaa\n")
 
         fp = self.manager.image_content_fingerprint("tt-env-builder")
 
-        self.assertEqual(fp, '["sha256:aaa","sha256:bbb"]')
+        self.assertEqual(fp, "sha256:aaa")
         inspect_cmd = mock_run.call_args[0][0]
         self.assertEqual(inspect_cmd[:3], ["docker", "image", "inspect"])
-        self.assertIn("{{json .RootFS.Layers}}", inspect_cmd)
+        self.assertIn("{{.Id}}", inspect_cmd)
         self.assertIn("tt-env-builder", inspect_cmd)
 
     @patch("tasktree.docker.subprocess.run")

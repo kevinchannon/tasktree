@@ -1,10 +1,10 @@
-"""E2E tests for environment-change detection via the image content fingerprint.
+"""E2E tests for environment-change detection via the image's ID.
 
 A containerised task must re-run when its build environment changes (e.g. a
 Dockerfile edit), even if its declared inputs/outputs are unchanged. Tasktree no
 longer tracks Docker build inputs host-side; instead it compares the built
-image's content fingerprint (RootFS layers) after the freshness probe builds the
-image. These tests exercise that end-to-end against real Docker.
+image's ID after the freshness probe builds the image. These tests exercise that
+end-to-end against real Docker.
 """
 
 import unittest
