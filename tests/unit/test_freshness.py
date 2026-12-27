@@ -152,6 +152,15 @@ class TestHostProbe(unittest.TestCase):
             for matches in result.values():
                 self.assertEqual(list(matches), ["foo/one/two/deep.bar"])
 
+    def test_existing_files_are_names_not_patterns(self):
+        with TemporaryDirectory() as tmpdir:
+            create_files(Path(tmpdir))
+            absolute = (Path(tmpdir) / "a.js").as_posix()
+            existing = HostProbe(Path(tmpdir)).existing_files(
+                ["x[1].js", "foo/top.bar", absolute, "*.js", "foo", "absent"]
+            )
+            self.assertEqual(existing, {"x[1].js", "foo/top.bar", absolute})
+
     def test_a_file_deleted_during_the_lookup_is_left_out(self):
         with TemporaryDirectory() as tmpdir:
             base = Path(tmpdir)
@@ -307,6 +316,32 @@ class TestRunnerProbe(unittest.TestCase):
         _, runs = self._look_up(["packages/**/*.ts"], "0 d 0 ./packages/one//\n")
         self.assertEqual(len(runs), 1)
 
+    def test_existing_files_are_searched_for_by_name(self):
+        runs = []
+
+        def fake_run(argv):
+            runs.append(argv[4:])
+            return "0 f 1 ./x[1].js//\n"
+
+        existing = RunnerProbe("/work", fake_run).existing_files(["x[1].js", "/a*"])
+
+        self.assertEqual(existing, {"x[1].js"})
+        self.assertEqual(runs, [["/work", "./x[1].js", "0", "*", "/a*", "0", "*"]])
+
+    def test_many_existing_files_are_split_into_commands_windows_allows(self):
+        paths = [f"some/quite/deep/directory/file-{i}.txt" for i in range(3000)]
+        lengths = []
+
+        def fake_run(argv):
+            lengths.append(len(subprocess.list2cmdline(argv)))
+            starts = argv[5::3]
+            return "".join(f"{i} f 1 {s}//\n" for i, s in enumerate(starts))
+
+        self.assertEqual(
+            RunnerProbe("/work", fake_run).existing_files(paths), set(paths)
+        )
+        self.assertLess(max(lengths), 30_000)
+
     def test_empty_patterns_short_circuits(self):
         """No patterns means no container call and an empty result."""
         result, runs = self._look_up([])
@@ -357,6 +392,14 @@ class TestRunnerProbeScript(unittest.TestCase):
             for pattern, expected in CASES:
                 with self.subTest(pattern=pattern):
                     self.assertEqual(sorted(result[pattern]), expected)
+
+    def test_existing_files(self):
+        with TemporaryDirectory() as tmpdir:
+            create_files(Path(tmpdir))
+            existing = RunnerProbe(tmpdir, _run_locally).existing_files(
+                ["x[1].js", "foo/top.bar", "*.js", "foo", "absent"]
+            )
+            self.assertEqual(existing, {"x[1].js", "foo/top.bar"})
 
     def test_odd_names(self):
         with TemporaryDirectory() as tmpdir:

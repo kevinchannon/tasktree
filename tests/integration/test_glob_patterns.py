@@ -42,6 +42,30 @@ class TestRecursivePatterns(unittest.TestCase):
     def test_unchanged_files_do_not_rerun_the_task(self):
         self.assertEqual(self._build(), self._build())
 
+    def test_an_input_named_like_a_pattern_does_not_rerun_the_task(self):
+        (self.root / "src" / "x[1].c").write_text("1")
+        self.assertEqual(self._build(), self._build())
+
+    def test_an_output_named_like_a_pattern_does_not_rerun_the_task(self):
+        (self.root / "out").mkdir()
+        (self.root / "out" / "x[1].log").write_text("1")
+        self.assertEqual(self._build(), self._build())
+
+    def test_narrowing_the_inputs_does_not_rerun_the_task(self):
+        """A file that a pattern no longer finds has not been deleted."""
+        first = self._build()
+        (self.root / "tasktree.yaml").write_text(RECIPE.replace("src/**", "src/*/y/*"))
+        (self.root / "src" / "x" / "other.c").write_text("not an input any more")
+
+        self.assertEqual(self._build(), first)
+
+    def test_a_deleted_input_reruns_the_task(self):
+        (self.root / "src" / "x[1].c").write_text("1")
+        first = self._build()
+        (self.root / "src" / "x[1].c").unlink()
+
+        self.assertNotEqual(self._build(), first)
+
     def test_a_deep_input_reruns_the_task(self):
         first = self._build()
         deep = self.root / "src" / "x" / "y" / "deep.c"

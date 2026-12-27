@@ -75,6 +75,22 @@ class TestDockerFileLookup(unittest.TestCase):
 
         self.assertTrue(output.exists(), "the task did not re-run")
 
+    def test_a_file_named_like_a_pattern(self):
+        """It is not mistaken for deleted when it is there, and is noticed when not."""
+        odd = self.project_root / "src" / "x[1].txt"
+        odd.parent.mkdir()
+        odd.write_text("1")
+        output = self.project_root / "out" / "result.txt"
+        self._build()
+        first_built = output.stat().st_mtime_ns
+
+        self._build()
+        self.assertEqual(output.stat().st_mtime_ns, first_built)
+
+        odd.unlink()
+        self._build()
+        self.assertNotEqual(output.stat().st_mtime_ns, first_built)
+
     def test_task_reruns_when_an_input_at_any_depth_changes(self):
         deep = self.project_root / "src" / "x" / "y" / "deep.txt"
         deep.parent.mkdir(parents=True)

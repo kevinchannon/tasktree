@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Container, Iterable
 
 from tasktree import docker as docker_module
 from tasktree import nix as nix_module
@@ -39,6 +39,22 @@ def _with_braces_expanded(patterns: Iterable[str]) -> list[str]:
     # Before the lookup, not in it, so that each alternative of an output has to
     # exist: a lookup only reports a pattern that matches nothing at all
     return [expanded for pattern in patterns for expanded in expand_braces(pattern)]
+
+
+def _deleted_files(
+    probe: FreshnessProbe, tracked: list[str], found: Container[str]
+) -> list[str]:
+    """
+    The tracked files that are gone, given those that the patterns just found.
+
+    A file no longer found may still be there, if it is the pattern that changed.
+    Only those are asked about, as for a container that means starting another.
+    """
+    not_found = [path for path in tracked if path not in found]
+    if not not_found:
+        return []
+    existing = probe.existing_files(not_found)
+    return [path for path in not_found if path not in existing]
 
 
 def _supports_fileno(stream) -> bool:
@@ -1932,10 +1948,8 @@ class Executor:
         # fingerprints, etc.) and are not file paths — skip them.
         cached_files = [p for p in cached_state.input_state if not p.startswith("_")]
 
-        # Resolve current matches plus the existence of previously-tracked files
-        # in a single probe (so the container variant needs only one round-trip).
         probe = self._freshness_probe(task, process_runner)
-        stat = probe.stat_patterns(all_inputs + cached_files)
+        stat = probe.stat_patterns(all_inputs)
 
         current: dict[str, float] = {}
         for pattern in all_inputs:
@@ -1955,10 +1969,9 @@ class Executor:
 
         # Also detect files that were previously tracked as inputs but are now
         # deleted (no longer matched and no longer present on disk).
-        for cached_path in cached_files:
-            if cached_path not in current and not stat.get(cached_path):
-                self.logger.trace(f"Previously-tracked input file '{cached_path}' has been deleted")
-                changed_files.append(cached_path)
+        for cached_path in _deleted_files(probe, cached_files, current):
+            self.logger.trace(f"Previously-tracked input file '{cached_path}' has been deleted")
+            changed_files.append(cached_path)
 
         return changed_files
 
@@ -2022,10 +2035,9 @@ class Executor:
         )
         self.logger.trace(f"Checking {len(output_paths)} output pattern(s) for task '{task.name}'")
 
-        # One probe resolves both pattern matches and the existence of
-        # previously-tracked output files.
         probe = self._freshness_probe(task, process_runner)
-        stat = probe.stat_patterns(output_paths + cached_files)
+        stat = probe.stat_patterns(output_paths)
+        current = {path for matches in stat.values() for path in matches}
 
         for pattern in output_paths:
             matches = stat.get(pattern, {})
@@ -2039,10 +2051,9 @@ class Executor:
         # deleted. This catches the case where a glob like "build/bin/*" previously
         # matched [exe1, exe2] but now only matches [exe2] — exe1 is missing even
         # though the pattern still has matches.
-        for file_path in cached_files:
-            if not stat.get(file_path):
-                self.logger.trace(f"Previously-tracked output file '{file_path}' is now missing")
-                missing_patterns.append(file_path)
+        for file_path in _deleted_files(probe, cached_files, current):
+            self.logger.trace(f"Previously-tracked output file '{file_path}' is now missing")
+            missing_patterns.append(file_path)
 
         return missing_patterns
 

@@ -48,6 +48,15 @@ class FreshnessProbe(ABC):
         """
         raise NotImplementedError
 
+    @abstractmethod
+    def existing_files(self, paths: list[str]) -> set[str]:
+        """
+        Which of these paths, found by an earlier lookup, are still files.
+
+        They are names and not patterns: a file can be called ``x[1].js``.
+        """
+        raise NotImplementedError
+
 
 class HostProbe(FreshnessProbe):
     """
@@ -74,6 +83,9 @@ class HostProbe(FreshnessProbe):
                     continue
             result[pattern] = matches
         return result
+
+    def existing_files(self, paths: list[str]) -> set[str]:
+        return {path for path in paths if os.path.isfile(self._base_dir / path)}
 
     def _files_matching(self, pattern: str) -> Iterator[Path]:
         # The part with no wildcards is opened, not searched for: listing its
@@ -137,6 +149,13 @@ _ANY_DEPTH = 9999
 
 _RECORD_END = "//\n"
 
+# Windows allows 32,767 characters in a command. This leaves room for the script
+# and for docker's own arguments.
+_MAX_PATHS_LENGTH = 20_000
+
+# What a search for one path adds to it: the "./", depth, name and spaces
+_SEARCH_OVERHEAD = 10
+
 
 @dataclass(frozen=True)
 class _Search:
@@ -149,9 +168,11 @@ class _Search:
     @classmethod
     def for_pattern(cls, pattern: str) -> _Search:
         literal, wild = split_at_first_wildcard(pattern)
-        # The "./" keeps find from reading a name that starts with "-" as an option
-        start = literal if literal.startswith("/") else f"./{literal}"
-        return cls(pattern, start, PartialMatch.start(wild))
+        return cls(pattern, _as_start(literal), PartialMatch.start(wild))
+
+    @classmethod
+    def for_path(cls, path: str) -> _Search:
+        return cls(path, _as_start(path), PartialMatch.start(""))
 
     def as_arguments(self) -> list[str]:
         depth = self.so_far.max_depth
@@ -172,6 +193,11 @@ class _Search:
 
     def _below_start(self, path: str) -> list[str]:
         return [part for part in path[len(self.start) :].split("/") if part]
+
+
+def _as_start(path: str) -> str:
+    # The "./" keeps find from reading a name that starts with "-" as an option
+    return path if path.startswith("/") else f"./{path}"
 
 
 class RunnerProbe(FreshnessProbe):
@@ -241,7 +267,18 @@ exit 0
 
     def stat_patterns(self, patterns: list[str]) -> dict[str, dict[str, float]]:
         result: dict[str, dict[str, float]] = {pattern: {} for pattern in patterns}
-        searches = [_Search.for_pattern(pattern) for pattern in result]
+        self._search([_Search.for_pattern(pattern) for pattern in result], result)
+        return result
+
+    def existing_files(self, paths: list[str]) -> set[str]:
+        result: dict[str, dict[str, float]] = {path: {} for path in paths}
+        for some_paths in _in_batches(paths):
+            self._search([_Search.for_path(path) for path in some_paths], result)
+        return {path for path, matches in result.items() if matches}
+
+    def _search(
+        self, searches: list[_Search], result: dict[str, dict[str, float]]
+    ) -> None:
         while searches:
             links = []
             for search, kind, mtime, path in self._list(searches):
@@ -250,7 +287,6 @@ exit 0
                 elif search.finds(path):
                     result[search.pattern][PurePosixPath(path).as_posix()] = mtime
             searches = [search for search in links if search]
-        return result
 
     def _list(
         self, searches: list[_Search]
@@ -264,3 +300,17 @@ exit 0
             except (ValueError, IndexError):
                 # What follows the last record, or an mtime that stat did not give
                 continue
+
+
+def _in_batches(paths: list[str]) -> Iterator[list[str]]:
+    """Split paths into lists that are each short enough for one command line."""
+    batch: list[str] = []
+    length = 0
+    for path in paths:
+        if batch and length + len(path) > _MAX_PATHS_LENGTH:
+            yield batch
+            batch, length = [], 0
+        batch.append(path)
+        length += len(path) + _SEARCH_OVERHEAD
+    if batch:
+        yield batch
