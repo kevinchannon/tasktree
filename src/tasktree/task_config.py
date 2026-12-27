@@ -244,6 +244,38 @@ def build_runner_config(
     }
 
 
+def build_dependency_arg_config(
+    *,
+    variables: Mapping[str, str],
+    args: Mapping[str, Any],
+    exported_args: set[str],
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """
+    Assemble the context for the arguments a task passes to its dependencies.
+
+    These are filled in while working out which tasks to run, so only what is
+    known by then is here.
+
+    Args:
+    variables: Evaluated recipe variables (the ``var`` namespace)
+    args: The calling task's argument values, exported ones included
+    exported_args: Names of the exported ones, which a template cannot use
+    env: Environment variables (the ``env`` namespace); defaults to a snapshot
+    of ``os.environ``
+
+    Returns:
+    A context dict with ``var``, ``arg`` and ``env`` keys suitable for passing
+    to ``rendering.render``.
+    """
+    regular_args = {k: v for k, v in args.items() if k not in exported_args}
+    return {
+        "var": _VarNamespace(variables),
+        "arg": _ArgNamespace(regular_args, exported_args),
+        "env": _EnvNamespace(env if env is not None else os.environ),
+    }
+
+
 def build_task_config(
     *,
     variables: Mapping[str, str] | None = None,

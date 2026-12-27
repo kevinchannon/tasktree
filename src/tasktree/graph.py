@@ -14,7 +14,10 @@ from tasktree.parser import (
     parse_arg_spec,
     parse_dependency_spec,
 )
-from tasktree.substitution import substitute_dependency_args, substitute_arguments
+from tasktree.rendering import map_strings, render
+from tasktree.substitution import substitute_arguments
+from tasktree.task_config import build_dependency_arg_config
+from tasktree.template_refs import collect_template_refs
 
 
 def _get_exported_arg_names(task: Task) -> set[str]:
@@ -59,12 +62,10 @@ def resolve_dependency_invocation(
     recipe: Recipe,
 ) -> DependencyInvocation:
     """
-    Parse dependency specification and substitute parent argument templates.
+    Fill in the templates in a dependency's arguments, and parse the result.
 
-    This function handles template substitution in dependency arguments. It:
-    1. Checks if dependency arguments contain {{ arg.* }} templates
-    2. Substitutes templates using parent task's arguments
-    3. Delegates to parse_dependency_spec for type conversion and validation
+    The arguments can use the parent task's arguments, recipe variables and
+    environment variables. parse_dependency_spec then converts and validates them.
 
     Args:
     dep_spec: Dependency specification (str or dict with task name and args)
@@ -81,7 +82,7 @@ def resolve_dependency_invocation(
     or dependency task doesn't exist
 
     Examples:
-    Simple string (no templates):
+    Simple string:
     >>> resolve_dependency_invocation("build", "test", {}, set(), recipe)
     DependencyInvocation("build", None)
 
@@ -99,71 +100,74 @@ def resolve_dependency_invocation(
     ... )
     DependencyInvocation("build", {"mode": "production"})
     """
-    # Simple string case - no args to substitute
-    if isinstance(dep_spec, str):
-        return parse_dependency_spec(dep_spec, recipe)
+    # Anything of another shape is for parse_dependency_spec to accept or refuse
+    if isinstance(dep_spec, dict) and len(dep_spec) == 1:
 
-    # Dictionary case: {"task_name": args_spec}
-    if not isinstance(dep_spec, dict) or len(dep_spec) != 1:
-        # Invalid format, let parse_dependency_spec handle the error
-        return parse_dependency_spec(dep_spec, recipe)
+        def fill(value: str) -> str:
+            return _render_dependency_arg(
+                value, parent_task_name, parent_args, parent_exported_args, recipe
+            )
 
-    task_name, arg_spec = next(iter(dep_spec.items()))
+        task_name, arg_spec = next(iter(dep_spec.items()))
+        dep_spec = {task_name: map_strings(arg_spec, fill)}
 
-    # Check if any argument values contain templates
-    has_templates = False
-    if isinstance(arg_spec, list):
-        # Positional args: check each value
-        for val in arg_spec:
-            if isinstance(val, str) and "{{ arg." in val:
-                has_templates = True
-                break
-    elif isinstance(arg_spec, dict):
-        # Named args: check each value
-        for val in arg_spec.values():
-            if isinstance(val, str) and "{{ arg." in val:
-                has_templates = True
-                break
+    return parse_dependency_spec(dep_spec, recipe)
 
-    # If no templates, use existing parser (fast path for backward compatibility)
-    if not has_templates:
-        return parse_dependency_spec(dep_spec, recipe)
 
-    # Template substitution path
-    # Substitute {{ arg.* }} in argument values
-    substituted_arg_spec: list[Any] | dict[str, Any]
+# Why each of these cannot be used in the arguments passed to a dependency
+_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
+    "tt": "built-in variables are not available there",
+    "self": "a task's own inputs and outputs are filled in later",
+    "dep": "the outputs of dependencies are not known until the dependencies are",
+}
 
-    if isinstance(arg_spec, list):
-        # Positional args: substitute each value that's a string
-        substituted_arg_spec = []
-        for val in arg_spec:
-            if isinstance(val, str):
-                substituted_val = substitute_dependency_args(
-                    val, parent_task_name, parent_args, parent_exported_args
-                )
-                substituted_arg_spec.append(substituted_val)
-            else:
-                # Non-string values (bool, int, etc.) pass through unchanged
-                substituted_arg_spec.append(val)
-    elif isinstance(arg_spec, dict):
-        # Named args: substitute each string value
-        substituted_arg_spec = {}
-        for arg_name, val in arg_spec.items():
-            if isinstance(val, str):
-                substituted_val = substitute_dependency_args(
-                    val, parent_task_name, parent_args, parent_exported_args
-                )
-                substituted_arg_spec[arg_name] = substituted_val
-            else:
-                # Non-string values pass through unchanged
-                substituted_arg_spec[arg_name] = val
-    else:
-        # Invalid format, let parse_dependency_spec handle it
-        return parse_dependency_spec(dep_spec, recipe)
 
-    # Create new dep_spec with substituted values and parse it
-    substituted_dep_spec = {task_name: substituted_arg_spec}
-    return parse_dependency_spec(substituted_dep_spec, recipe)
+def _render_dependency_arg(
+    value: str,
+    parent_task_name: str,
+    parent_args: dict[str, Any],
+    parent_exported_args: set[str],
+    recipe: Recipe,
+) -> str:
+    """
+    Fill in the templates in one argument that a task passes to a dependency.
+    """
+    try:
+        _check_dependency_arg_refs(value, parent_args, parent_exported_args)
+        return render(
+            value,
+            build_dependency_arg_config(
+                variables=recipe.evaluated_variables,
+                args=parent_args,
+                exported_args=parent_exported_args,
+            ),
+            parent_task_name,
+        )
+    except ValueError as e:
+        raise ValueError(
+            f"Task '{parent_task_name}': cannot fill in an argument for a dependency\n"
+            f"Template: {value}\n"
+            f"Error: {e}"
+        ) from e
+
+
+def _check_dependency_arg_refs(
+    value: str, parent_args: dict[str, Any], parent_exported_args: set[str]
+) -> None:
+    refs = collect_template_refs(value)
+    for prefix, reason in _UNAVAILABLE_IN_DEPENDENCY_ARGS.items():
+        for name in sorted(refs[prefix]):
+            raise ValueError(
+                f"{{{{ {prefix}.{name} }}}} cannot be used here: {reason}.\n"
+                f"Use {{{{ arg.* }}}}, {{{{ var.* }}}} or {{{{ env.* }}}} instead."
+            )
+    for name in sorted(ref.split(".")[0] for ref in refs["arg"]):
+        if name not in parent_args and name not in parent_exported_args:
+            available = ", ".join(sorted(set(parent_args) - parent_exported_args))
+            raise ValueError(
+                f"Argument '{name}' is not defined. "
+                f"Available arguments: {available or '(none)'}"
+            )
 
 
 class CycleError(Exception):
@@ -289,7 +293,6 @@ def resolve_execution_order(
         dep_nodes = set()
         for dep_spec in task.deps:
             # Resolve dependency specification with parent context
-            # This handles template substitution if {{ arg.* }} is present
             dep_inv = resolve_dependency_invocation(
                 dep_spec,
                 parent_task_name=node.task_name,
@@ -580,7 +583,7 @@ def get_implicit_inputs(
     recipe: Parsed recipe containing all tasks
     task: Task to get implicit inputs for
     task_args: Argument values for the current task execution (used to
-               resolve {{ arg.* }} templates in dependency arg specs)
+               fill in templates in dependency arg specs)
     render_pattern: Renders one inherited pattern, given the dependency it
                came from and that dependency's arguments. Supplied by the
                executor, which owns rendering; without it only {{ arg.* }}
@@ -596,8 +599,8 @@ def get_implicit_inputs(
 
     # Inherit from dependencies
     for dep_spec in task.deps:
-        # Resolve the dependency invocation, substituting any {{ arg.* }}
-        # templates in the dep's argument values from the parent task's args.
+        # Resolve the dependency invocation, filling in any templates in the
+        # dep's argument values.
         dep_inv = resolve_dependency_invocation(
             dep_spec,
             parent_task_name=task.name,
