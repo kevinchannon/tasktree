@@ -3,13 +3,16 @@ Unit tests for runners that name an image instead of a Dockerfile.
 """
 
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from helpers.logging import logger_stub
 
+from tasktree.config import parse_config_file
+from tasktree.docker import DockerError, DockerManager
 from tasktree.executor import Executor
 from tasktree.hasher import hash_runner_definition
 from tasktree.parser import (
@@ -19,7 +22,7 @@ from tasktree.parser import (
     parse_recipe,
     runner_from_config,
 )
-from tasktree.process_runner import make_process_runner
+from tasktree.process_runner import TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager
 
 DOCKER = {"type": "containerised", "engine": "docker"}
@@ -54,6 +57,22 @@ class TestImageRunnerConstruction(unittest.TestCase):
         self.assertEqual(runner.env_vars, {"A": "b"})
         self.assertTrue(runner.run_as_root)
         self.assertEqual(runner.args.run, ["--init"])
+
+
+class TestImageRunnerFromConfigFile(unittest.TestCase):
+    def test_a_machine_config_can_name_an_image(self):
+        with TemporaryDirectory() as tmpdir:
+            config = Path(tmpdir) / "config.yml"
+            config.write_text(
+                "runners:\n"
+                "  default:\n"
+                "    type: containerised\n"
+                "    engine: docker\n"
+                "    image: python:3.12-slim\n"
+            )
+            runner = parse_config_file(config)
+
+        self.assertIsInstance(runner, DockerImageRunner)
 
 
 class TestImageRunnerHash(unittest.TestCase):
@@ -110,6 +129,74 @@ class TestImageRunnerTemplates(unittest.TestCase):
 
             self.assertIsInstance(rendered, DockerImageRunner)
             self.assertEqual(rendered.image, "harbor.example.com/build")
+
+
+class _FakeDocker:
+    """Stands in for subprocess.run, holding the images that are 'present'."""
+
+    def __init__(self, present=(), pull_fails=False):
+        self.present = set(present)
+        self.pull_fails = pull_fails
+        self.commands = []
+
+    def __call__(self, cmd, **_kwargs):
+        self.commands.append(cmd)
+        if cmd[1:3] == ["image", "inspect"] and cmd[-1] not in self.present:
+            raise subprocess.CalledProcessError(1, cmd, stderr="No such image")
+        if cmd[1] == "pull":
+            if self.pull_fails:
+                raise subprocess.CalledProcessError(1, cmd)
+            self.present.add(cmd[-1])
+        return Mock(stdout="sha256:abc\n")
+
+    def ran(self, verb):
+        return [cmd for cmd in self.commands if cmd[1] == verb]
+
+
+class TestImageRunnerImage(unittest.TestCase):
+    IMAGE = "python:3.12-slim"
+
+    def _ensure(self, docker, times=1):
+        manager = DockerManager(Path("/project"), logger_stub)
+        with patch("subprocess.run", docker):
+            for _ in range(times):
+                result = manager.ensure_image_built(
+                    _image_runner(), make_process_runner(TaskOutputTypes.ALL, logger_stub)
+                )
+        return result
+
+    def test_a_missing_image_is_pulled(self):
+        docker = _FakeDocker()
+        self.assertEqual(self._ensure(docker), (self.IMAGE, "sha256:abc"))
+        self.assertEqual(docker.ran("pull"), [["docker", "pull", self.IMAGE]])
+        self.assertEqual(docker.ran("build"), [])
+
+    def test_a_present_image_is_not_pulled(self):
+        docker = _FakeDocker(present=[self.IMAGE])
+        self._ensure(docker)
+        self.assertEqual(docker.ran("pull"), [])
+
+    def test_the_image_is_looked_up_once_per_invocation(self):
+        docker = _FakeDocker()
+        self._ensure(docker, times=2)
+        self.assertEqual(len(docker.ran("pull")), 1)
+
+    def test_an_image_that_renders_blank_is_reported_before_docker_is_asked(self):
+        docker = _FakeDocker()
+        manager = DockerManager(Path("/project"), logger_stub)
+        with patch("subprocess.run", docker), self.assertRaises(DockerError) as raised:
+            manager.ensure_image_built(
+                _image_runner(image=""),
+                make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            )
+        self.assertIn("'image' is empty", str(raised.exception))
+        self.assertEqual(docker.ran("image") + docker.ran("pull"), [])
+
+    def test_a_failed_pull_names_the_runner_and_image(self):
+        with self.assertRaises(DockerError) as raised:
+            self._ensure(_FakeDocker(pull_fails=True))
+        self.assertIn("'py'", str(raised.exception))
+        self.assertIn(self.IMAGE, str(raised.exception))
 
 
 if __name__ == "__main__":

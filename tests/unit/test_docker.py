@@ -388,7 +388,7 @@ class TestDockerManager(unittest.TestCase):
 
         self.assertEqual(fp, '["sha256:aaa","sha256:bbb"]')
         inspect_cmd = mock_run.call_args[0][0]
-        self.assertEqual(inspect_cmd[:2], ["docker", "inspect"])
+        self.assertEqual(inspect_cmd[:3], ["docker", "image", "inspect"])
         self.assertIn("{{json .RootFS.Layers}}", inspect_cmd)
         self.assertIn("tt-env-builder", inspect_cmd)
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tasktree.interpreter import Interpreter
+from tasktree.parser import DockerImageRunner
 from tasktree.temp_script import TempScript
 
 if TYPE_CHECKING:
@@ -66,15 +67,16 @@ class DockerManager:
         self, env: Runner, process_runner: ProcessRunner
     ) -> tuple[str, str]:
         """
-        Build Docker image if not already built this invocation.
+        Make a runner's image ready, once per invocation: build it from the
+        Dockerfile, or pull it if the runner names an image that is missing.
 
         Args:
-        env: Runner definition with dockerfile and context
+        env: Containerised runner definition
         process_runner: ProcessRunner instance for subprocess execution
 
         Returns:
         Tuple of (image_tag, image_id)
-        - image_tag: Tag like "tt-env-builder"
+        - image_tag: Tag like "tt-env-builder", or the image the runner names
         - image_id: Full image ID like "sha256:abc123..."
 
         Raises:
@@ -88,6 +90,22 @@ class DockerManager:
         # Check if docker is available
         self._check_docker_available()
 
+        if isinstance(env, DockerImageRunner):
+            image_tag = self._pull_if_missing(env, process_runner)
+        else:
+            image_tag = self._build_image(env, process_runner)
+
+        # Get the image ID
+        image_id = self._get_image_id(image_tag)
+
+        # Cache both tag and ID
+        self._built_images[env.name] = (image_tag, image_id)
+        return image_tag, image_id
+
+    def _build_image(self, env: Runner, process_runner: ProcessRunner) -> str:
+        """
+        Build the image for a runner that has a Dockerfile, and return its tag.
+        """
         # Resolve paths
         dockerfile_path = self._project_root / env.dockerfile
         context_path = self._project_root / env.context
@@ -133,12 +151,44 @@ class DockerManager:
                 "Docker command not found. Please install Docker and ensure it's in your PATH."
             )
 
-        # Get the image ID
-        image_id = self._get_image_id(image_tag)
+        return image_tag
 
-        # Cache both tag and ID
-        self._built_images[env.name] = (image_tag, image_id)
-        return image_tag, image_id
+    def _pull_if_missing(
+        self, env: DockerImageRunner, process_runner: ProcessRunner
+    ) -> str:
+        """
+        Make sure the image a runner names is present, and return that name.
+
+        Only a missing image is pulled, so that a run works offline and can
+        use an image that was built locally and never pushed anywhere.
+        """
+        if not env.image.strip():
+            # The schema rejects a blank value, but a template can render to one
+            raise DockerError(
+                f"Runner '{env.name}': 'image' is empty once its templates are filled in"
+            )
+
+        if self._is_image_present(env.image):
+            return env.image
+
+        try:
+            process_runner.run(
+                ["docker", "pull", env.image], check=True, capture_output=False
+            )
+        except subprocess.CalledProcessError as e:
+            raise DockerError(
+                f"Failed to pull image '{env.image}' for runner '{env.name}': "
+                f"docker pull exited with code {e.returncode}"
+            ) from e
+        return env.image
+
+    @staticmethod
+    def _is_image_present(image: str) -> bool:
+        try:
+            _run_docker_inspect(image)
+        except subprocess.CalledProcessError:
+            return False
+        return True
 
     def run_in_container(
         self,
@@ -424,7 +474,7 @@ class DockerManager:
         """
         try:
             result = subprocess.run(
-                ["docker", "inspect", "--format", "{{json .RootFS.Layers}}", image_tag],
+                ["docker", "image", "inspect", "--format", "{{json .RootFS.Layers}}", image_tag],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -470,7 +520,7 @@ def resolve_container_working_dir(
 
 def _run_docker_inspect(image_name: str) -> str:
     """
-    Run 'docker inspect --format={{.Id}}' and return the stripped image ID.
+    Run 'docker image inspect --format={{.Id}}' and return the stripped image ID.
 
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
@@ -484,7 +534,7 @@ def _run_docker_inspect(image_name: str) -> str:
     PermissionError: If docker daemon is unavailable
     """
     result = subprocess.run(
-        ["docker", "inspect", "--format={{.Id}}", image_name],
+        ["docker", "image", "inspect", "--format={{.Id}}", image_name],
         check=True,
         capture_output=True,
         text=True,
