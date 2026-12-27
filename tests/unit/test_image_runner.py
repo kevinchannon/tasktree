@@ -208,24 +208,24 @@ class TestImageRunnerTemplates(unittest.TestCase):
                     make_process_runner,
                 )
                 process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
-                cached = Mock(input_state={"_runner_image_fp_py": "[]"})
-                fingerprint = Mock(return_value="[]")
-                executor.docker_manager.image_content_fingerprint = fingerprint
+                cached = Mock(input_state={"_runner_image_fp_py": "sha256:abc"})
+                docker = Mock(return_value=Mock(stdout="sha256:abc\n"))
 
                 with patch.object(
                     executor, "_docker_env_for_top_level_task", return_value=runner
                 ), patch.object(
                     executor, "_get_effective_runner_name", return_value="py"
-                ), patch("subprocess.run", return_value=Mock(stdout="sha256:abc\n")):
+                ), patch("subprocess.run", docker):
                     executor._current_image_fingerprint(Mock(), process_runner)
                     changed = executor._image_fingerprint_changed(
                         Mock(), cached, process_runner
                     )
 
                 self.assertFalse(changed)
-                self.assertEqual(
-                    [call.args[0] for call in fingerprint.call_args_list], [image] * 2
-                )
+                commands = [call.args[0] for call in docker.call_args_list]
+                inspected = [cmd[-1] for cmd in commands if "inspect" in cmd]
+                # A build also looks its ID up through the tag, before these two
+                self.assertEqual(inspected[-2:], [image] * 2)
 
     def test_per_task_references_are_refused(self):
         for reference in ("{{ arg.tag }}", "{{ dep.a.outputs.b }}"):
@@ -338,7 +338,7 @@ class TestRunnerPlatform(unittest.TestCase):
 
         with patch("subprocess.run", docker):
             with self.assertRaisesRegex(DockerError, "unknown flag"):
-                DockerManager.image_content_fingerprint("a", "linux/amd64")
+                DockerManager.image_id("a", "linux/amd64")
 
         self.assertEqual(len(commands), 1)
         self.assertIn("--platform", commands[0])

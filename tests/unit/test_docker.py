@@ -413,16 +413,15 @@ class TestDockerManager(unittest.TestCase):
         self.assertIn(expected_mount, run_call_args)
 
     @patch("tasktree.docker.subprocess.run")
-    def test_image_content_fingerprint_is_the_image_id(self, mock_run):
+    def test_image_id_is_dockers_digest_of_the_whole_image(self, mock_run):
         """
-        image_content_fingerprint returns Docker's digest of the whole image, so
-        that no part of it is left out.
+        A change to any part of an image must show, so none is chosen here.
         """
         mock_run.return_value = Mock(stdout="sha256:aaa\n")
 
-        fp = self.manager.image_content_fingerprint("tt-env-builder")
+        image_id = self.manager.image_id("tt-env-builder")
 
-        self.assertEqual(fp, "sha256:aaa")
+        self.assertEqual(image_id, "sha256:aaa")
         inspect_cmd = mock_run.call_args[0][0]
         self.assertEqual(inspect_cmd[:3], ["docker", "image", "inspect"])
         self.assertIn("{{.Id}}", inspect_cmd)

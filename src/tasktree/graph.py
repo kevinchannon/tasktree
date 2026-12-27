@@ -650,7 +650,7 @@ def get_implicit_inputs(
 
     # Note: Docker build artifacts (Dockerfile, .dockerignore, context files,
     # base image) are deliberately NOT implicit inputs. Environment changes are
-    # detected by comparing the built image's content fingerprint (see the
+    # detected by comparing the built image's ID (see the
     # executor), which is what Docker's own layer cache assesses -- more accurate
     # than tracking host-side file mtimes, and it avoids resolving host build
     # artifacts inside the container's filesystem view.

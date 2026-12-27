@@ -71,7 +71,7 @@ tasks:
             mtime_1 = out.stat().st_mtime
 
             # Second run — nothing changed: image rebuild is a cache hit with an
-            # identical content fingerprint, inputs unchanged, output present → skip.
+            # identical ID, inputs unchanged, output present → skip.
             result = run_tasktree_cli(["build"], cwd=project_root, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(
@@ -112,7 +112,8 @@ tasks:
                 recipe.write_text(
                     recipe.read_text().replace("cat source.txt", 'echo "$GREETING"')
                 )
-                # Rewritten above, but only the image is to look changed
+                # _write_project rewrites this input, and a newer input would
+                # re-run the task whether or not the image had changed
                 os.utime(project_root / "source.txt", (0, 0))
 
                 result = run_tasktree_cli(["build"], cwd=project_root, timeout=120)

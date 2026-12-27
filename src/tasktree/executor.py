@@ -686,7 +686,7 @@ class Executor:
             return stale
 
         # Inputs/outputs are fresh. For a containerised task, the probe above will
-        # have (cache-aware) built the image; if its content fingerprint differs
+        # have (cache-aware) built the image; if its ID differs
         # from the stored one, the environment changed and the task must re-run.
         if self._image_fingerprint_changed(task, cached_state, process_runner):
             self.logger.debug(f"Task '{task.name}' will run: container image changed")
@@ -2206,15 +2206,13 @@ class Executor:
 
         image = self.docker_manager.image_to_run(env, process_runner)
         try:
-            current_fp = self.docker_manager.image_content_fingerprint(
-                image, env.platform
-            )
+            current_fp = self.docker_manager.image_id(image, env.platform)
         except docker_module.DockerError:
             # A named image can have been removed since the last run, and
             # running the task is what brings it back
             return True
         if current_fp != cached_fp:
-            self.logger.trace(f"Image content fingerprint changed for '{env_name}'")
+            self.logger.trace(f"Image changed for '{env_name}'")
             return True
         return False
 
@@ -2266,7 +2264,7 @@ class Executor:
         if env is None:
             return None
         image = self.docker_manager.image_to_run(env, process_runner)
-        return self.docker_manager.image_content_fingerprint(image, env.platform)
+        return self.docker_manager.image_id(image, env.platform)
 
     def _cache_key(self, task: Task, args_dict: dict[str, Any]) -> str:
         """
