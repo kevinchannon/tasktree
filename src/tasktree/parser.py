@@ -107,7 +107,7 @@ class Runner:
         if type(self) in (Runner, ContainerisedRunner):
             raise TypeError(
                 f"{type(self).__name__} is abstract; construct a concrete runner "
-                f"(HostRunner, DockerRunner or NixRunner), e.g. via runner_from_config"
+                f"(HostRunner, DockerRunner, DockerImageRunner or NixRunner), e.g. via runner_from_config"
             )
 
     def hash_fields(self) -> dict:
@@ -158,6 +158,21 @@ class DockerRunner(ContainerisedRunner):
             "dockerfile": self.dockerfile,
             "context": self.context,
         }
+
+
+@dataclass
+class DockerImageRunner(ContainerisedRunner):
+    """
+    A containerised runner that runs an existing image with the Docker engine.
+
+    A sibling of DockerRunner rather than a variant of it: nothing is built, so
+    it has no Dockerfile or build context to hold.
+    """
+
+    image: str = ""  # Image reference, e.g. 'python:3.12-slim'
+
+    def hash_fields(self) -> dict:
+        return {**super().hash_fields(), "image": self.image}
 
 
 @dataclass
@@ -1970,19 +1985,25 @@ def containerised_runner_from_config(
 ) -> ContainerisedRunner:
     """
     Build a ContainerisedRunner from its definition dict. Docker is the only
-    engine the schema admits, so the result is always a DockerRunner.
+    engine the schema admits, so the result is a DockerImageRunner when the
+    definition names an 'image' and a DockerRunner when it builds one.
     """
-    return DockerRunner(
+    shared = dict(
         name=name,
         interpreter=interpreter,
         working_dir=config.get("working_dir", ""),
         args=parse_docker_args(config.get("args"), name),
-        dockerfile=config.get("dockerfile", ""),
-        context=config.get("context", ""),
         volumes=config.get("volumes", []),
         ports=config.get("ports", []),
         env_vars=config.get("env_vars", {}),
         run_as_root=config.get("run_as_root", False),
+    )
+    if "image" in config:
+        return DockerImageRunner(**shared, image=config["image"])
+    return DockerRunner(
+        **shared,
+        dockerfile=config.get("dockerfile", ""),
+        context=config.get("context", ""),
     )
 
 
