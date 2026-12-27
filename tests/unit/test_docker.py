@@ -485,9 +485,10 @@ class TestDockerManager(unittest.TestCase):
 
         docker_cmd = mock_run.call_args[0][0]
         self.assertEqual(docker_cmd[:3], ["docker", "run", "--rm"])
-        self.assertIn("tt-env-builder", docker_cmd)
-        # The argv is appended after the image tag.
-        image_index = docker_cmd.index("tt-env-builder")
+        # By ID, as another build can move the tag to a different image
+        self.assertNotIn("tt-env-builder", docker_cmd)
+        # The argv is appended after the image.
+        image_index = docker_cmd.index("sha256:abc")
         self.assertEqual(
             docker_cmd[image_index + 1:],
             ["sh", "-c", "the-script", "sh", "/base", "*.txt"],
@@ -782,9 +783,9 @@ class TestDockerManager(unittest.TestCase):
         self.assertIn("--cpus=1", run_call_args)
         self.assertIn("--network=host", run_call_args)
 
-        # Verify run args appear before the image tag
+        # Verify run args appear before the image
         # Command structure: docker run --rm [run_args] [volumes] [ports] [env] [image] [shell] -c [cmd]
-        image_index = run_call_args.index(self.manager._image_tag(env))
+        image_index = run_call_args.index("sha256:abc123def456")
         memory_index = run_call_args.index("--memory=512m")
         cpus_index = run_call_args.index("--cpus=1")
         network_index = run_call_args.index("--network=host")
@@ -836,7 +837,7 @@ class TestDockerManager(unittest.TestCase):
         # Basic command structure should be present
         self.assertEqual(run_call_args[0], "docker")
         self.assertEqual(run_call_args[1], "run")
-        self.assertIn(self.manager._image_tag(env), run_call_args)
+        self.assertIn("sha256:abc123def456", run_call_args)
 
     @patch("tasktree.docker.subprocess.run")
     @patch("tasktree.docker.platform.system")

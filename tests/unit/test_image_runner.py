@@ -15,6 +15,7 @@ from tasktree.config import parse_config_file
 from tasktree.docker import DockerError, DockerManager
 from tasktree.executor import Executor
 from tasktree.hasher import hash_runner_definition
+from tasktree.interpreter import Interpreter
 from tasktree.parser import (
     DockerImageRunner,
     DockerRunner,
@@ -229,6 +230,28 @@ class TestImageRunnerImage(unittest.TestCase):
         docker = _FakeDocker()
         self.assertEqual(self._ensure(docker), (self.IMAGE, ""))
         self.assertEqual([cmd[1] for cmd in docker.commands], ["--version"])
+
+    def test_the_image_is_run_and_looked_into_by_its_name(self):
+        docker = Mock(return_value=Mock(stdout=b""))
+        manager = DockerManager(Path("/project"), logger_stub)
+        process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
+
+        with patch("subprocess.run", docker):
+            manager.run_in_container(
+                env=_image_runner(),
+                cmd="true",
+                working_dir=Path("/project"),
+                container_working_dir=None,
+                process_runner=process_runner,
+                interpreter=Interpreter(cmd="sh"),
+            )
+            manager.capture_in_container(_image_runner(), ["true"], process_runner)
+
+        commands = [call.args[0] for call in docker.call_args_list]
+        runs = [cmd for cmd in commands if cmd[1] == "run"]
+        self.assertEqual(len(runs), 2)
+        for cmd in runs:
+            self.assertIn(self.IMAGE, cmd)
 
     def test_a_blank_or_option_like_image_is_refused(self):
         for image in ("", "  ", "--privileged"):

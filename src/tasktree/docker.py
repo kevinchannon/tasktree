@@ -137,6 +137,18 @@ class DockerManager:
         self._built_images[env.name] = (image_tag, image_id)
         return image_tag, image_id
 
+    def image_to_run(
+        self, env: ContainerisedRunner, process_runner: ProcessRunner
+    ) -> str:
+        """
+        Make a runner's image ready, and return what to call it when using it.
+
+        That is its ID where it has one, because another build can move a tag to
+        a different image.
+        """
+        image_tag, image_id = self.ensure_image_built(env, process_runner)
+        return image_id or image_tag
+
     def _build_image(self, env: DockerRunner, process_runner: ProcessRunner) -> str:
         """
         Build the image for a runner that has a Dockerfile, and return its tag.
@@ -229,8 +241,7 @@ class DockerManager:
         Raises:
         DockerError: If docker run fails
         """
-        # Ensure image is built (returns tag and ID)
-        image_tag, image_id = self.ensure_image_built(env, process_runner)
+        image = self.image_to_run(env, process_runner)
 
         # Script extension comes verbatim from the interpreter (empty = none).
         script_ext = interpreter.ext
@@ -262,8 +273,7 @@ class DockerManager:
                 if container_working_dir:
                     docker_cmd.extend(["-w", container_working_dir])
 
-                # Add image tag
-                docker_cmd.append(image_tag)
+                docker_cmd.append(image)
 
                 # Execute the script with the interpreter's invocation, used verbatim.
                 docker_cmd.extend(interpreter.invocation + [container_script_path])
@@ -350,11 +360,11 @@ class DockerManager:
             ContainerCommandNotFound: If the image does not have the command.
             DockerError: If the docker command fails in any other way.
         """
-        image_tag, _ = self.ensure_image_built(env, process_runner)
+        image = self.image_to_run(env, process_runner)
         docker_cmd = (
             ["docker", "run", "--rm"]
             + self._base_run_flags(env)
-            + [image_tag]
+            + [image]
             + list(argv)
         )
         try:
