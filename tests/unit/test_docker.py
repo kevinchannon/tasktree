@@ -146,6 +146,24 @@ class TestDockerManager(unittest.TestCase):
         self.assertEqual(build_call_args[4], "-f")
 
     @patch("tasktree.docker.subprocess.run")
+    def test_build_turns_off_what_would_change_the_id(self, mock_run):
+        """
+        Test that the build's environment is ours, plus the setting that keeps an
+        unchanged image's ID the same.
+        """
+        env = DockerRunner(name="builder", dockerfile="./Dockerfile", context=".")
+        mock_run.return_value = Mock(stdout="sha256:abc123def456\n")
+
+        with patch.dict("os.environ", {"DOCKER_HOST": "tcp://elsewhere"}):
+            self.manager.ensure_image_built(
+                env, make_process_runner(TaskOutputTypes.ALL, logger_stub)
+            )
+
+        build_env = mock_run.call_args_list[1].kwargs["env"]
+        self.assertEqual(build_env["BUILDX_NO_DEFAULT_ATTESTATIONS"], "1")
+        self.assertEqual(build_env["DOCKER_HOST"], "tcp://elsewhere")
+
+    @patch("tasktree.docker.subprocess.run")
     def test_build_command_with_build_args(self, mock_run):
         """
         Test that docker build command passes args.build list to docker build.

@@ -51,6 +51,13 @@ def project_tag_suffix(project_root: Path) -> str:
     return hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:8]
 
 
+def _build_environment() -> dict[str, str]:
+    # The build metadata that Docker attaches by default gives an image a new ID
+    # on every build, even when nothing has changed. A nested or parallel tt
+    # would then replace the image that this one is about to run.
+    return {**os.environ, "BUILDX_NO_DEFAULT_ATTESTATIONS": "1"}
+
+
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
 
@@ -168,6 +175,7 @@ class DockerManager:
                 docker_build_cmd,
                 check=True,
                 capture_output=False,  # Show build output to user
+                env=_build_environment(),
             )
         except subprocess.CalledProcessError as e:
             raise DockerError(
