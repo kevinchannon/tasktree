@@ -1245,8 +1245,8 @@ class Executor:
                         f"Task '{task_name}' failed: Command not found. "
                         f"When running nested tasks inside Docker container '{current_containerized_runner}', "
                         f"the 'tt' binary must be installed in the container image. "
-                        f"Add 'RUN pip install tasktree' to your Dockerfile, or ensure the tasktree package "
-                        f"is available in your container's Python environment."
+                        f"Add 'RUN pip install tasktree' to your Dockerfile, or use an image that has "
+                        f"the tasktree package installed."
                     ) from e
                 else:
                     raise ExecutionError(

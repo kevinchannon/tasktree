@@ -178,7 +178,7 @@ A task runs if:
 
 See [Containerised Runners (Docker)](src/tasktree/README.md#containerised-runners-docker) in the user guide for full usage documentation.
 
-- Builds images from Dockerfiles
+- Builds images from Dockerfiles, or runs an existing image from any registry
 - Auto-mounts the project root (including the state file) at its own resolved host path
 - User mapping (run as host UID:GID by default)
 - Volume mounts and port mappings
