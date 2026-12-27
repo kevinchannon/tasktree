@@ -39,6 +39,18 @@ def _os_and_architecture(platform_name: str) -> list[str]:
     return [_ARCHITECTURE_ALIASES.get(part, part) for part in parts]
 
 
+def _means_missing(stderr: str) -> bool:
+    """
+    Whether a failed lookup says Docker simply does not have the image, rather
+    than that it could not be asked: no daemon, no permission, a bad name.
+    """
+    reason = stderr.lower()
+    return (
+        "no such image" in reason
+        or "does not provide the specified platform" in reason
+    )
+
+
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
 
@@ -201,37 +213,48 @@ class DockerManager:
         if env.pull == "always":
             if (env.image, env.platform) not in self._pulled_images:
                 self._pull_image(env, process_runner)
-        elif not self._is_image_present(env.image, env.platform):
+        elif not self._is_image_present(env):
             self._pull_image(env, process_runner)
         return env.image
 
     def _pull_image(
         self, env: DockerImageRunner, process_runner: ProcessRunner
     ) -> None:
+        # Not through the process runner, which can discard stderr, and that is
+        # where Docker says why. Progress is on stdout, and streams as usual.
         try:
-            process_runner.run(
+            subprocess.run(
                 ["docker", "pull", *_platform_args(env.platform), env.image],
                 check=True,
-                capture_output=False,
+                stdout=None if process_runner.shows_stdout else subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
             )
         except subprocess.CalledProcessError as e:
             raise DockerError(
                 f"Failed to pull image '{env.image}' for runner '{env.name}': "
-                f"docker pull exited with code {e.returncode}"
+                f"{(e.stderr or '').strip()}"
             ) from e
         self._pulled_images.add((env.image, env.platform))
 
     @staticmethod
-    def _is_image_present(image: str, platform_name: str) -> bool:
+    def _is_image_present(env: DockerImageRunner) -> bool:
         try:
-            found = _run_docker_inspect(image, "{{.Os}}/{{.Architecture}}", platform_name)
-        except subprocess.CalledProcessError:
-            return False
+            found = _run_docker_inspect(
+                env.image, "{{.Os}}/{{.Architecture}}", env.platform
+            )
+        except subprocess.CalledProcessError as e:
+            if _means_missing(e.stderr or ""):
+                return False
+            raise DockerError(
+                f"Could not look up image '{env.image}' for runner "
+                f"'{env.name}': {(e.stderr or '').strip()}"
+            ) from e
         # Asked about a platform it does not have, Docker can succeed and
         # report blanks, so the answer has to be read
-        return not platform_name or _os_and_architecture(
+        return not env.platform or _os_and_architecture(
             found
-        ) == _os_and_architecture(platform_name)
+        ) == _os_and_architecture(env.platform)
 
     def run_in_container(
         self,

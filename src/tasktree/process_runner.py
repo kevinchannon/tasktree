@@ -44,6 +44,9 @@ class ProcessRunner(ABC):
     Abstract interface for running subprocess commands.
     """
 
+    # Whether the user asked to see a command's stdout
+    shows_stdout = True
+
     @abstractmethod
     def run(self, *args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         """
@@ -96,6 +99,8 @@ class SilentProcessRunner(ProcessRunner):
     """
     Process runner that suppresses all subprocess output by redirecting to DEVNULL.
     """
+
+    shows_stdout = False
 
     def __init__(self, logger: Logger) -> None:
         self._logger = logger
@@ -269,6 +274,8 @@ class StderrOnlyProcessRunner(ProcessRunner):
     subprocess while discarding stdout output.
     """
 
+    shows_stdout = False
+
     def __init__(self, logger: Logger) -> None:
         self._logger = logger
 
@@ -331,6 +338,8 @@ class StderrOnlyOnFailureProcessRunner(ProcessRunner):
     stderr. The buffered stderr is only output if the process exits with a non-zero
     code.
     """
+
+    shows_stdout = False
 
     def __init__(self, logger: Logger) -> None:
         self._logger = logger

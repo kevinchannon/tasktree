@@ -167,6 +167,16 @@ tasks:
 
         self.assertEqual(self.out.read_text().strip(), _foreign_machine())
 
+    def test_a_badly_formed_name_is_reported_without_trying_to_pull(self):
+        self._write_recipe("Bad Name")
+
+        result = self._run()
+
+        self.assertNotEqual(result.returncode, 0)
+        output = " ".join((result.stdout + result.stderr).split())
+        self.assertIn("Could not look up image 'Bad Name'", output)
+        self.assertIn("invalid reference format", output)
+
     def test_an_image_that_cannot_be_pulled_is_named_in_the_error(self):
         self._write_recipe("localhost:9/tasktree/absent:1")
 

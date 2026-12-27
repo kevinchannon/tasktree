@@ -154,6 +154,7 @@ class _FakeDocker:
 
     def __init__(self, present=(), pull_fails=False, platform="linux/arm64"):
         self.platform = platform
+        self.lookup_error = "Error response from daemon: No such image: x"
         self.present = set(present)
         self.pull_fails = pull_fails
         self.commands = []
@@ -161,10 +162,12 @@ class _FakeDocker:
     def __call__(self, cmd, **_kwargs):
         self.commands.append(cmd)
         if cmd[1:3] == ["image", "inspect"] and cmd[-1] not in self.present:
-            raise subprocess.CalledProcessError(1, cmd, stderr="No such image")
+            raise subprocess.CalledProcessError(
+                1, cmd, stderr=self.lookup_error
+            )
         if cmd[1] == "pull":
             if self.pull_fails:
-                raise subprocess.CalledProcessError(1, cmd)
+                raise subprocess.CalledProcessError(1, cmd, stderr="x: not found\n")
             self.present.add(cmd[-1])
         if "{{.Os}}/{{.Architecture}}" in cmd:
             # Real Docker succeeds, with blanks, for a platform it lacks
@@ -303,6 +306,32 @@ class TestImageRunnerImage(unittest.TestCase):
                         )
                 self.assertIn("is not an image name", str(raised.exception))
                 self.assertEqual(docker.ran("image") + docker.ran("pull"), [])
+
+    def test_a_lookup_that_could_not_be_made_is_not_treated_as_missing(self):
+        for reason in (
+            "failed to connect to the docker API at unix:///x.sock",
+            "permission denied while trying to connect to the Docker daemon",
+            "invalid reference format",
+        ):
+            with self.subTest(reason=reason):
+                docker = _FakeDocker()
+                docker.lookup_error = reason
+                with self.assertRaises(DockerError) as raised:
+                    self._ensure(docker)
+                self.assertIn(reason, str(raised.exception))
+                self.assertIn("'py'", str(raised.exception))
+                self.assertEqual(docker.ran("pull"), [])
+
+    def test_a_failed_pull_gives_dockers_reason_even_with_output_off(self):
+        for output in (TaskOutputTypes.ALL, TaskOutputTypes.NONE):
+            with self.subTest(output=output):
+                manager = DockerManager(Path("/project"), logger_stub)
+                with patch("subprocess.run", _FakeDocker(pull_fails=True)):
+                    with self.assertRaisesRegex(DockerError, "x: not found"):
+                        manager.ensure_image_built(
+                            _image_runner(),
+                            make_process_runner(output, logger_stub),
+                        )
 
     def test_a_failed_pull_names_the_runner_and_image(self):
         with self.assertRaises(DockerError) as raised:
