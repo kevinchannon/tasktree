@@ -215,7 +215,8 @@ class RunnerProbe(FreshnessProbe):
 
     The container only lists files, using ``sh``, ``find`` and ``stat``. Which of
     them match is decided here, so a pattern means what it means on the host
-    whatever shell the image has. Paths are resolved in the container's filesystem
+    whatever shell the image has. An image without those tools raises
+    :class:`CannotLookUpFiles`. Paths are resolved in the container's filesystem
     view -- correct even when a runner remaps the working directory to a
     non-project-root volume.
 

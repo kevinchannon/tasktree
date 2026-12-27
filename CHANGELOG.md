@@ -11,6 +11,29 @@ says what changes for someone using `tt`.
   is pulled by Docker when missing, from whichever registry its name gives.
 - **`platform`** sets the `os/arch` of either kind of Docker runner.
 
+### Input and output patterns
+
+- **Patterns mean the same thing in every runner.** They used to depend on the
+  Python version on the host and on the image's shell in a container. The
+  [user guide](src/tasktree/README.md#glob-patterns) has the full syntax.
+- **`{a,b}` now works.** It was documented but matched nothing. In `outputs`,
+  there must be a file for each alternative.
+- **In containers, `**` now finds files at any depth.** It used to look exactly
+  one directory down, so deeper changes went unnoticed. It does not go through
+  links to directories.
+- **In containers, hidden files now match, and a pattern can contain spaces.**
+- **On the host, `foo/**` now finds every file below `foo`** on every version of
+  Python. Before 3.13 it found nothing.
+- **On Windows, wildcards are now case-sensitive**, as on other platforms. A
+  pattern such as `src/*.C` no longer finds `main.c`.
+- **Tasks may re-run once after upgrading**, because they now track files that
+  they used to miss.
+- **A containerised task no longer fails after its command succeeds** because
+  one of its patterns matches nothing.
+- **An output with `[` in its name no longer makes its task run every time.**
+- **An image without `sh`, `find` or `stat` can be used.** Its tasks run every
+  time, with a warning naming what is missing.
+
 ### Listing imported tasks
 
 - **`tt --list` no longer expands imports.** Each import gets one row, above
