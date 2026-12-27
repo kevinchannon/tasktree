@@ -485,7 +485,14 @@ class DockerManager:
         """
         try:
             result = subprocess.run(
-                ["docker", "image", "inspect", "--format", "{{json .RootFS.Layers}}", image_tag],
+                [
+                    "docker",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{json .RootFS.Layers}}",
+                    image_tag,
+                ],
                 check=True,
                 capture_output=True,
                 text=True,
