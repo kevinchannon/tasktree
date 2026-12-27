@@ -68,10 +68,26 @@ LINK_CASES = [
     ("loop/*/*.c", ["loop/loop/a.c", "loop/loop/linked.c"]),
 ]
 
+# Legal everywhere but Windows, and easily mangled by reading a list of files as
+# lines of text. The Finder really does make files called "Icon\r".
+ODD_NAMES = ["Icon\r", "\n", "odd/\nstart.txt", "odd/a\nb.txt", "odd/\u00e9 \\t.txt"]
+ODD_NAME_CASES = [
+    ("**", sorted(ODD_NAMES)),
+    ("odd/*.txt", ["odd/\nstart.txt", "odd/a\nb.txt", "odd/\u00e9 \\t.txt"]),
+    ("odd/a?b.txt", ["odd/a\nb.txt"]),
+    ("odd/a\nb.txt", ["odd/a\nb.txt"]),
+    ("Icon?", ["Icon\r"]),
+]
 
-def create_files(base: Path) -> None:
-    """Create the files that the cases look for."""
-    for name in FILES:
+
+def create_oddly_named_files(base: Path) -> None:
+    """Create the files that ODD_NAME_CASES looks for."""
+    create_files(base, ODD_NAMES)
+
+
+def create_files(base: Path, names: list[str] = FILES) -> None:
+    """Create the files that CASES looks for, or others."""
+    for name in names:
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)

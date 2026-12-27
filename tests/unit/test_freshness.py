@@ -8,7 +8,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from helpers.globs import CASES, LINK_CASES, create_files, create_links
+from helpers.globs import (
+    CASES,
+    LINK_CASES,
+    ODD_NAME_CASES,
+    create_files,
+    create_links,
+    create_oddly_named_files,
+)
 from tasktree.freshness import HostProbe, RunnerProbe
 
 
@@ -171,6 +178,15 @@ class TestHostProbe(unittest.TestCase):
             self.assertEqual(list(result["loop/*.c"]), ["loop/a.c"])
             self.assertEqual(list(result["*/*.c"]), ["loop/a.c"])
 
+    @unittest.skipIf(platform.system() == "Windows", "names Windows does not allow")
+    def test_odd_names(self):
+        with TemporaryDirectory() as tmpdir:
+            create_oddly_named_files(Path(tmpdir))
+            for pattern, expected in ODD_NAME_CASES:
+                with self.subTest(pattern=pattern):
+                    result = HostProbe(Path(tmpdir)).stat_patterns([pattern])
+                    self.assertEqual(sorted(result[pattern]), expected)
+
     def test_links(self):
         with TemporaryDirectory() as tmpdir:
             try:
@@ -258,7 +274,7 @@ class TestRunnerProbe(unittest.TestCase):
     def test_all_patterns_share_one_run(self):
         result, runs = self._look_up(
             ["a.txt", "build/*.bin", "absent/*"],
-            "1 f 1000 ./build/a.bin\n1 f 1001 ./build/b.bin\n0 f 1002 ./a.txt\n",
+            "1 f 1000 ./build/a.bin//\n1 f 1001 ./build/b.bin//\n0 f 1002 ./a.txt//\n",
         )
 
         self.assertEqual(len(runs), 1)
@@ -270,15 +286,16 @@ class TestRunnerProbe(unittest.TestCase):
 
     def test_listed_files_that_do_not_match_are_left_out(self):
         result, _ = self._look_up(
-            ["src/*/a?.c"], "0 f 1 ./src/x/ab.c\n0 f 1 ./src/x/abc.c\n0 f 1 ./src/ab.c\n"
+            ["src/*/a?.c"],
+            "0 f 1 ./src/x/ab.c//\n0 f 1 ./src/x/abc.c//\n0 f 1 ./src/ab.c//\n",
         )
         self.assertEqual(result, {"src/*/a?.c": {"src/x/ab.c": 1.0}})
 
     def test_a_named_link_to_a_directory_is_searched_in_a_second_run(self):
         result, runs = self._look_up(
             ["packages/*/src/**/*.ts"],
-            "0 d 0 ./packages/one\n",
-            "0 f 5 ./packages/one/src/x/a.ts\n",
+            "0 d 0 ./packages/one//\n",
+            "0 f 5 ./packages/one/src/x/a.ts//\n",
         )
 
         self.assertEqual(runs[1], ["/work", "./packages/one", "9999", "*.ts"])
@@ -287,7 +304,7 @@ class TestRunnerProbe(unittest.TestCase):
         )
 
     def test_double_star_does_not_enter_a_link(self):
-        _, runs = self._look_up(["packages/**/*.ts"], "0 d 0 ./packages/one\n")
+        _, runs = self._look_up(["packages/**/*.ts"], "0 d 0 ./packages/one//\n")
         self.assertEqual(len(runs), 1)
 
     def test_empty_patterns_short_circuits(self):
@@ -297,10 +314,19 @@ class TestRunnerProbe(unittest.TestCase):
         self.assertEqual(result, {})
         self.assertEqual(runs, [], "runner should not be invoked for empty patterns")
 
-    def test_ignores_malformed_lines(self):
-        """A line break in a file name leaves lines that are not records."""
+    def test_a_line_break_in_a_name_does_not_end_it(self):
         result, _ = self._look_up(
-            ["*.txt"], "garbage line\n0 f ? ./b.txt\n9 f 1 ./c.txt\n0 f 1002 ./a.txt\n\n"
+            ["*.txt"],
+            "0 f 1 ./a\nb.txt//\n0 f 2 ./\n0 f 3 c.txt//\n0 f 4 ./d.txt//\n",
+        )
+        self.assertEqual(
+            result["*.txt"], {"a\nb.txt": 1.0, "\n0 f 3 c.txt": 2.0, "d.txt": 4.0}
+        )
+
+    def test_ignores_malformed_records(self):
+        result, _ = self._look_up(
+            ["*.txt"],
+            "garbage//\n0 f ? ./b.txt//\n9 f 1 ./c.txt//\n0 f 1002 ./a.txt//\n\n",
         )
         self.assertEqual(result["*.txt"], {"a.txt": 1002.0})
 
@@ -332,6 +358,16 @@ class TestRunnerProbeScript(unittest.TestCase):
                 with self.subTest(pattern=pattern):
                     self.assertEqual(sorted(result[pattern]), expected)
 
+    def test_odd_names(self):
+        with TemporaryDirectory() as tmpdir:
+            create_oddly_named_files(Path(tmpdir))
+            result = RunnerProbe(tmpdir, _run_locally).stat_patterns(
+                [pattern for pattern, _ in ODD_NAME_CASES]
+            )
+            for pattern, expected in ODD_NAME_CASES:
+                with self.subTest(pattern=pattern):
+                    self.assertEqual(sorted(result[pattern]), expected)
+
     def test_links(self):
         with TemporaryDirectory() as tmpdir:
             create_links(Path(tmpdir))
@@ -344,7 +380,8 @@ class TestRunnerProbeScript(unittest.TestCase):
 
 
 def _run_locally(argv: list[str]) -> str:
-    return subprocess.run(argv, check=True, stdout=subprocess.PIPE, text=True).stdout
+    output = subprocess.run(argv, check=True, stdout=subprocess.PIPE).stdout
+    return output.decode("utf-8", errors="surrogateescape")
 
 
 if __name__ == "__main__":

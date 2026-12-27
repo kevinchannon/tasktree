@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from helpers.logging import logger_stub
 from tasktree.docker import (
+    DockerError,
     DockerManager,
     resolve_container_working_dir,
 )
@@ -393,6 +394,17 @@ class TestDockerManager(unittest.TestCase):
         self.assertIn("tt-env-builder", inspect_cmd)
 
     @patch("tasktree.docker.subprocess.run")
+    def test_capture_in_container_reports_what_docker_said(self, mock_run):
+        env = DockerRunner(name="builder", dockerfile="./Dockerfile", context=".")
+        self.manager.ensure_image_built = Mock(return_value=("tt-env-builder", ""))
+        mock_run.side_effect = subprocess.CalledProcessError(
+            125, ["docker"], stderr=b"no space left"
+        )
+
+        with self.assertRaisesRegex(DockerError, "exit code 125: no space left"):
+            self.manager.capture_in_container(env, ["sh"], Mock())
+
+    @patch("tasktree.docker.subprocess.run")
     @patch("tasktree.docker.platform.system")
     def test_capture_in_container_returns_stdout_and_runs_argv(
         self, mock_platform, mock_run
@@ -414,14 +426,15 @@ class TestDockerManager(unittest.TestCase):
         self.manager.ensure_image_built = Mock(
             return_value=("tt-env-builder", "sha256:abc")
         )
-        mock_run.return_value = Mock(stdout="pat\tfile.txt\t123\n")
+        mock_run.return_value = Mock(stdout="caf\u00e9\r\n".encode() + b"\xff\n")
 
         process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
         out = self.manager.capture_in_container(
             env, ["sh", "-c", "the-script", "sh", "/base", "*.txt"], process_runner
         )
 
-        self.assertEqual(out, "pat\tfile.txt\t123\n")
+        # Exactly as sent, even where it is not valid text: these are file names
+        self.assertEqual(out, "caf\u00e9\r\n\udcff\n")
 
         docker_cmd = mock_run.call_args[0][0]
         self.assertEqual(docker_cmd[:3], ["docker", "run", "--rm"])

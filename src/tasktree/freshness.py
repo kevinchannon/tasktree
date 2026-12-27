@@ -135,6 +135,8 @@ def _is_directory(entry: os.DirEntry[str]) -> bool:
 # Deeper than any path can be: find has no way to say "no limit"
 _ANY_DEPTH = 9999
 
+_RECORD_END = "//\n"
+
 
 @dataclass(frozen=True)
 class _Search:
@@ -192,8 +194,10 @@ class RunnerProbe(FreshnessProbe):
     """
 
     # Takes the base dir, then three arguments for each search: where to start, how
-    # deep to go, and a name to look for. Prints a line for each file and for each
-    # link to a directory: "<search number> <f|d> <mtime> <path>".
+    # deep to go, and a name to look for. Prints a record for each file and for each
+    # link to a directory: "<search number> <f|d> <mtime> <path>//".
+    # A line break can be part of a name, but "//" is never part of a path that
+    # find prints, so the two together end a record.
     # Directories that cannot be read are passed over, as they are on the host, so
     # find's exit status is not of interest.
     # Do not group the two halves of the find with parentheses: BusyBox silently
@@ -205,15 +209,15 @@ n=0
 while [ $# -gt 0 ]; do
   if [ -e "$1" ]; then
     find -H "$1" -maxdepth "$2" \
-      -type f -name "$3" -exec stat -L -c "$n f %Y %n" {} + -o \
+      -type f -name "$3" -exec stat -L -c "$n f %Y %n//" {} + -o \
       -type l -exec sh -c '
         n=$1
         shift
         for path in "$@"; do
           if [ -d "$path" ]; then
-            printf "%s d 0 %s\n" "$n" "$path"
+            printf "%s d 0 %s//\n" "$n" "$path"
           elif [ -f "$path" ]; then
-            stat -L -c "$n f %Y %n" "$path"
+            stat -L -c "$n f %Y %n//" "$path"
           fi
         done
       ' sh "$n" {} + 2>/dev/null
@@ -253,10 +257,10 @@ exit 0
     ) -> Iterator[tuple[_Search, str, float, str]]:
         arguments = [arg for search in searches for arg in search.as_arguments()]
         output = self._run(["sh", "-c", self._SCRIPT, "sh", self._base_dir, *arguments])
-        for line in output.split("\n"):
+        for record in output.split(_RECORD_END):
             try:
-                number, kind, mtime, path = line.split(" ", 3)
+                number, kind, mtime, path = record.split(" ", 3)
                 yield searches[int(number)], kind, float(mtime), path
             except (ValueError, IndexError):
-                # The rest of a file name that has a line break in it
+                # What follows the last record, or an mtime that stat did not give
                 continue

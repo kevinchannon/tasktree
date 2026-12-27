@@ -324,19 +324,14 @@ class DockerManager:
             + list(argv)
         )
         try:
-            # File names come back as the bytes they are stored as, which need not
-            # be in the encoding of the host's locale
-            result = subprocess.run(
-                docker_cmd,
-                check=True,
-                capture_output=True,
-                encoding="utf-8",
-                errors="surrogateescape",
-            )
-            return result.stdout
+            # Decoded here because subprocess would use the host's locale, and turn
+            # a carriage return in a file name into a line break
+            result = subprocess.run(docker_cmd, check=True, capture_output=True)
+            return result.stdout.decode("utf-8", errors="surrogateescape")
         except subprocess.CalledProcessError as e:
             raise DockerError(
-                f"Docker freshness probe failed with exit code {e.returncode}: {e.stderr}"
+                f"Docker freshness probe failed with exit code {e.returncode}: "
+                f"{e.stderr.decode('utf-8', errors='replace')}"
             ) from e
 
     def _project_root_is_mounted(self, volumes: list[str]) -> bool:

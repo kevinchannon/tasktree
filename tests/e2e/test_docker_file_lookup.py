@@ -6,7 +6,14 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from helpers.globs import CASES, LINK_CASES, create_files, create_links
+from helpers.globs import (
+    CASES,
+    LINK_CASES,
+    ODD_NAME_CASES,
+    create_files,
+    create_links,
+    create_oddly_named_files,
+)
 from tasktree.freshness import RunnerProbe
 
 from . import is_docker_available, run_tasktree_cli
@@ -97,9 +104,10 @@ class TestPatternsInAContainer(unittest.TestCase):
             def run(argv: list[str]) -> str:
                 mount = f"{root}:{root}"
                 command = ["docker", "run", "--rm", "-v", mount, "alpine:latest"]
-                return subprocess.run(
-                    command + argv, check=True, stdout=subprocess.PIPE, text=True
+                output = subprocess.run(
+                    command + argv, check=True, stdout=subprocess.PIPE
                 ).stdout
+                return output.decode("utf-8", errors="surrogateescape")
 
             result = RunnerProbe(str(root), run).stat_patterns(
                 [pattern for pattern, _ in cases]
@@ -110,6 +118,10 @@ class TestPatternsInAContainer(unittest.TestCase):
 
     def test_every_kind_of_pattern(self):
         self._check(create_files, CASES)
+
+    @unittest.skipIf(os.name == "nt", "names Windows does not allow")
+    def test_odd_names(self):
+        self._check(create_oddly_named_files, ODD_NAME_CASES)
 
     def test_links(self):
         self._check(create_links, LINK_CASES)
