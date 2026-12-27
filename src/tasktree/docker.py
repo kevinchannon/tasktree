@@ -130,7 +130,9 @@ class DockerManager:
 
         image_tag = self._build_image(env, process_runner)
 
-        # Get the image ID
+        # Another tt in this project could move the tag before this lookup, if the
+        # Dockerfile changes at that moment. '--iidfile' would avoid that, but with
+        # attestations off it can give an ID that 'docker run' does not find.
         image_id = self._get_image_id(image_tag)
 
         # Cache both tag and ID

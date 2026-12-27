@@ -11,10 +11,10 @@ def _note_projects_that_build_images(monkeypatch):
     """
     Note where images are built, so that they are removed after the tests.
     """
-    build_image = DockerManager._build_image
+    ensure_image_built = DockerManager.ensure_image_built
 
-    def build_and_note(self, env, process_runner):
+    def note_and_build(self, env, process_runner):
         built_projects.add(self._project_root)
-        return build_image(self, env, process_runner)
+        return ensure_image_built(self, env, process_runner)
 
-    monkeypatch.setattr(DockerManager, "_build_image", build_and_note)
+    monkeypatch.setattr(DockerManager, "ensure_image_built", note_and_build)
