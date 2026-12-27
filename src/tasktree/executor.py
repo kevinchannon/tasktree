@@ -2135,9 +2135,14 @@ class Executor:
             return True
 
         image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
-        current_fp = self.docker_manager.image_content_fingerprint(
-            image_tag, env.platform
-        )
+        try:
+            current_fp = self.docker_manager.image_content_fingerprint(
+                image_tag, env.platform
+            )
+        except docker_module.DockerError:
+            # A named image can have been removed since the last run, and
+            # running the task is what brings it back
+            return True
         if current_fp != cached_fp:
             self.logger.trace(f"Image content fingerprint changed for '{env_name}'")
             return True

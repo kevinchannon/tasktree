@@ -150,91 +150,42 @@ class TestImageRunnerTemplates(unittest.TestCase):
 
 
 class _FakeDocker:
-    """Stands in for subprocess.run, holding the images that are 'present'."""
+    """Stands in for subprocess.run, holding no images."""
 
-    def __init__(self, present=(), pull_fails=False, platform="linux/arm64"):
-        self.platform = platform
-        self.present = set(present)
-        self.pull_fails = pull_fails
+    def __init__(self):
         self.commands = []
 
     def __call__(self, cmd, **_kwargs):
         self.commands.append(cmd)
-        if cmd[1:3] == ["image", "inspect"] and cmd[-1] not in self.present:
+        if cmd[1:3] == ["image", "inspect"]:
             raise subprocess.CalledProcessError(1, cmd, stderr="No such image")
-        if cmd[1] == "pull":
-            if self.pull_fails:
-                raise subprocess.CalledProcessError(1, cmd, stderr="x: not found\n")
-            self.present.add(cmd[-1])
-        if "{{.Os}}/{{.Architecture}}" in cmd:
-            # Real Docker succeeds, with blanks, for a platform it lacks
-            asked = cmd[cmd.index("--platform") + 1] if "--platform" in cmd else None
-            return Mock(stdout=self.platform if asked in (None, self.platform) else "/")
-        return Mock(stdout="sha256:abc\n")
-
-    def ran(self, verb):
-        return [cmd for cmd in self.commands if cmd[1] == verb]
+        return Mock(stdout="")
 
 
-class TestImageRunnerPullPolicy(unittest.TestCase):
-    IMAGE = "python:3.12-slim"
-
-    def test_missing_is_the_default(self):
-        self.assertEqual(_image_runner().pull, "missing")
-
-    def test_the_policy_does_not_change_the_hash(self):
-        self.assertEqual(
-            hash_runner_definition(_image_runner()),
-            hash_runner_definition(_image_runner(pull="always")),
-        )
-
-    def test_always_pulls_a_present_image_once_across_runners(self):
-        docker = _FakeDocker(present=[self.IMAGE])
-        manager = DockerManager(Path("/project"), logger_stub)
-        process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
-        with patch("subprocess.run", docker):
-            for name in ("one", "two"):
-                runner = runner_from_config(
-                    name, {**DOCKER, "image": self.IMAGE, "pull": "always"}
-                )
-                manager.ensure_image_built(runner, process_runner)
-
-        self.assertEqual(docker.ran("pull"), [["docker", "pull", self.IMAGE]])
-
-
-class TestRunnerPlatform(unittest.TestCase):
+class TestImageRunnerImage(unittest.TestCase):
     IMAGE = "python:3.12-slim"
 
     def _ensure(self, docker, **fields):
         manager = DockerManager(Path("/project"), logger_stub)
         with patch("subprocess.run", docker):
-            manager.ensure_image_built(
+            return manager.ensure_image_built(
                 _image_runner(**fields),
                 make_process_runner(TaskOutputTypes.ALL, logger_stub),
             )
-        return manager
 
-    def test_a_present_image_of_another_platform_is_pulled(self):
-        docker = _FakeDocker(present=[self.IMAGE])
-        self._ensure(docker, platform="linux/amd64")
-        self.assertEqual(
-            docker.ran("pull"),
-            [["docker", "pull", "--platform", "linux/amd64", self.IMAGE]],
-        )
+    def test_pulling_is_left_to_docker_run(self):
+        docker = _FakeDocker()
+        self.assertEqual(self._ensure(docker), (self.IMAGE, ""))
+        self.assertEqual([cmd[1] for cmd in docker.commands], ["--version"])
 
-    def test_a_present_image_of_the_platform_is_not_pulled(self):
-        for platform in ("linux/arm64", "linux/aarch64", "linux/arm64/v8"):
-            with self.subTest(platform=platform):
-                docker = _FakeDocker()
-                with patch("tasktree.docker._run_docker_inspect") as inspect:
-                    inspect.return_value = "linux/arm64"
-                    self._ensure(docker, platform=platform)
-                self.assertEqual(docker.ran("pull"), [])
+    def test_a_blank_or_option_like_image_is_refused(self):
+        for image in ("", "  ", "--privileged"):
+            with self.subTest(image=image):
+                with self.assertRaisesRegex(DockerError, "is not an image name"):
+                    self._ensure(_FakeDocker(), image=image)
 
-    def test_a_shorthand_platform_is_refused(self):
-        with self.assertRaisesRegex(DockerError, "os/arch"):
-            self._ensure(_FakeDocker(), platform="arm64")
 
+class TestRunnerPlatform(unittest.TestCase):
     def test_the_platform_reaches_the_container(self):
         manager = DockerManager(Path("/project"), logger_stub)
         flags = manager._base_run_flags(_image_runner(platform="linux/amd64"))
@@ -243,9 +194,7 @@ class TestRunnerPlatform(unittest.TestCase):
     def test_an_older_docker_is_asked_without_the_option(self):
         def docker(cmd, **_kwargs):
             if "--platform" in cmd:
-                raise subprocess.CalledProcessError(
-                    125, cmd, stderr="unknown flag: --platform"
-                )
+                raise subprocess.CalledProcessError(125, cmd, stderr="")
             return Mock(stdout="[\"sha256:layer\"]\n")
 
         with patch("subprocess.run", docker):
@@ -260,66 +209,6 @@ class TestRunnerPlatform(unittest.TestCase):
             hash_runner_definition(plain),
             hash_runner_definition(_image_runner(platform="linux/amd64")),
         )
-
-
-class TestImageRunnerImage(unittest.TestCase):
-    IMAGE = "python:3.12-slim"
-
-    def _ensure(self, docker, times=1):
-        manager = DockerManager(Path("/project"), logger_stub)
-        with patch("subprocess.run", docker):
-            for _ in range(times):
-                result = manager.ensure_image_built(
-                    _image_runner(), make_process_runner(TaskOutputTypes.ALL, logger_stub)
-                )
-        return result
-
-    def test_a_missing_image_is_pulled(self):
-        docker = _FakeDocker()
-        self.assertEqual(self._ensure(docker), (self.IMAGE, "sha256:abc"))
-        self.assertEqual(docker.ran("pull"), [["docker", "pull", self.IMAGE]])
-        self.assertEqual(docker.ran("build"), [])
-
-    def test_a_present_image_is_not_pulled(self):
-        docker = _FakeDocker(present=[self.IMAGE])
-        self._ensure(docker)
-        self.assertEqual(docker.ran("pull"), [])
-
-    def test_the_image_is_looked_up_once_per_invocation(self):
-        docker = _FakeDocker()
-        self._ensure(docker, times=2)
-        self.assertEqual(len(docker.ran("pull")), 1)
-
-    def test_a_blank_or_option_like_image_never_reaches_docker(self):
-        for image in ("", "  ", "--all-tags"):
-            with self.subTest(image=image):
-                docker = _FakeDocker()
-                manager = DockerManager(Path("/project"), logger_stub)
-                with patch("subprocess.run", docker):
-                    with self.assertRaises(DockerError) as raised:
-                        manager.ensure_image_built(
-                            _image_runner(image=image),
-                            make_process_runner(TaskOutputTypes.ALL, logger_stub),
-                        )
-                self.assertIn("is not an image name", str(raised.exception))
-                self.assertEqual(docker.ran("image") + docker.ran("pull"), [])
-
-    def test_a_failed_pull_gives_dockers_reason_even_with_output_off(self):
-        for output in (TaskOutputTypes.ALL, TaskOutputTypes.NONE):
-            with self.subTest(output=output):
-                manager = DockerManager(Path("/project"), logger_stub)
-                with patch("subprocess.run", _FakeDocker(pull_fails=True)):
-                    with self.assertRaisesRegex(DockerError, "x: not found"):
-                        manager.ensure_image_built(
-                            _image_runner(),
-                            make_process_runner(output, logger_stub),
-                        )
-
-    def test_a_failed_pull_names_the_runner_and_image(self):
-        with self.assertRaises(DockerError) as raised:
-            self._ensure(_FakeDocker(pull_fails=True))
-        self.assertIn("'py'", str(raised.exception))
-        self.assertIn(self.IMAGE, str(raised.exception))
 
 
 if __name__ == "__main__":

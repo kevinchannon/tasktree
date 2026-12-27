@@ -173,10 +173,7 @@ class DockerImageRunner(ContainerisedRunner):
     """
 
     image: str = ""  # Image reference, e.g. 'python:3.12-slim'
-    pull: str = "missing"  # When to pull it: 'missing' or 'always'
 
-    # 'pull' is left out of the hash: it decides when to look for a new image,
-    # and a new image is noticed by its content fingerprint
     def hash_fields(self) -> dict:
         return {**super().hash_fields(), "image": self.image}
 
@@ -2013,9 +2010,7 @@ def containerised_runner_from_config(
         platform=config.get("platform", ""),
     )
     if "image" in config:
-        return DockerImageRunner(
-            **shared, image=config["image"], pull=config.get("pull", "missing")
-        )
+        return DockerImageRunner(**shared, image=config["image"])
     return DockerRunner(
         **shared,
         dockerfile=config.get("dockerfile", ""),

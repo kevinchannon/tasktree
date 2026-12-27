@@ -637,7 +637,6 @@ tasks:
 | `env_vars` | Environment variables injected into the container with `-e`. |
 | `run_as_root` | If `true`, skip user mapping and run as root in the container (see below). Defaults to `false`. |
 | `image` | An existing image to run, instead of `dockerfile`. See below. |
-| `pull` | With `image` only: `missing` (default) or `always`. |
 | `platform` | `os/arch` of the image, such as `linux/amd64`. |
 
 #### Running an existing image
@@ -649,18 +648,17 @@ runners:
     engine: docker
     image: python:3.12-slim
     platform: linux/amd64    # Optional; defaults to Docker's own choice
-    pull: missing            # Optional; "missing" (default) or "always"
 ```
 
 A runner has exactly one of `image` or `dockerfile`. With `image` nothing is built, so `context` and `args.build` are errors. `image` may use `{{ var.* }}`, `{{ env.* }}` and `{{ tt.* }}`; bear in mind that an environment variable then decides which image runs. Running a recipe can download and execute the image it names, so treat an unfamiliar recipe's images as you would its commands.
 
 **Registries.** The registry is part of the image name (`ghcr.io/owner/name:tag`, `harbor.example.com/team/name:1.4`). Run `docker login` once for a private one; tt does not handle credentials.
 
-**Updating.** With `pull: missing` a tag already on your machine is never updated: run `docker pull <image>` yourself. This works offline and with images you have only built locally. With `pull: always` the image is pulled once per `tt` run, which needs the registry to be reachable. A new image re-runs the tasks that use it (only a change to its filesystem layers is noticed, not one to settings such as `ENV`).
+**Pulling and updating.** Pulling is Docker's job: `docker run` fetches an image that is missing and reports any problem with it, so turning task output off hides that too. A tag already on your machine is never updated; run `docker pull <image>` yourself. A new image re-runs the tasks that use it (only a change to its filesystem layers is noticed, not one to settings such as `ENV`).
 
 **Pinning.** To have everyone run exactly the same image, name its digest: `python:3.12-slim@sha256:...`.
 
-**Platform.** `platform` applies to both `image` and `dockerfile` runners, and needs the full `os/arch` form. Running another architecture relies on Docker's emulation.
+**Platform.** `platform` applies to both `image` and `dockerfile` runners, and is passed to Docker as it is. Running another architecture relies on Docker's emulation.
 
 **Entrypoints.** The image's `ENTRYPOINT` is left in place. If it swallows the command, clear it with `args: {run: ["--entrypoint", ""]}`.
 

@@ -8,8 +8,7 @@ says what changes for someone using `tt`.
 ### Running an existing image
 
 - **A containerised runner can name an `image`** instead of a `dockerfile`. It
-  is pulled when missing, from whichever registry its name gives.
-- **`pull: always`** pulls an image on every run; the default is `missing`.
+  is pulled by Docker when missing, from whichever registry its name gives.
 - **`platform`** sets the `os/arch` of either kind of Docker runner.
 
 ### Listing imported tasks

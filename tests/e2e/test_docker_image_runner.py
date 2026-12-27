@@ -67,7 +67,7 @@ class TestDockerImageRunner(unittest.TestCase):
         (self.project / "source.txt").write_text("data\n")
         self.out = self.project / "out.txt"
 
-    def _write_recipe(self, image: str, pull: str = "missing") -> None:
+    def _write_recipe(self, image: str) -> None:
         (self.project / "tasktree.yaml").write_text(f"""
 variables:
   image: "{image}"
@@ -77,7 +77,6 @@ runners:
     type: containerised
     engine: docker
     image: "{{{{ var.image }}}}"
-    pull: {pull}
 
 tasks:
   build:
@@ -129,11 +128,6 @@ tasks:
         self._write_recipe(tag)
         first = self._run_successfully()
 
-        # The image is nowhere but here, so asking to pull it has to fail
-        self._write_recipe(tag, pull="always")
-        self.assertNotEqual(self._run().returncode, 0)
-        self._write_recipe(tag)
-
         build("FROM alpine:latest\nRUN touch /changed\n")
         self.assertGreater(self._run_successfully(), first)
 
@@ -167,26 +161,34 @@ tasks:
 
         self.assertEqual(self.out.read_text().strip(), _foreign_machine())
 
-    def test_dockers_own_diagnosis_of_a_bad_name_is_shown(self):
-        self._write_recipe("Bad Name")
-
-        result = self._run()
-
-        self.assertNotEqual(result.returncode, 0)
-        output = " ".join((result.stdout + result.stderr).split())
-        self.assertIn("Failed to pull image 'Bad Name'", output)
-        self.assertIn("invalid reference format", output)
-
-    def test_an_image_that_cannot_be_pulled_is_named_in_the_error(self):
-        self._write_recipe("localhost:9/tasktree/absent:1")
-
-        result = self._run()
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(
-            "Failed to pull image 'localhost:9/tasktree/absent:1'",
-            " ".join((result.stdout + result.stderr).split()),
+    def test_an_image_removed_since_the_last_run_is_pulled_again(self):
+        tag = f"tt-e2e-image-{uuid.uuid4().hex[:12]}:local"
+        self.addCleanup(subprocess.run, ["docker", "rmi", "-f", tag], capture_output=True)
+        subprocess.run(
+            ["docker", "tag", "alpine:latest", tag], check=True, capture_output=True
         )
+        self._write_recipe(tag)
+        self._run_successfully()
+        subprocess.run(["docker", "rmi", tag], check=True, capture_output=True)
+
+        # The image was only ever local, so Docker's attempt to pull it fails
+        result = self._run()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(tag.split(":")[0], result.stdout + result.stderr)
+
+    def test_docker_reports_what_is_wrong_with_an_image(self):
+        for image, said in (
+            ("Bad Name", "invalid reference format"),
+            ("localhost:9/tasktree/absent:1", "localhost:9"),
+        ):
+            with self.subTest(image=image):
+                self._write_recipe(image)
+
+                result = self._run()
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(said, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

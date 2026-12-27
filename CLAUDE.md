@@ -234,7 +234,6 @@ runners:
     dockerfile: path/to/Dockerfile  # Exactly one of 'dockerfile' or 'image'
     context: build-context-dir  # With 'dockerfile' only
     # image: python:3.12-slim  # An existing image, instead of building one
-    # pull: missing  # With 'image' only: missing (default) | always
     platform: linux/amd64  # Optional, for either
     volumes:
       - host_path:container_path[:ro]
@@ -310,7 +309,7 @@ Runner (abstract)                    name, interpreter, working_dir, hash_fields
 ├── HostRunner                       executes tasks directly on the host
 └── ContainerisedRunner (abstract)   args, volumes, ports, env_vars, run_as_root, platform
     ├── DockerRunner                 dockerfile, context (Docker engine)
-    └── DockerImageRunner            image, pull (Docker engine)
+    └── DockerImageRunner            image (Docker engine)
 ```
 
 - **Field ownership follows the hierarchy.** Host runners structurally cannot

@@ -30,15 +30,6 @@ class DockerError(Exception):
     pass
 
 
-# Other names Docker accepts for an architecture, which it reports differently
-_ARCHITECTURE_ALIASES = {"x86_64": "amd64", "aarch64": "arm64"}
-
-
-def _os_and_architecture(platform_name: str) -> list[str]:
-    parts = platform_name.lower().split("/")[:2]
-    return [_ARCHITECTURE_ALIASES.get(part, part) for part in parts]
-
-
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
 
@@ -61,8 +52,6 @@ class DockerManager:
         self._built_images: dict[
             str, tuple[str, str]
         ] = {}  # env_name -> (image_tag, image_id) cache
-        # (image, platform) pairs pulled this invocation
-        self._pulled_images: set[tuple[str, str]] = set()
 
     @staticmethod
     def _should_add_user_flag() -> bool:
@@ -82,8 +71,8 @@ class DockerManager:
         self, env: ContainerisedRunner, process_runner: ProcessRunner
     ) -> tuple[str, str]:
         """
-        Make a runner's image ready, once per invocation: build it from the
-        Dockerfile, or pull it if the runner names an image that is missing.
+        Make a runner's image ready: build it from the Dockerfile, once per
+        invocation. A runner that names an image needs nothing done.
 
         Args:
         env: Containerised runner definition
@@ -92,7 +81,8 @@ class DockerManager:
         Returns:
         Tuple of (image_tag, image_id)
         - image_tag: Tag like "tt-env-builder", or the image the runner names
-        - image_id: Full image ID like "sha256:abc123..."
+        - image_id: Full image ID like "sha256:abc123...", or empty for a
+          named image, which may not have been pulled yet
 
         Raises:
         DockerError: If docker command not available or build fails
@@ -104,12 +94,13 @@ class DockerManager:
 
         # Check if docker is available
         self._check_docker_available()
-        self._check_platform(env)
 
         if isinstance(env, DockerImageRunner):
-            image_tag = self._prepare_named_image(env, process_runner)
-        else:
-            image_tag = self._build_image(env, process_runner)
+            # Nothing to prepare: 'docker run' pulls a missing image itself
+            self._check_image_name(env)
+            return env.image, ""
+
+        image_tag = self._build_image(env, process_runner)
 
         # Get the image ID
         image_id = self._get_image_id(image_tag)
@@ -117,16 +108,6 @@ class DockerManager:
         # Cache both tag and ID
         self._built_images[env.name] = (image_tag, image_id)
         return image_tag, image_id
-
-    @staticmethod
-    def _check_platform(env: ContainerisedRunner) -> None:
-        # A shorthand such as 'arm64' could never be matched against what
-        # Docker reports, so the image would be pulled on every run
-        if env.platform and len(_os_and_architecture(env.platform)) != 2:
-            raise DockerError(
-                f"Runner '{env.name}': platform '{env.platform}' should be "
-                f"'os/arch', such as 'linux/amd64'"
-            )
 
     def _build_image(self, env: DockerRunner, process_runner: ProcessRunner) -> str:
         """
@@ -180,64 +161,14 @@ class DockerManager:
 
         return image_tag
 
-    def _prepare_named_image(
-        self, env: DockerImageRunner, process_runner: ProcessRunner
-    ) -> str:
-        """
-        Make sure the image a runner names is present, and return that name.
-
-        By default only a missing image is pulled, so that a run works offline
-        and can use an image that was built locally and never pushed anywhere.
-        A runner with 'pull: always' pulls it, once however many runners share
-        the image.
-        """
-        # Checked here because a template can render to anything, and docker
-        # would read a leading dash as one of its own options
+    @staticmethod
+    def _check_image_name(env: DockerImageRunner) -> None:
+        # A template can render to anything, and docker would read a leading
+        # dash as one of its own options
         if not env.image.strip() or env.image.startswith("-"):
             raise DockerError(
                 f"Runner '{env.name}': '{env.image}' is not an image name"
             )
-
-        if env.pull == "always":
-            if (env.image, env.platform) not in self._pulled_images:
-                self._pull_image(env, process_runner)
-        elif not self._is_image_present(env.image, env.platform):
-            self._pull_image(env, process_runner)
-        return env.image
-
-    def _pull_image(
-        self, env: DockerImageRunner, process_runner: ProcessRunner
-    ) -> None:
-        # Not through the process runner, which can discard stderr, and that is
-        # where Docker says why. Progress is on stdout, and streams as usual.
-        try:
-            subprocess.run(
-                ["docker", "pull", *_platform_args(env.platform), env.image],
-                check=True,
-                stdout=None if process_runner.shows_stdout else subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-        except subprocess.CalledProcessError as e:
-            raise DockerError(
-                f"Failed to pull image '{env.image}' for runner '{env.name}': "
-                f"{(e.stderr or '').strip()}"
-            ) from e
-        self._pulled_images.add((env.image, env.platform))
-
-    @staticmethod
-    def _is_image_present(image: str, platform_name: str) -> bool:
-        # Why a lookup failed is not asked: the pull that follows meets the
-        # same trouble, and Docker's account of it is the one worth showing
-        try:
-            found = _run_docker_inspect(image, "{{.Os}}/{{.Architecture}}", platform_name)
-        except subprocess.CalledProcessError:
-            return False
-        # Asked about a platform it does not have, Docker can succeed and
-        # report blanks, so the answer has to be read
-        return not platform_name or _os_and_architecture(
-            found
-        ) == _os_and_architecture(platform_name)
 
     def run_in_container(
         self,
