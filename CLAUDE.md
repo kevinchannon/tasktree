@@ -25,6 +25,9 @@ Tickets and features should be iteratively broken down until they can be impleme
 
 When prompting the user to move to the next stage, estimate the size of the work and indicate whether you think there is sufficient usage to implement the next stage, or not. ("estimated required tokens: X, remaining usage in this session: Y tokens")
 
+#### Track each step as a sub-issue
+When the plan for a GitHub issue is confirmed and work is ready to start, give each step of the plan its own sub-issue on the main issue, so that progress is easy to follow.
+
 #### Local Claude Code work 
 When working locally on a user's machine, Claude Code should NEVER make commits - only stop and ask the user to review and commit, before carrying on with the next incremental change.
 
@@ -228,8 +231,10 @@ runners:
     # (type/engine select the concrete runner class - see "Runner Architecture")
     type: containerised  # Required alongside 'engine' for any containerised runner
     engine: docker  # Currently the only supported engine
-    dockerfile: path/to/Dockerfile
-    context: build-context-dir
+    dockerfile: path/to/Dockerfile  # Exactly one of 'dockerfile' or 'image'
+    context: build-context-dir  # With 'dockerfile' only
+    # image: python:3.12-slim  # An existing image, instead of building one
+    platform: linux/amd64  # Optional, for either
     volumes:
       - host_path:container_path[:ro]
     ports:
@@ -302,8 +307,9 @@ there is no stored `type`/`engine` field on the object.
 ```
 Runner (abstract)                    name, interpreter, working_dir, hash_fields()
 ├── HostRunner                       executes tasks directly on the host
-└── ContainerisedRunner (abstract)   args, volumes, ports, env_vars, run_as_root
-    └── DockerRunner                 dockerfile, context (Docker engine)
+└── ContainerisedRunner (abstract)   args, volumes, ports, env_vars, run_as_root, platform
+    ├── DockerRunner                 dockerfile, context (Docker engine)
+    └── DockerImageRunner            image (Docker engine)
 ```
 
 - **Field ownership follows the hierarchy.** Host runners structurally cannot
@@ -315,8 +321,9 @@ Runner (abstract)                    name, interpreter, working_dir, hash_fields
   takes the runner's definition dict and branches solely on `type` (no `type` →
   `HostRunner`; `type: containerised` → dispatch). It knows nothing engine-specific.
   `containerised_runner_from_config(name, config, ...)` builds the concrete
-  containerised runner (`engine: docker` is the only one the schema admits, so it
-  is always a `DockerRunner`). Neither function checks the shape of what it is
+  containerised runner (`engine: docker` is the only one the schema admits: a
+  `DockerImageRunner` when the definition names an `image`, otherwise a
+  `DockerRunner`). Neither function checks the shape of what it is
   given: which fields each kind may have, and their types, are stated in the
   schema, so every caller must validate first. Both the recipe parser and the
   machine-config loader do, and build runners through `runner_from_config` (the interpreter is resolved by the
@@ -325,11 +332,11 @@ Runner (abstract)                    name, interpreter, working_dir, hash_fields
 - **Dispatch is polymorphic.** Host-vs-container decisions use
   `isinstance(env, ContainerisedRunner)` rather than string checks on `type`/`engine`.
   Docker-specific behaviour lives in `docker.py`'s `DockerManager`, reached only for
-  `DockerRunner` instances.
+  `DockerRunner` and `DockerImageRunner` instances.
 - **Hashing keys on the runner class.** `hash_runner_definition` (in `hasher.py`)
   combines the class name with each runner's polymorphic `hash_fields()`
-  (`ContainerisedRunner` contributes args/volumes/ports/env_vars; `DockerRunner`
-  adds dockerfile/context). Changing a runner's kind therefore invalidates cached
+  (`ContainerisedRunner` contributes args/volumes/ports/env_vars and a set `platform`; `DockerRunner`
+  adds dockerfile/context, `DockerImageRunner` adds image). Changing a runner's kind therefore invalidates cached
   task results.
 - **Adding a new engine** (e.g. Podman) means adding it to the schema, adding a
   subclass and an `engine` branch in `containerised_runner_from_config`; a new *non-containerised* kind

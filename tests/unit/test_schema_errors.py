@@ -104,6 +104,41 @@ class TestErrorMessages(unittest.TestCase):
         self.assertLess(len(message.splitlines()), 6)
 
 
+class TestImageRunnerMessages(unittest.TestCase):
+    """What an author is told when 'image' is combined with the wrong fields."""
+
+    DOCKER = {"type": "containerised", "engine": "docker"}
+
+    def _runner_message(self, **fields) -> str:
+        return _message({"runners": {"r": {**self.DOCKER, **fields}}})
+
+    def test_a_host_runner_is_told_about_its_type_not_the_image(self):
+        message = _message({"runners": {"r": {"image": "a", "context": "."}}})
+        self.assertIn("Set 'type'", message)
+        self.assertNotIn("uses an 'image'", message)
+
+    def test_neither_source_names_both_choices(self):
+        message = self._runner_message()
+        self.assertIn("'dockerfile'", message)
+        self.assertIn("'image'", message)
+
+    def test_both_sources_names_both_choices(self):
+        message = self._runner_message(image="a", dockerfile="D")
+        self.assertIn("Expected one of", message)
+
+    def test_context_is_blamed_on_the_image_not_the_type(self):
+        message = self._runner_message(image="a", context=".")
+        self.assertIn("runners.r: 'context' is not valid", message)
+        self.assertIn("'image'", message)
+        self.assertNotIn("Set 'type'", message)
+
+    def test_build_args_are_blamed_on_the_image_not_the_type(self):
+        message = self._runner_message(image="a", args={"build": ["x"]})
+        self.assertIn("runners.r.args: 'build' is not valid", message)
+        self.assertIn("'image'", message)
+        self.assertNotIn("Set 'type'", message)
+
+
 class TestAdviceIsScopedToWhatItDescribes(unittest.TestCase):
     """
     The args-as-mapping advice is for a *task's* arguments. A runner's

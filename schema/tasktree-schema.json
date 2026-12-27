@@ -424,6 +424,16 @@
           "type": "string",
           "description": "Path to Dockerfile (relative to recipe file). When present, indicates a Docker environment."
         },
+        "image": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Container image to run tasks in, as an alternative to building one from a 'dockerfile' (e.g. 'python:3.12-slim', 'ghcr.io/owner/name:tag' or 'name@sha256:...')"
+        },
+        "platform": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Platform for the image, as 'os/arch' (e.g. 'linux/amd64'). Used to build or pull it and to run it. Default: Docker's own choice"
+        },
         "context": {
           "type": "string",
           "description": "Path to Docker build context directory (relative to recipe file). Defaults to the directory of the Dockerfile if not specified."
@@ -477,6 +487,8 @@
             "allOf": [
               { "not": { "required": ["engine"] } },
               { "not": { "required": ["dockerfile"] } },
+              { "not": { "required": ["image"] } },
+              { "not": { "required": ["platform"] } },
               { "not": { "required": ["context"] } },
               { "not": { "required": ["volumes"] } },
               { "not": { "required": ["ports"] } },
@@ -495,9 +507,37 @@
           },
           "then": {
             "allOf": [
-              { "required": ["engine", "dockerfile"] },
+              { "required": ["engine"] },
+              {
+                "oneOf": [
+                  { "description": "a 'dockerfile' to build", "required": ["dockerfile"] },
+                  { "description": "an 'image' to run", "required": ["image"] }
+                ]
+              },
               { "not": { "required": ["flake"] } },
               { "not": { "required": ["devshell"] } }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": ["type", "image"],
+            "properties": { "type": { "const": "containerised" } }
+          },
+          "then": {
+            "allOf": [
+              {
+                "description": "It only applies when building from a 'dockerfile', and this runner uses an 'image'.",
+                "not": { "required": ["context"] }
+              },
+              {
+                "properties": {
+                  "args": {
+                    "description": "It only applies when building from a 'dockerfile', and this runner uses an 'image'.",
+                    "not": { "required": ["build"] }
+                  }
+                }
+              }
             ]
           }
         },
@@ -511,6 +551,8 @@
               { "required": ["flake"] },
               { "not": { "required": ["engine"] } },
               { "not": { "required": ["dockerfile"] } },
+              { "not": { "required": ["image"] } },
+              { "not": { "required": ["platform"] } },
               { "not": { "required": ["context"] } },
               { "not": { "required": ["volumes"] } },
               { "not": { "required": ["ports"] } },

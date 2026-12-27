@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tasktree.interpreter import Interpreter
+from tasktree.parser import DockerImageRunner
 from tasktree.temp_script import TempScript
 
 if TYPE_CHECKING:
     from tasktree.logging import Logger
-    from tasktree.parser import Runner
+    from tasktree.parser import ContainerisedRunner, DockerRunner, Runner
     from tasktree.process_runner import ProcessRunner
 
 
@@ -27,6 +28,10 @@ class DockerError(Exception):
     """
 
     pass
+
+
+def _platform_args(platform_name: str) -> list[str]:
+    return ["--platform", platform_name] if platform_name else []
 
 
 class DockerManager:
@@ -63,19 +68,21 @@ class DockerManager:
         return platform.system() != "Windows"
 
     def ensure_image_built(
-        self, env: Runner, process_runner: ProcessRunner
+        self, env: ContainerisedRunner, process_runner: ProcessRunner
     ) -> tuple[str, str]:
         """
-        Build Docker image if not already built this invocation.
+        Make a runner's image ready: build it from the Dockerfile, once per
+        invocation. A runner that names an image needs nothing done.
 
         Args:
-        env: Runner definition with dockerfile and context
+        env: Containerised runner definition
         process_runner: ProcessRunner instance for subprocess execution
 
         Returns:
         Tuple of (image_tag, image_id)
-        - image_tag: Tag like "tt-env-builder"
-        - image_id: Full image ID like "sha256:abc123..."
+        - image_tag: Tag like "tt-env-builder", or the image the runner names
+        - image_id: Full image ID like "sha256:abc123...", or empty for a
+          named image, which may not have been pulled yet
 
         Raises:
         DockerError: If docker command not available or build fails
@@ -88,6 +95,24 @@ class DockerManager:
         # Check if docker is available
         self._check_docker_available()
 
+        if isinstance(env, DockerImageRunner):
+            # Nothing to prepare: 'docker run' pulls a missing image itself
+            self._check_image_name(env)
+            return env.image, ""
+
+        image_tag = self._build_image(env, process_runner)
+
+        # Get the image ID
+        image_id = self._get_image_id(image_tag)
+
+        # Cache both tag and ID
+        self._built_images[env.name] = (image_tag, image_id)
+        return image_tag, image_id
+
+    def _build_image(self, env: DockerRunner, process_runner: ProcessRunner) -> str:
+        """
+        Build the image for a runner that has a Dockerfile, and return its tag.
+        """
         # Resolve paths
         dockerfile_path = self._project_root / env.dockerfile
         context_path = self._project_root / env.context
@@ -112,6 +137,7 @@ class DockerManager:
                 "-f",
                 str(dockerfile_path),
             ]
+            docker_build_cmd.extend(_platform_args(env.platform))
 
             # Add build args if environment has them
             docker_build_cmd.extend(env.args.build)
@@ -133,12 +159,16 @@ class DockerManager:
                 "Docker command not found. Please install Docker and ensure it's in your PATH."
             )
 
-        # Get the image ID
-        image_id = self._get_image_id(image_tag)
+        return image_tag
 
-        # Cache both tag and ID
-        self._built_images[env.name] = (image_tag, image_id)
-        return image_tag, image_id
+    @staticmethod
+    def _check_image_name(env: DockerImageRunner) -> None:
+        # A template can render to anything, and docker would read a leading
+        # dash as one of its own options
+        if not env.image.strip() or env.image.startswith("-"):
+            raise DockerError(
+                f"Runner '{env.name}': '{env.image}' is not an image name"
+            )
 
     def run_in_container(
         self,
@@ -244,6 +274,7 @@ class DockerManager:
         if not env.run_as_root and self._should_add_user_flag():
             flags.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
 
+        flags.extend(_platform_args(env.platform))
         flags.extend(env.args.run)
 
         # Auto-mount the project root at its own (resolved) path unless the user
@@ -402,7 +433,7 @@ class DockerManager:
             raise DockerError(f"Failed to inspect image {image_tag}: {e.stderr}")
 
     @staticmethod
-    def image_content_fingerprint(image_tag: str) -> str:
+    def image_content_fingerprint(image_tag: str, platform_name: str = "") -> str:
         """
         Return a content fingerprint for a built image.
 
@@ -423,13 +454,9 @@ class DockerManager:
             DockerError: If the image cannot be inspected.
         """
         try:
-            result = subprocess.run(
-                ["docker", "inspect", "--format", "{{json .RootFS.Layers}}", image_tag],
-                check=True,
-                capture_output=True,
-                text=True,
+            return _run_docker_inspect(
+                image_tag, "{{json .RootFS.Layers}}", platform_name
             )
-            return result.stdout.strip()
         except subprocess.CalledProcessError as e:
             raise DockerError(
                 f"Failed to fingerprint image {image_tag}: {e.stderr}"
@@ -468,23 +495,38 @@ def resolve_container_working_dir(
         return f"/{task_working_dir.lstrip('/')}"
 
 
-def _run_docker_inspect(image_name: str) -> str:
+def _run_docker_inspect(
+    image_name: str, template: str = "{{.Id}}", platform_name: str = ""
+) -> str:
     """
-    Run 'docker inspect --format={{.Id}}' and return the stripped image ID.
+    Run 'docker image inspect' and return the stripped output of a template.
 
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder")
+    template: Go template for what to report
+    platform_name: Which of a multi-platform image's variants to report on
 
     Returns:
-    Stripped image ID string
+    Stripped output
 
     Raises:
     subprocess.CalledProcessError: If image not found or inspect fails
     FileNotFoundError: If docker is not installed
     PermissionError: If docker daemon is unavailable
     """
+
+    # A failure is not retried without the platform: that could answer for a
+    # variant other than the one the user asked for
     result = subprocess.run(
-        ["docker", "inspect", "--format={{.Id}}", image_name],
+        [
+            "docker",
+            "image",
+            "inspect",
+            *_platform_args(platform_name),
+            "--format",
+            template,
+            image_name,
+        ],
         check=True,
         capture_output=True,
         text=True,

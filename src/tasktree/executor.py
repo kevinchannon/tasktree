@@ -26,7 +26,7 @@ from tasktree.graph import (
 )
 from tasktree.hasher import hash_args, hash_task, make_cache_key
 from tasktree.logging import Logger, LogLevel
-from tasktree.parser import ArgSpec, DockerArgs, Recipe, Task, Runner, HostRunner, ContainerisedRunner, NixRunner, platform_default_interpreter, container_default_interpreter, nix_default_interpreter
+from tasktree.parser import ArgSpec, DockerArgs, Recipe, Task, Runner, HostRunner, ContainerisedRunner, DockerImageRunner, NixRunner, platform_default_interpreter, container_default_interpreter, nix_default_interpreter
 from tasktree.interpreter import Interpreter
 from tasktree.process_runner import ProcessRunner, TaskOutputTypes
 from tasktree.state import StateManager, TaskState
@@ -1245,8 +1245,8 @@ class Executor:
                         f"Task '{task_name}' failed: Command not found. "
                         f"When running nested tasks inside Docker container '{current_containerized_runner}', "
                         f"the 'tt' binary must be installed in the container image. "
-                        f"Add 'RUN pip install tasktree' to your Dockerfile, or ensure the tasktree package "
-                        f"is available in your container's Python environment."
+                        f"Add 'RUN pip install tasktree' to your Dockerfile, or use an image that has "
+                        f"the tasktree package installed."
                     ) from e
                 else:
                     raise ExecutionError(
@@ -1322,23 +1322,26 @@ class Executor:
                 preamble=subst(env.interpreter.preamble) if env.interpreter.preamble else "",
             )
 
-        # Substitute in dockerfile (builtin vars first, then env vars)
-        substituted_dockerfile = subst(env.dockerfile) if env.dockerfile else ""
-
-        # Substitute in context (builtin vars first, then env vars)
-        substituted_context = subst(env.context) if env.context else ""
+        # Where the image comes from differs by kind of runner
+        if isinstance(env, DockerImageRunner):
+            image_source = {"image": subst(env.image)}
+        else:
+            image_source = {
+                "dockerfile": subst(env.dockerfile) if env.dockerfile else "",
+                "context": subst(env.context) if env.context else "",
+            }
 
         # Create new environment with substituted values
         return replace(
             env,
+            platform=subst(env.platform),
             volumes=substituted_volumes,
             env_vars=substituted_env_vars,
             ports=substituted_ports,
             working_dir=substituted_working_dir,
             args=DockerArgs(build=substituted_build_args, run=substituted_run_args),
             interpreter=substituted_interpreter,
-            dockerfile=substituted_dockerfile,
-            context=substituted_context,
+            **image_source,
         )
 
     def _run_task_in_docker(
@@ -2132,7 +2135,14 @@ class Executor:
             return True
 
         image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
-        current_fp = self.docker_manager.image_content_fingerprint(image_tag)
+        try:
+            current_fp = self.docker_manager.image_content_fingerprint(
+                image_tag, env.platform
+            )
+        except docker_module.DockerError:
+            # A named image can have been removed since the last run, and
+            # running the task is what brings it back
+            return True
         if current_fp != cached_fp:
             self.logger.trace(f"Image content fingerprint changed for '{env_name}'")
             return True
@@ -2186,7 +2196,7 @@ class Executor:
         if env is None:
             return None
         image_tag, _ = self.docker_manager.ensure_image_built(env, process_runner)
-        return self.docker_manager.image_content_fingerprint(image_tag)
+        return self.docker_manager.image_content_fingerprint(image_tag, env.platform)
 
     def _cache_key(self, task: Task, args_dict: dict[str, Any]) -> str:
         """

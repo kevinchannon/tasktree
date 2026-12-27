@@ -600,7 +600,7 @@ TaskTree writes the task `cmd` to a temporary script file and executes `interpre
 
 ### Containerised Runners (Docker)
 
-A `type: containerised` runner with `engine: docker` builds an image from a Dockerfile and runs the task inside a container from that image:
+A `type: containerised` runner with `engine: docker` runs the task inside a Docker container. The image is either built from a `dockerfile` or named with `image` (see [Running an existing image](#running-an-existing-image)). Building one:
 
 ```yaml
 runners:
@@ -636,6 +636,33 @@ tasks:
 | `ports` | `-p host:container` port mappings. |
 | `env_vars` | Environment variables injected into the container with `-e`. |
 | `run_as_root` | If `true`, skip user mapping and run as root in the container (see below). Defaults to `false`. |
+| `image` | An existing image to run, instead of `dockerfile`. See below. |
+| `platform` | `os/arch` of the image, such as `linux/amd64`. |
+
+#### Running an existing image
+
+```yaml
+runners:
+  py:
+    type: containerised
+    engine: docker
+    image: python:3.12-slim
+    platform: linux/amd64    # Optional; defaults to Docker's own choice
+```
+
+A runner has exactly one of `image` or `dockerfile`. With `image` nothing is built, so `context` and `args.build` are errors. `image` may use `{{ var.* }}`, `{{ env.* }}` and `{{ tt.* }}`; bear in mind that an environment variable then decides which image runs. Running a recipe can download and execute the image it names, so treat an unfamiliar recipe's images as you would its commands.
+
+**Registries.** The registry is part of the image name (`ghcr.io/owner/name:tag`, `harbor.example.com/team/name:1.4`). Run `docker login` once for a private one; tt does not handle credentials.
+
+**Pulling and updating.** Pulling is Docker's job: `docker run` fetches an image that is missing and reports any problem with it, so turning task output off hides that too. A tag already on your machine is never updated; run `docker pull <image>` yourself. A new image re-runs the tasks that use it (only a change to its filesystem layers is noticed, not one to settings such as `ENV`).
+
+**Pinning.** To have everyone run exactly the same image, name its digest: `python:3.12-slim@sha256:...`.
+
+**Platform.** `platform` applies to both `image` and `dockerfile` runners, and is passed to Docker as it is. It needs a Docker that supports `docker image inspect --platform`. Running another architecture relies on Docker's emulation.
+
+**Entrypoints.** The image's `ENTRYPOINT` is left in place. If it swallows the command, clear it with `args: {run: ["--entrypoint", ""]}`.
+
+**Home directory.** An image you did not build usually has no user with your UID, leaving `$HOME` as `/`, which is not writable. Set `env_vars: {HOME: /tmp}` if a tool needs a home directory. See "User mapping and container identity" below.
 
 **Image build and caching.** TaskTree builds each runner's image at most once per invocation, tagged `tt-env-<runner-name>`. Layer caching is entirely Docker's — TaskTree does not track image freshness itself beyond that one-build-per-run behaviour, so a Dockerfile or build-arg change takes effect on the next `docker build` the same way it would from the command line.
 

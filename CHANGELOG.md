@@ -5,6 +5,12 @@ says what changes for someone using `tt`.
 
 ## Unreleased
 
+### Running an existing image
+
+- **A containerised runner can name an `image`** instead of a `dockerfile`. It
+  is pulled by Docker when missing, from whichever registry its name gives.
+- **`platform`** sets the `os/arch` of either kind of Docker runner.
+
 ### Listing imported tasks
 
 - **`tt --list` no longer expands imports.** Each import gets one row, above
