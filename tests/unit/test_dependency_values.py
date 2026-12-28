@@ -74,5 +74,54 @@ class TestChoices(unittest.TestCase):
                 self.assertIn("Valid choices: 1, 2", str(cm.exception))
 
 
+class TestMinAndMax(unittest.TestCase):
+    PORTS = {"type": "int", "min": 1, "max": 10}
+
+    def test_a_number_in_the_range_is_passed_on(self):
+        for value in (1, 10, "10"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    args_given({"build": [value]}, self.PORTS), {"v": int(value)}
+                )
+
+    def test_a_number_outside_the_range_is_refused_however_it_is_written(self):
+        for dep_spec in (
+            {"build": [50]},
+            {"build": ["50"]},
+            {"build": {"v": 50}},
+            {"build": {"v": "50"}},
+            {"build": ["{{ arg.m }}"]},
+        ):
+            with self.subTest(dep_spec=dep_spec):
+                with self.assertRaises(ValueError) as cm:
+                    args_given(dep_spec, self.PORTS, {"m": 50})
+                self.assertEqual(
+                    str(cm.exception),
+                    "Task 'top': invalid value for argument 'v' of dependency "
+                    "'build': 50 is not in the range 1<=x<=10.",
+                )
+
+    def test_one_limit_is_enough(self):
+        for arg, value in (
+            ({"type": "int", "min": 1}, 0),
+            ({"type": "float", "max": 1.5}, 2),
+        ):
+            with self.subTest(arg=arg):
+                with self.assertRaises(ValueError) as cm:
+                    args_given({"build": [value]}, arg)
+                self.assertIn("is not in the range", str(cm.exception))
+
+
+class TestTypes(unittest.TestCase):
+    def test_text_that_is_not_of_the_type_names_the_argument(self):
+        with self.assertRaises(ValueError) as cm:
+            args_given({"build": ["abc"]}, {"type": "int"})
+        self.assertEqual(
+            str(cm.exception),
+            "Task 'top': invalid value for argument 'v' of dependency 'build': "
+            "'abc' is not a valid integer.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

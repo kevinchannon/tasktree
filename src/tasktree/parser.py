@@ -2933,6 +2933,34 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     )
 
 
+class InvalidDependencyValue(ValueError):
+    """
+    Raised when a dependency is given a value that its argument does not allow.
+    """
+
+    def __init__(self, task_name: str, arg_name: str, reason: str):
+        super().__init__(
+            f"invalid value for argument '{arg_name}' of dependency "
+            f"'{task_name}': {reason}"
+        )
+
+
+def dependency_value(task_name: str, spec: ArgSpec, value: Any) -> Any:
+    """
+    A value for a dependency's argument, as the type that the argument has.
+
+    Raises:
+    InvalidDependencyValue: If it is not of that type, or is outside its range
+    """
+    click_type = get_click_type(
+        spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
+    )
+    try:
+        return click_type.convert(value, None, None)
+    except click.BadParameter as e:
+        raise InvalidDependencyValue(task_name, spec.name, e.message) from e
+
+
 def parse_dependency_spec(
     dep_spec: str | dict[str, Any], recipe: Recipe
 ) -> DependencyInvocation:
@@ -3021,11 +3049,8 @@ def _bare_dependency_args(task_name: str, recipe: Recipe) -> dict[str, Any] | No
         if parsed.default is None:
             continue
         # Defaults in task specs are always strings, convert them
-        click_type = get_click_type(
-            parsed.arg_type, min_val=parsed.min_val, max_val=parsed.max_val
-        )
-        defaults[parsed.name] = click_type.convert(
-            parsed.usable_default(), None, None
+        defaults[parsed.name] = dependency_value(
+            task_name, parsed, parsed.usable_default()
         )
 
     return defaults or None
@@ -3090,11 +3115,7 @@ def _parse_positional_dependency_args(
     for i, value in enumerate(args_list):
         spec = parsed_specs[i]
         if isinstance(value, str):
-            # Convert string values using type validator
-            click_type = get_click_type(
-                spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
-            )
-            args_dict[spec.name] = click_type.convert(value, None, None)
+            args_dict[spec.name] = dependency_value(task_name, spec, value)
         else:
             # Value is already typed (e.g., bool, int from YAML)
             args_dict[spec.name] = value
@@ -3104,11 +3125,8 @@ def _parse_positional_dependency_args(
         spec = parsed_specs[i]
         if spec.default is not None:
             # Defaults in task specs are always strings, convert them
-            click_type = get_click_type(
-                spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
-            )
-            args_dict[spec.name] = click_type.convert(
-                spec.usable_default(), None, None
+            args_dict[spec.name] = dependency_value(
+                task_name, spec, spec.usable_default()
             )
         else:
             raise ValueError(
@@ -3161,20 +3179,14 @@ def _parse_named_dependency_args(
             # Use provided value with type conversion (only convert strings)
             value = args_dict[spec.name]
             if isinstance(value, str):
-                click_type = get_click_type(
-                    spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
-                )
-                normalized_args[spec.name] = click_type.convert(value, None, None)
+                normalized_args[spec.name] = dependency_value(task_name, spec, value)
             else:
                 # Value is already typed (e.g., bool, int from YAML)
                 normalized_args[spec.name] = value
         elif spec.default is not None:
             # Use default value (defaults are always strings in task specs)
-            click_type = get_click_type(
-                spec.arg_type, min_val=spec.min_val, max_val=spec.max_val
-            )
-            normalized_args[spec.name] = click_type.convert(
-                spec.usable_default(), None, None
+            normalized_args[spec.name] = dependency_value(
+                task_name, spec, spec.usable_default()
             )
         else:
             # Required arg not provided

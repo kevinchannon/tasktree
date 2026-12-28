@@ -13,6 +13,8 @@ from tasktree.parser import (
     Recipe,
     Task,
     DependencyInvocation,
+    InvalidDependencyValue,
+    dependency_value,
     host_builtin_variables,
     parse_arg_spec,
     parse_dependency_spec,
@@ -21,7 +23,6 @@ from tasktree.raw_merge import dep_task_names
 from tasktree.rendering import map_strings, render
 from tasktree.substitution import substitute_arguments
 from tasktree.task_config import build_dependency_arg_config
-from tasktree.types import get_click_type
 
 
 def _get_exported_arg_names(task: Task) -> set[str]:
@@ -108,8 +109,11 @@ def resolve_dependency_invocation(
     filled_in = _fill_in_dependency_args(
         dep_spec, parent_task_name, parent_args, parent_exported_args, recipe
     )
-    invocation = parse_dependency_spec(filled_in, recipe)
-    _check_dependency_args(invocation, parent_task_name, recipe)
+    try:
+        invocation = parse_dependency_spec(filled_in, recipe)
+        _check_dependency_args(invocation, recipe)
+    except InvalidDependencyValue as e:
+        raise ValueError(f"Task '{parent_task_name}': {e}") from e
     return invocation
 
 
@@ -145,9 +149,7 @@ def _fill_in_dependency_args(
     return {task_name: map_strings(arg_spec, fill)}
 
 
-def _check_dependency_args(
-    invocation: DependencyInvocation, parent_task_name: str, recipe: Recipe
-) -> None:
+def _check_dependency_args(invocation: DependencyInvocation, recipe: Recipe) -> None:
     """
     Check that a dependency is given values that its arguments allow.
 
@@ -159,27 +161,29 @@ def _check_dependency_args(
         return
 
     for spec in map(parse_arg_spec, task.args):
-        if spec.name in invocation.args and not _is_a_choice(
-            invocation.args[spec.name], spec
-        ):
-            raise ValueError(
-                f"Task '{parent_task_name}': invalid value for argument "
-                f"'{spec.name}' of dependency '{invocation.task_name}': "
-                f"{invocation.args[spec.name]!r}\n"
-                f"Valid choices: {', '.join(map(repr, spec.choices))}"
+        if spec.name in invocation.args:
+            _check_dependency_value(
+                invocation.task_name, spec, invocation.args[spec.name]
             )
 
 
-def _is_a_choice(value: Any, spec: ArgSpec) -> bool:
+def _check_dependency_value(task_name: str, spec: ArgSpec, value: Any) -> None:
     """
-    Whether the argument allows the value, as far as its choices go.
+    Check one value against the argument's choices, or its min and max.
 
     A value can be of another type than the argument, such as a number written
-    without quotes for a str argument.
+    without quotes for a str argument, so it is compared as the argument's type.
     """
-    if spec.choices is None:
-        return True
-    return get_click_type(spec.arg_type).convert(value, None, None) in spec.choices
+    if spec.choices is None and spec.min_val is None and spec.max_val is None:
+        return
+
+    typed = dependency_value(task_name, spec, value)
+    if spec.choices is not None and typed not in spec.choices:
+        raise InvalidDependencyValue(
+            task_name,
+            spec.name,
+            f"{value!r}\nValid choices: {', '.join(map(repr, spec.choices))}",
+        )
 
 
 def _render_dependency_arg(
