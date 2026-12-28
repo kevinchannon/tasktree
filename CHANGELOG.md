@@ -66,6 +66,8 @@ says what changes for someone using `tt`.
 
 - **A dependency on a task that does not exist is reported in one line**, with
   the task that names it. It printed a Python traceback.
+- **A dependency loop is reported in one line**, showing the loop. It printed a
+  Python traceback too.
 
 ### Input and output patterns
 

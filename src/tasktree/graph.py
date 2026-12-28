@@ -2,8 +2,8 @@
 Dependency resolution using topological sorting.
 """
 
+import graphlib
 from collections.abc import Callable
-from graphlib import TopologicalSorter
 from typing import Any
 
 from tasktree.hasher import hash_args
@@ -299,13 +299,17 @@ def resolve_execution_order(
 
     # Use TopologicalSorter to resolve execution order
     try:
-        sorter = TopologicalSorter(graph)
+        sorter = graphlib.TopologicalSorter(graph)
         ordered_nodes = list(sorter.static_order())
 
         # Convert TaskNode objects to (task_name, args_dict) tuples
         return [(node.task_name, node.args) for node in ordered_nodes]
-    except ValueError as e:
-        raise CycleError(f"Dependency cycle detected: {e}")
+    except graphlib.CycleError as e:
+        # The error's second argument is the loop it found. It lists each task
+        # before the one that depends on it, so reversed it reads as the
+        # recipe does.
+        loop = " → ".join(str(node) for node in reversed(e.args[1]))
+        raise CycleError(f"Dependencies form a loop: {loop}") from e
 
 
 def resolve_dependency_output_references(

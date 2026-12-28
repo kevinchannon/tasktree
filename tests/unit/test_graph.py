@@ -313,7 +313,12 @@ class TestGraphErrors(unittest.TestCase):
             tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
         )
 
-        with self.assertRaises(CycleError):
+        # The loop can start at any of its tasks, but follows the dependencies
+        with self.assertRaisesRegex(
+            CycleError,
+            "^Dependencies form a loop: "
+            "(a → b → c → a|b → c → a → b|c → a → b → c)$",
+        ):
             resolve_execution_order(recipe, "a")
 
     def test_a_missing_dependency_is_reported_with_the_task_that_names_it(self):

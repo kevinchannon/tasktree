@@ -51,6 +51,22 @@ class TestMistakesInTasks(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self._run(*args)[0], 0)
 
+    def test_a_dependency_loop(self):
+        self._write(
+            "tasktree.yaml",
+            {
+                "tasks": {
+                    "main": {"deps": ["main"], "cmd": "echo"},
+                    "other": {"cmd": "echo"},
+                }
+            },
+        )
+        self.assertEqual(
+            self._run("main"),
+            (1, "Error in dependencies: Dependencies form a loop: main → main"),
+        )
+        self.assertEqual(self._run("other")[0], 0)
+
     def test_a_missing_dependency_in_an_imported_file(self):
         self._write("lib.yaml", {"tasks": {"a": {"deps": ["nope"], "cmd": "echo"}}})
         self._write(
