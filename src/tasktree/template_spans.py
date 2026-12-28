@@ -53,6 +53,11 @@ _QUOTES = ("'", '"')
 _WHITESPACE_CONTROL = "-+"
 
 
+def holds_a_template(text: str) -> bool:
+    """Whether Jinja would find anything to fill in, or a comment to remove."""
+    return _BLOCK_START.search(text) is not None
+
+
 def _skip_string(text: str, start: int) -> int:
     """
     The index just past the string literal that opens at ``start``.

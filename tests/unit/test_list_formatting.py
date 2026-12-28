@@ -1,8 +1,11 @@
 """Unit tests for --list output formatting."""
 
+import io
 import unittest
 from unittest.mock import MagicMock, patch
 
+import typer
+from rich.console import Console
 from rich.table import Table
 
 from tasktree.cli_commands.list_tasks import (
@@ -10,9 +13,28 @@ from tasktree.cli_commands.list_tasks import (
     _direct_import_labels,
     _format_task_arguments,
     _parent,
+    _task_arguments_or_exit,
 )
 from tasktree.parser import Recipe, Task
 from tasktree.console_logger import ConsoleLogger
+
+
+class TestTaskArgumentsOrExit(unittest.TestCase):
+    def test_an_invalid_argument_is_reported_with_its_text_as_written(self):
+        """
+        Square brackets in a recipe are not Rich markup.
+        """
+        logger = MagicMock()
+        with self.assertRaises(typer.Exit) as cm:
+            _task_arguments_or_exit(
+                logger, "build", [{"name": {"default": "x", "choices": ["[bold]"]}}]
+            )
+        self.assertEqual(cm.exception.exit_code, 1)
+
+        shown = io.StringIO()
+        Console(file=shown, width=200).print(logger.error.call_args.args[0])
+        self.assertIn("Error in the arguments of task 'build'", shown.getvalue())
+        self.assertIn("Valid choices: ['[bold]']", shown.getvalue())
 
 
 class TestFormatTaskArguments(unittest.TestCase):

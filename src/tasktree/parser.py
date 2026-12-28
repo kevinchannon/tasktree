@@ -36,6 +36,7 @@ from tasktree.template_refs import (
     collect_template_refs,
     expand_variable_refs,
 )
+from tasktree.template_spans import holds_a_template
 
 
 
@@ -2690,13 +2691,6 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     )
 
 
-def _holds_a_template(values: Iterable[Any]) -> bool:
-    """Whether any of the values has a template in it."""
-    return any(
-        opening in str(value) for value in values for opening in ("{{", "{%", "{#")
-    )
-
-
 def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     """
     Parse argument specification from dictionary format.
@@ -2915,7 +2909,7 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
             # comparison that cannot be made yet is made then
             if (
                 choices is not None
-                and not _holds_a_template([default, *choices])
+                and not any(holds_a_template(str(v)) for v in [default, *choices])
                 and default not in choices
             ):
                 raise ValueError(
