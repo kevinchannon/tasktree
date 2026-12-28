@@ -2690,6 +2690,11 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     )
 
 
+def _holds_a_template(values: Iterable[Any]) -> bool:
+    """Whether any of the values has a template in it."""
+    return any(opening in str(value) for value in values for opening in ("{{", "{%"))
+
+
 def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     """
     Parse argument specification from dictionary format.
@@ -2904,8 +2909,13 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
             # After validation, convert to string for storage
             default_str = str(default)
         else:
-            # For string type, validate default is in choices
-            if choices is not None and default not in choices:
+            # Specs are parsed again once their templates are filled in, so a
+            # comparison that cannot be made yet is made then
+            if (
+                choices is not None
+                and not _holds_a_template([default, *choices])
+                and default not in choices
+            ):
                 raise ValueError(
                     f"Default value for argument '{arg_name}' ({default}) is not in the choices list.\n"
                     f"Valid choices: {choices}"

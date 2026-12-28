@@ -275,5 +275,64 @@ class TestArgChoices(unittest.TestCase):
                 os.chdir(original_cwd)
 
 
+class TestTemplatesInChoices(unittest.TestCase):
+    """
+    A default is checked against the choices as they are once filled in,
+    whether the task is run directly or as a dependency.
+    """
+
+    def run_tt(self, *args: str, default: str, choices: str):
+        recipe = (
+            "variables:\n  tag: RELEASE\n"
+            "tasks:\n"
+            "  build:\n"
+            "    args:\n"
+            f"      - name: {{ default: {default}, choices: {choices} }}\n"
+            "    cmd: echo {{ arg.name }} > out.txt\n"
+            "  top:\n"
+            "    deps: [build]\n"
+            "    cmd: echo top > top.txt\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                Path("tasktree.yaml").write_text(recipe)
+                result = CliRunner().invoke(app, list(args), env={"NO_COLOR": "1"})
+                out = Path("out.txt")
+                built = out.read_text().strip() if out.exists() else None
+            finally:
+                os.chdir(original_cwd)
+        return result, " ".join(strip_ansi_codes(result.output).split()), built
+
+    def test_a_default_among_the_filled_in_choices_is_used(self):
+        for task in ("build", "top"):
+            for default, choices in (
+                ("release", '["{{ var.tag | lower }}", debug]'),
+                ('"{{ var.tag | lower }}"', "[release, debug]"),
+            ):
+                with self.subTest(task=task, default=default):
+                    result, output, built = self.run_tt(
+                        task, default=default, choices=choices
+                    )
+                    self.assertEqual(result.exit_code, 0, output)
+                    self.assertEqual(built, "release")
+
+    def test_a_default_outside_the_filled_in_choices_stops_the_run(self):
+        for task in ("build", "top"):
+            for default, choices, shown in (
+                ("nope", '["{{ var.tag | lower }}", debug]', "(nope)"),
+                ('"{{ var.tag }}"', "[release, debug]", "(RELEASE)"),
+            ):
+                with self.subTest(task=task, default=default):
+                    result, output, built = self.run_tt(
+                        task, default=default, choices=choices
+                    )
+                    self.assertEqual(result.exit_code, 1, output)
+                    self.assertIn(f"{shown} is not in the choices list", output)
+                    self.assertIn("Valid choices: ['release', 'debug']", output)
+                    self.assertIsNone(built)
+
+
 if __name__ == "__main__":
     unittest.main()

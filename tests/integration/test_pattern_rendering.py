@@ -294,21 +294,10 @@ class TestTemplatesInArgumentSpecs(PatternRenderingTestCase):
         self.assert_ran(output, result)
         self.assertEqual((self.project_root / "out.txt").read_text().strip(), "release")
 
-    @unittest.expectedFailure
     def test_a_filter_in_a_choice_is_rendered(self):
         """
         Choices constrain the value, so an unrendered one rejects the very
         default it was meant to allow.
-
-        Still failing, and not for a rendering reason: ``_parse_arg_dict``
-        validates default-against-choices while the *recipe* is parsed,
-        which is before variables are evaluated, so the check compares a
-        rendered default with unrendered choices and rejects the recipe
-        before anything can run. A template in a choice has therefore never
-        worked. Making it work means deferring that validation to the point
-        of use, which belongs with the validation pipeline rather than with
-        moving a renderer; kept as a running gate so it reports itself when
-        that lands.
         """
         self.write_recipe(
             "variables:\n  tag: RELEASE\n"

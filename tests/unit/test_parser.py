@@ -390,6 +390,30 @@ class TestParseArgSpecChoices(unittest.TestCase):
             parse_arg_spec({"env": {"choices": ["dev", "prod"], "default": "staging"}})
         self.assertIn("not in the choices list", str(cm.exception))
 
+    def test_default_is_not_compared_with_choices_while_either_holds_a_template(self):
+        """
+        What a template stands for is not known until it is filled in, and the
+        spec is parsed again after that.
+        """
+        for default, choices in (
+            ("release", ["{{ var.tag | lower }}", "debug"]),
+            ("release", ["debug", "{% if var.x %}release{% endif %}"]),
+            ("{{ var.tag }}", ["release", "debug"]),
+            ("{{ var.tag }}", ["{{ var.tag | lower }}", "debug"]),
+        ):
+            with self.subTest(default=default, choices=choices):
+                spec = parse_arg_spec({"env": {"default": default, "choices": choices}})
+                self.assertEqual(spec.default, default)
+                self.assertEqual(spec.choices, choices)
+
+    def test_braces_that_are_not_a_template_do_not_stop_the_comparison(self):
+        """
+        A shell-style ${NAME} is plain text to Tasktree.
+        """
+        with self.assertRaises(ValueError) as cm:
+            parse_arg_spec({"env": {"default": "x", "choices": ["${NAME}", "{a}"]}})
+        self.assertIn("not in the choices list", str(cm.exception))
+
     def test_choice_values_match_explicit_type(self):
         """
         Test that explicit type validation works with choices.
