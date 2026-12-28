@@ -958,7 +958,7 @@ args:
 **Choices features:**
 - Type is automatically inferred from the first choice value if not explicitly specified
 - All choices must have the same type
-- Default value (if provided) must be one of the valid choices
+- Default value (if provided) must be one of the valid choices. Templates in either are filled in first
 - `choices` and `min`/`max` are mutually exclusive
 - Boolean types cannot have choices (already limited to true/false)
 - Validation happens after type conversion, producing clear error messages showing valid options

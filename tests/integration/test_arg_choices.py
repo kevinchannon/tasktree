@@ -318,6 +318,32 @@ class TestTemplatesInChoices(unittest.TestCase):
                     self.assertEqual(result.exit_code, 0, output)
                     self.assertEqual(built, "release")
 
+    def test_listing_shows_a_default_among_the_filled_in_choices(self):
+        result, output, _ = self.run_tt(
+            "--list",
+            default='"{{ var.tag | lower }}"',
+            choices="[release, debug]",
+        )
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("name:str [=release]", output)
+
+    def test_listing_explains_a_default_outside_the_filled_in_choices(self):
+        result, output, _ = self.run_tt(
+            "--list", default="nope", choices='["{{ var.tag | lower }}", debug]'
+        )
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIsInstance(result.exception, SystemExit)
+        self.assertIn("Error in the arguments of task 'build'", output)
+        self.assertIn("(nope) is not in the choices list", output)
+        self.assertIn("Valid choices: ['release', 'debug']", output)
+
+    def test_listing_tolerates_a_choice_that_cannot_be_filled_in(self):
+        result, output, _ = self.run_tt(
+            "--list", default="nope", choices='["{{ var.missing }}", debug]'
+        )
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("name:str [=nope]", output)
+
     def test_a_default_outside_the_filled_in_choices_stops_the_run(self):
         for task in ("build", "top"):
             for default, choices, shown in (
