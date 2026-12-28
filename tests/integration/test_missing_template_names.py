@@ -42,6 +42,15 @@ class TestMissingTemplateNames(unittest.TestCase):
                 self.assertIn("Argument 'typo' is not defined. Available: real", output)
                 self.assertNotIn("_ArgNamespace", output)
 
+    def test_a_missing_built_in_variable_is_explained(self):
+        result = self._run_main('cmd: echo "{{ tt.typo }}"')
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn(
+            "Built-in variable 'typo' is not defined. Available: ",
+            " ".join(result.output.split()),
+        )
+
     def test_a_task_can_allow_for_a_missing_argument(self):
         result = self._run_main(
             "cmd: echo done > \"{{ arg.typo | default('fallback') }}.txt\""

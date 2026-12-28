@@ -231,6 +231,18 @@ class _ArgNamespace(dict):
         return _missing("Argument", key, self)
 
 
+class _BuiltinNamespace(dict):
+    """
+    The ``tt`` namespace.
+
+    Which names it holds depends on the platform as well as on the field:
+    there is no ``tt.uid`` on Windows.
+    """
+
+    def __missing__(self, key: str) -> Any:
+        return _missing("Built-in variable", key, self)
+
+
 def build_runner_config(
     *,
     builtins: Mapping[str, str] | None = None,
@@ -256,7 +268,7 @@ def build_runner_config(
     """
     return {
         "env": _EnvNamespace(env if env is not None else os.environ),
-        "tt": dict(builtins or {}),
+        "tt": _BuiltinNamespace(builtins or {}),
     }
 
 
@@ -291,7 +303,7 @@ def build_dependency_arg_config(
         "var": _VarNamespace(variables),
         "arg": _ArgNamespace(regular_args, exported_args),
         "env": _EnvNamespace(env if env is not None else os.environ),
-        "tt": dict(builtins),
+        "tt": _BuiltinNamespace(builtins),
     }
 
 
@@ -354,7 +366,7 @@ def build_task_config(
         "var": _VarNamespace(variables or {}),
         "arg": _ArgNamespace(args or {}, exported_args or set()),
         "env": env_snapshot,
-        "tt": dict(builtins or {}),
+        "tt": _BuiltinNamespace(builtins or {}),
         "dep": dep_namespace,
         "self": self_namespace,
     }

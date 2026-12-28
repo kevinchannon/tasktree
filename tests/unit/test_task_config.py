@@ -5,7 +5,11 @@ Unit tests for the per-task config object builder.
 import unittest
 
 from tasktree.rendering import render
-from tasktree.task_config import build_task_config
+from tasktree.task_config import (
+    build_dependency_arg_config,
+    build_runner_config,
+    build_task_config,
+)
 
 
 class TestBuildTaskConfigNamespaces(unittest.TestCase):
@@ -221,6 +225,34 @@ class TestMissingArguments(unittest.TestCase):
     def test_default_does_not_hide_that_an_argument_is_exported(self):
         with self.assertRaisesRegex(ValueError, "exported"):
             self._render("{{ arg.token | default('y') }}")
+
+
+class TestMissingBuiltinVariables(unittest.TestCase):
+    """The same rule as for arguments, wherever built-in variables are given."""
+
+    def setUp(self):
+        builtins = {"uid": "501", "gid": "20"}
+        self.configs = {
+            "task": build_task_config(builtins=builtins),
+            "runner": build_runner_config(builtins=builtins),
+            "dependency argument": build_dependency_arg_config(
+                variables={}, args={}, exported_args=set(), builtins=builtins
+            ),
+        }
+
+    def test_the_built_in_variables_that_exist_are_listed(self):
+        for field, config in self.configs.items():
+            with self.subTest(field=field), self.assertRaisesRegex(
+                ValueError,
+                "Built-in variable 'typo' is not defined. Available: gid, uid$",
+            ):
+                render("{{ tt.typo }}", config)
+
+    def test_a_template_can_allow_for_a_missing_one(self):
+        for field, config in self.configs.items():
+            with self.subTest(field=field):
+                text = "{{ tt.typo | default('1000') }}:{{ tt.uid }}"
+                self.assertEqual(render(text, config), "1000:501")
 
 
 if __name__ == "__main__":
