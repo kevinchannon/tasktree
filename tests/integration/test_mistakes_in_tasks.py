@@ -63,7 +63,7 @@ class TestMistakesInTasks(unittest.TestCase):
         )
         self.assertEqual(
             self._run("main"),
-            (1, "Error in dependencies: Dependencies form a loop: main → main"),
+            (1, "Error in dependencies: Dependencies form a loop: main -> main"),
         )
         self.assertEqual(self._run("other")[0], 0)
 

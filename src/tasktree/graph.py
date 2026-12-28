@@ -307,8 +307,9 @@ def resolve_execution_order(
     except graphlib.CycleError as e:
         # The error's second argument is the loop it found. It lists each task
         # before the one that depends on it, so reversed it reads as the
-        # recipe does.
-        loop = " → ".join(str(node) for node in reversed(e.args[1]))
+        # recipe does. The arrow is ASCII because printing "→" fails, with a
+        # traceback, where the output's encoding lacks it.
+        loop = " -> ".join(str(node) for node in reversed(e.args[1]))
         raise CycleError(f"Dependencies form a loop: {loop}") from e
 
 

@@ -320,7 +320,7 @@ class TestGraphErrors(unittest.TestCase):
                 with self.assertRaisesRegex(
                     CycleError,
                     "^Dependencies form a loop: "
-                    "(a → b → c → a|b → c → a → b|c → a → b → c)$",
+                    "(a -> b -> c -> a|b -> c -> a -> b|c -> a -> b -> c)$",
                 ):
                     resolve_execution_order(recipe, target)
 
