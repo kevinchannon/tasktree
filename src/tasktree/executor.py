@@ -1484,7 +1484,7 @@ class Executor:
             self.docker_manager.run_in_container(
                 env=modified_env,
                 cmd=cmd,
-                working_dir=working_dir,
+                working_dir=self._folder_to_run_docker_from(env, working_dir),
                 container_working_dir=container_working_dir,
                 process_runner=process_runner,
                 interpreter=interpreter,
@@ -2168,6 +2168,15 @@ class Executor:
             missing_patterns.append(file_path)
 
         return missing_patterns
+
+    def _folder_to_run_docker_from(self, env: Runner, working_dir: Path) -> Path:
+        """
+        The task's folder, or the project root if the folder is one that the
+        runner's working_dir places in the container and the host does not have.
+        """
+        if env.working_dir and not working_dir.is_dir():
+            return self.recipe.project_root
+        return working_dir
 
     def _container_working_dir(
         self, task_working_dir: str, env: Runner, host_working_dir: Path

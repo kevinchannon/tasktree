@@ -76,6 +76,9 @@ says what changes for someone using `tt`.
 - **A task notices changes to the outputs of a dependency that has a different
   `working_dir`.** They were looked for in the task's own folder, so the
   dependency ran again but the task that uses its outputs did not.
+- **A task's `working_dir` can be a folder that only the container has**, when its
+  runner has a `working_dir` too. The task failed unless the project had a folder
+  of the same name.
 
 ### Mistakes in recipes
 

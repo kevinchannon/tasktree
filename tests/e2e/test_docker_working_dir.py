@@ -28,6 +28,20 @@ class TestDockerWorkingDir(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
+    def test_a_folder_that_only_the_container_has(self):
+        (self.project / "tasktree.yaml").write_text("""
+runners:
+  tmp: { type: containerised, engine: docker, image: "alpine:3.19", working_dir: /tmp }
+tasks:
+  main:
+    runner: tmp
+    args: [{ folder: { default: only-there } }]
+    working_dir: "{{ arg.folder }}"
+    cmd: pwd
+""")
+        self.assertIn("/tmp/only-there\n", self._run("main"))
+        self.assertFalse((self.project / "only-there").exists())
+
     def test_the_output_of_a_dependency_in_another_folder(self):
         (self.project / "tasktree.yaml").write_text("""
 runners:
