@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from helpers.rendering import runner_field_when_used
+
 from tasktree.parser import parse_recipe
 
 
@@ -66,9 +68,8 @@ class TestWalkerCoverageDivergence(VariableReachabilityTestCase):
         )
         recipe = parse_recipe(recipe_path, root_task="a")
         self.assertTrue(self.marker("marker_wd").exists())
-        self.assertEqual(
-            recipe.runners["a.__inline__"].working_dir, str(self.root)
-        )
+        working_dir = recipe.runners["a.__inline__"].working_dir
+        self.assertEqual(runner_field_when_used(recipe, working_dir), str(self.root))
 
 
 class TestEveryPlaceAReferenceCanHide(VariableReachabilityTestCase):

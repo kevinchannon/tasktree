@@ -368,6 +368,38 @@ class TestMissingBuiltinVariables(unittest.TestCase):
                 text = "{{ tt.typo | default('1000') }}:{{ tt.uid }}"
                 self.assertEqual(render(text, config), "1000:501")
 
+class TestVariablesInTheRunnerContext(unittest.TestCase):
+    def test_a_variable_is_available(self):
+        config = build_runner_config(variables={"tag": "3.12"}, builtins={})
+        self.assertEqual(render("{{ var.tag }}", config), "3.12")
+
+    def test_a_name_that_does_not_exist_is_explained(self):
+        for variables in ({"tag": "3.12"}, None):
+            with self.subTest(variables=variables), self.assertRaisesRegex(
+                ValueError, "Variable 'typo' is not defined"
+            ):
+                config = build_runner_config(variables=variables, builtins={})
+                render("{{ var.typo }}", config)
+
+
+class TestPythonInternalsAreOutOfReach(unittest.TestCase):
+    """A namespace gives a template its names, and no way in to Python."""
+
+    def test_the_attributes_of_a_namespace_are_not_available(self):
+        config = build_task_config(
+            variables={"x": "1"}, args={"x": "1"}, builtins={"x": "1"}, env={"x": "1"}
+        )
+        for namespace in ("var", "arg", "tt", "env"):
+            for template in (
+                "{{ %s.__class__ }}",
+                "{{ %s.__init__ }}",
+                "{{ %s['__class__'] }}",
+                "{{ %s | attr('__class__') }}",
+            ):
+                text = template % namespace
+                with self.subTest(text=text), self.assertRaises(ValueError):
+                    render(text, config)
+
 
 if __name__ == "__main__":
     unittest.main()

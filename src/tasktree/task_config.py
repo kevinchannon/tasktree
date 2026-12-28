@@ -283,6 +283,7 @@ class _BuiltinNamespace(Namespace):
 
 def build_runner_config(
     *,
+    variables: Mapping[str, str] | None = None,
     builtins: Mapping[str, str] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -290,21 +291,22 @@ def build_runner_config(
     Assemble the rendering context for runner and interpreter fields.
 
     Runners are shared across tasks, so only task-independent namespaces are
-    available: ``env`` and the ``tt`` built-ins. Per-task namespaces (``arg``,
-    ``dep``, ``self``) are deliberately absent — referencing one fails the
-    render. ``var`` is absent because recipe variables are already folded into
-    runner fields at parse time.
+    available: ``var``, ``env`` and the ``tt`` built-ins. Per-task namespaces
+    (``arg``, ``dep``, ``self``) are deliberately absent — referencing one
+    fails the render.
 
     Args:
+    variables: Evaluated recipe variables (the ``var`` namespace)
     builtins: Built-in variable values (the ``tt`` namespace)
     env: Environment variables (the ``env`` namespace); defaults to a snapshot
     of ``os.environ``
 
     Returns:
-    A context dict with ``env`` and ``tt`` keys suitable for passing to
+    A context dict with ``var``, ``env`` and ``tt`` keys suitable for passing to
     ``rendering.render``.
     """
     return {
+        "var": _VarNamespace(variables or {}),
         "env": _EnvNamespace(env if env is not None else os.environ),
         "tt": _BuiltinNamespace(builtins or {}),
     }

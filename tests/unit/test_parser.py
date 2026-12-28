@@ -11,6 +11,8 @@ from unittest.mock import MagicMock, patch
 
 import yaml
 
+from helpers.rendering import runner_field_when_used
+
 from tasktree.parser import (
     load_recipe,
     CONTAINERISED_RUNNER_TYPE,
@@ -1534,7 +1536,9 @@ imports:
 
             # The variable reference was rewritten to build.setup_cmd and resolved
             runner = recipe.runners["build.shell"]
-            self.assertEqual(runner.interpreter.preamble, "set -e")
+            self.assertEqual(
+                runner_field_when_used(recipe, runner.interpreter.preamble), "set -e"
+            )
 
     def test_only_pinned_runner_imported(self):
         """Test that only runners from pinned tasks are imported."""
@@ -4201,7 +4205,8 @@ class TestOverrideRunnerVariables(unittest.TestCase):
 
     def test_override_runner_fields_are_resolved(self):
         recipe = self.parse(prune_unreachable=True, keep_runners=("spare",))
-        self.assertEqual(recipe.runners["spare"].working_dir, "/srv")
+        working_dir = recipe.runners["spare"].working_dir
+        self.assertEqual(runner_field_when_used(recipe, working_dir), "/srv")
 
     def test_unreferenced_runner_without_the_override_is_left_alone(self):
         """Without the override nothing selects it, so nothing is evaluated."""

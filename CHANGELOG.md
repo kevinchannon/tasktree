@@ -46,6 +46,15 @@ says what changes for someone using `tt`.
 - **The methods of a Python dictionary cannot be called on a namespace**, as in
   `{{ env.get('HOME') }}`. Use `{{ env.HOME | default('/root') }}` instead.
 
+- **Filters and conditionals now work on `var.*` in runners**, as in
+  `{{ var.mode | upper }}`. Only `{{ var.mode }}`, written exactly like that,
+  was filled in.
+- **`var.*` now works in every interpreter**: those in the `interpreters`
+  section, and those written inside a task. It reached the shell as written.
+- **A misspelled `var.*` name in a runner is reported when the task runs**, as
+  in a command, so the task's dependencies run first.
+- **A task whose runner uses `var.*` re-runs once** after upgrading.
+
 ### Input and output patterns
 
 - **Patterns mean the same thing in every runner.** They used to depend on the
@@ -108,10 +117,7 @@ says what changes for someone using `tt`.
   always have had. It also stops running twice when reached both directly and
   as a dependency.
 - **Filters and conditionals now work in task fields** — input and output
-  patterns, argument defaults, descriptions — not only in `cmd`. Runner fields
-  are the exception: one that uses them on `var.*` fails with
-  `'var' is undefined`
-  ([#234](https://github.com/kevinchannon/tasktree/issues/234)).
+  patterns, argument defaults, descriptions — not only in `cmd`.
 - **Task-independent `tt.*` builtins now resolve in descriptions and argument
   defaults.** `tt.working_dir`, `tt.timestamp` and `tt.timestamp_unix` are
   refused in argument defaults with an error naming what is allowed;
@@ -128,10 +134,7 @@ says what changes for someone using `tt`.
   re-runs once.
 - **Some templates that reached the shell or matched nothing are now errors:**
   an input or output pattern naming an unset environment variable or holding
-  other `{{ }}` text, `{{ var.* }}` in an interpreter defined in the
-  `interpreters` section
-  ([#226](https://github.com/kevinchannon/tasktree/issues/226)), and
-  `{{ arg.* }}` in a runner or interpreter definition.
+  other `{{ }}` text, and `{{ arg.* }}` in a runner or interpreter definition.
 - **`--list`, `--show` and `--tree` print what they cannot evaluate** as
   written, in red, instead of failing, and do not fail on a schema error.
 - **A variable whose value holds other braces**, such as a Go template passed

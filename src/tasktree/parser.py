@@ -9,7 +9,7 @@ import platform
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from collections.abc import Callable, KeysView
 from typing import Any, Iterable, Optional
@@ -639,17 +639,13 @@ class Recipe:
         # Also update the deprecated 'variables' field for backward compatibility
         self.variables = self.evaluated_variables
 
-        # Runner fields below are still substituted textually; only tasks
-        # have moved to the renderer.
-        from tasktree.substitution import substitute_variables
-
-        # Variables reach a task's command, working directory and patterns
-        # through the renderer, at the point each is used: the command and
-        # working directory when the task runs, the patterns when they are
-        # matched against the filesystem. Only the fields that cannot wait
-        # for a point of use are rendered here -- a description is printed
-        # by --list with nothing running, and an argument's value is settled
-        # before the task starts.
+        # Variables reach a task's command, working directory and patterns, and
+        # the fields of its runner and interpreter, through the renderer, at
+        # the point each is used: the patterns when they are matched against
+        # the filesystem, and the rest when the task runs. Only the fields that
+        # cannot wait for a point of use are rendered here -- a description is
+        # printed by --list with nothing running, and an argument's value is
+        # settled before the task starts.
         host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
 
         for task_name, task in self.tasks.items():
@@ -669,67 +665,6 @@ class Recipe:
                 for arg in task.args
             ]
             _write_out_templated_variables(task, self.evaluated_variables)
-
-        # Substitute evaluated variables into reachable runners only
-        reachable_runner_names = self._collect_reachable_runners(reachable_tasks)
-        for env_name, env in self.runners.items():
-            if env_name not in reachable_runner_names:
-                continue
-            if env.interpreter is not None:
-                env.interpreter = replace(
-                    env.interpreter,
-                    cmd=substitute_variables(
-                        env.interpreter.cmd, self.evaluated_variables
-                    ),
-                    preamble=substitute_variables(
-                        env.interpreter.preamble, self.evaluated_variables
-                    ),
-                )
-
-            # Substitute in working_dir
-            if env.working_dir:
-                env.working_dir = substitute_variables(
-                    env.working_dir, self.evaluated_variables
-                )
-
-            if isinstance(env, DockerImageRunner):
-                env.image = substitute_variables(env.image, self.evaluated_variables)
-
-            # Container-only fields: only present on containerised runners
-            if isinstance(env, ContainerisedRunner):
-                env.platform = substitute_variables(
-                    env.platform, self.evaluated_variables
-                )
-
-                if env.volumes:
-                    env.volumes = [
-                        substitute_variables(vol, self.evaluated_variables)
-                        for vol in env.volumes
-                    ]
-
-                if env.ports:
-                    env.ports = [
-                        substitute_variables(port, self.evaluated_variables)
-                        for port in env.ports
-                    ]
-
-                if env.env_vars:
-                    env.env_vars = {
-                        key: substitute_variables(value, self.evaluated_variables)
-                        for key, value in env.env_vars.items()
-                    }
-
-                if env.args.build:
-                    env.args.build = [
-                        substitute_variables(arg, self.evaluated_variables)
-                        for arg in env.args.build
-                    ]
-
-                if env.args.run:
-                    env.args.run = [
-                        substitute_variables(arg, self.evaluated_variables)
-                        for arg in env.args.run
-                    ]
 
         # Mark as evaluated
         self._variables_evaluated = True
@@ -2138,9 +2073,9 @@ def _collect_referenced_variable_names(
     Uses the generic template-reference walker over the merged raw tree:
     every string in a reachable task's definition (inline runner and
     interpreter definitions included) plus the definitions of the runners
-    those tasks reference (and the default runner). Deliberately biased
-    toward over-matching - evaluating an extra variable is harmless,
-    missing one breaks rendering.
+    those tasks reference (and the default runner), and every interpreter
+    left by pruning. Deliberately biased toward over-matching - evaluating
+    an extra variable is harmless, missing one breaks rendering.
     """
     tasks_data = data.get("tasks")
     if not isinstance(tasks_data, dict):
@@ -2167,6 +2102,7 @@ def _collect_referenced_variable_names(
             for name, config in runners_data.items()
             if name != "default" and name in referenced_runners
         )
+    nodes.append(data.get("interpreters"))
 
     return collect_template_refs(nodes)["var"]
 
@@ -2180,7 +2116,11 @@ def _variables_used(data: dict[str, Any], extra_runners: Iterable[str]) -> set[s
     return _expand_variable_dependencies(referenced, data.get("variables") or {})
 
 
-def _default_runner_is_used(data: dict[str, Any], overrides: Iterable[str]) -> bool:
+def _default_runner_is_used(
+    data: dict[str, Any],
+    overrides: Iterable[str],
+    keep_interpreters: Iterable[str],
+) -> bool:
     """
     Whether anything falls back on 'runners: default:'. A task naming no
     runner does, unless the CLI overrides every task's runner; so does an
@@ -2191,13 +2131,16 @@ def _default_runner_is_used(data: dict[str, Any], overrides: Iterable[str]) -> b
         if any(isinstance(t, dict) and not t.get("runner") for t in tasks.values()):
             return True
 
-    runners = {k: v for k, v in data["runners"].items() if k != "default"}
     variables = data.get("variables")
     if not isinstance(variables, dict):
         return False
+    runners = {k: v for k, v in data["runners"].items() if k != "default"}
+    without_default = {**data, "runners": runners}
+    prune_unreferenced_runners(without_default, keep=overrides)
+    prune_unreferenced_interpreters(without_default, keep=keep_interpreters)
     return any(
         isinstance(variables.get(name), dict) and "eval" in variables[name]
-        for name in _variables_used({**data, "runners": runners}, overrides)
+        for name in _variables_used(without_default, overrides)
     )
 
 
@@ -2214,7 +2157,7 @@ def _prune_unused_definitions(
     if (
         isinstance(runners, dict)
         and "default" in runners
-        and not _default_runner_is_used(data, keep_runners)
+        and not _default_runner_is_used(data, keep_runners, keep_interpreters)
     ):
         del runners["default"]
 

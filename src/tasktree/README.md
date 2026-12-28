@@ -596,6 +596,26 @@ tasks:
     cmd: print("hi")
 ```
 
+**Templates in runners and interpreters.** Their fields can use `{{ var.* }}`, `{{ env.* }}` and most of `{{ tt.* }}`, with filters and conditionals as in a command:
+
+```yaml
+variables:
+  mode: { env: BUILD_MODE, default: debug }
+
+interpreters:
+  strict:
+    cmd: bash
+    preamble: |
+      set -eu
+      {% if var.mode == "debug" %}set -x{% endif %}
+      export BUILD_MODE="{{ var.mode | upper }}"
+```
+
+A task re-runs when a value that its runner or interpreter uses changes. Two limits apply:
+
+- **Nothing that belongs to one task** can be used, as runners and interpreters are shared: `{{ arg.* }}`, `{{ dep.* }}`, `{{ self.* }}`, and built-in variables such as `{{ tt.task_name }}`.
+- **`dockerfile`, `context`, `flake` and `devshell` cannot use templates** ([#228](https://github.com/kevinchannon/tasktree/issues/228)).
+
 **Interpreter + implied runner.** If a task sets its own `interpreter` and its runner is only *implied* (the recipe's `default` runner or the session default — not `runner:` on the task, not `--runner` on the CLI), a containerised implied runner is bypassed: the task runs on the host with that interpreter. If the task names a `runner` explicitly as well, the task's interpreter overrides the runner's configured interpreter and the task still runs in that runner.
 
 TaskTree writes the task `cmd` to a temporary script file and executes `interpreter_cmd + [script_path]`. No shebang is needed — the interpreter is specified explicitly. This works for any language on any platform.

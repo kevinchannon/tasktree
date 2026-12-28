@@ -1835,7 +1835,7 @@ class Executor:
         Render the fields of the interpreter that will run a task.
 
         An interpreter's ``cmd`` and ``preamble`` are runner fields, so they
-        may name ``env.*`` and the host-global ``tt.*`` like any other. Left
+        may name ``var.*``, ``env.*`` and the host-global ``tt.*`` like any other. Left
         unrendered they reach the shell verbatim, and a preamble such as
         ``export MARKER={{ env.TT_PROBE }}`` does not even fail: the shell
         word-splits it, sets MARKER to ``{{``, and the task reports success
@@ -1856,14 +1856,13 @@ class Executor:
             preamble=self._render_runner_field(interpreter.preamble, builtin_vars),
         )
 
-    @staticmethod
-    def _render_runner_field(text: str, builtin_vars: dict[str, str]) -> str:
+    def _render_runner_field(self, text: str, builtin_vars: dict[str, str]) -> str:
         """
         Render a runner or interpreter field against the runner context.
 
-        Only ``env.*`` and ``tt.*`` are available (see ``build_runner_config``);
-        per-task namespaces fail the render because runners are shared across
-        tasks.
+        Only ``var.*``, ``env.*`` and ``tt.*`` are available (see
+        ``build_runner_config``); per-task namespaces fail the render because
+        runners are shared across tasks.
 
         Args:
         text: Field text containing {{ ... }} placeholders
@@ -1878,7 +1877,10 @@ class Executor:
         from tasktree.rendering import render
         from tasktree.task_config import build_runner_config
 
-        return render(text, build_runner_config(builtins=builtin_vars))
+        context = build_runner_config(
+            variables=self.recipe.evaluated_variables, builtins=builtin_vars
+        )
+        return render(text, context)
 
     def _get_all_inputs(self, task: Task, args_dict: dict[str, Any] | None = None) -> list[str]:
         """

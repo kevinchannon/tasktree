@@ -67,7 +67,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/executor.py`** (~2,260 lines): Task execution logic, incremental execution engine, state tracking, built-in variables, subprocess management, and the rendering of task fields and patterns at the point each is used
 - **`src/tasktree/graph.py`** (~730 lines): Dependency resolution using graphlib.TopologicalSorter, parameterized dependencies, cycle detection, implicit inputs inherited from dependencies
 - **`src/tasktree/raw_merge.py`** (~680 lines): Import merging on plain dicts — namespacing, `run_in` blanket overrides, pinned-runner rewrites, variable-reference rewriting, reachability and pruning — all before any object is built, so the schema has a tree to validate
-- **`src/tasktree/substitution.py`** (~330 lines): The remaining regex substituters: dependency outputs, self-references, and runner fields. Task fields, and the arguments passed to dependencies, render through `rendering.py` instead
+- **`src/tasktree/substitution.py`** (~330 lines): The remaining regex substituters: dependency outputs, self-references, and variables used in other variables. Task, runner and interpreter fields, and the arguments passed to dependencies, render through `rendering.py` instead
 - **`src/tasktree/docker.py`** (~490 lines): Docker image building and container execution, user mapping, volume mounts, build args
 - **`src/tasktree/process_runner.py`** (~410 lines): Subprocess execution and task output modes
 - **`src/tasktree/config.py`** (~300 lines): Machine-level configuration loading — a second entry point for runner construction, which validates its runner against the recipe schema's runner definition
@@ -126,9 +126,9 @@ and the order carries the guarantees:
    `--list` with nothing running, and its argument specs, settled before the
    task starts.
 7. **Render at the point of use** (`rendering.py`, a sandboxed Jinja
-   environment). Runners and interpreters render once, before any task. A
-   task's patterns render when they are matched against the filesystem, in an
-   order that respects any `self.*` references between them
+   environment). A runner's and an interpreter's fields render when a task uses
+   them. A task's patterns render when they are matched against the filesystem,
+   in an order that respects any `self.*` references between them
    (`field_order.py`); its command and working directory render when it runs.
 
 Two consequences worth knowing. A pattern left unrendered would be matched
