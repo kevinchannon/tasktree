@@ -265,7 +265,9 @@ def _merge_file(
         _record_name_errors(local_variables, "Variable", namespace, name_errors)
         if namespace:
             local_variables = {
-                f"{namespace}.{name}": rewrite_var_refs(value, namespace)
+                f"{namespace}.{name}": _read_from(
+                    file_path, rewrite_var_refs(value, namespace)
+                )
                 for name, value in local_variables.items()
             }
         merged_variables.update(local_variables)
@@ -486,6 +488,21 @@ def _take_description(data: dict[str, Any], file_path: Path) -> str:
             f"{type(description).__name__}"
         )
     return description
+
+
+def _read_from(file_path: Path, variable: Any) -> Any:
+    """
+    An imported file's variable, with any path it reads made absolute.
+
+    A 'read' path is relative to the file it is written in, and the merged
+    tree no longer knows which that was.
+    """
+    if not isinstance(variable, dict):
+        return variable
+    path = variable.get("read")
+    if not isinstance(path, str) or not path or path.startswith("~"):
+        return variable
+    return {**variable, "read": str(file_path.parent.absolute() / path)}
 
 
 def _local_tasks(data: dict[str, Any], file_path: Path) -> dict[str, Any]:

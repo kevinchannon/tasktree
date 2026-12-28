@@ -112,7 +112,7 @@
               "properties": {
                 "read": {
                   "type": "string",
-                  "description": "Path to file to read (relative to recipe file, or absolute)"
+                  "description": "Path to file to read (relative to the recipe file it is written in, or absolute)"
                 }
               },
               "required": ["read"],

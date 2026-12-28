@@ -62,6 +62,28 @@ says what changes for someone using `tt`.
 - **`--list`, `--show` and `--tree` no longer fail when a Dockerfile or a flake
   is missing.** They only print, so they do not need it.
 
+### Variables
+
+- **A variable defined with `eval:` can use other variables** in its command. If
+  the task did not use them itself, they were reported as not defined.
+- **A `read:` path in an imported recipe is relative to that recipe.** It was
+  relative to the main recipe, so a recipe in another folder could not read its
+  own files. If you wrote such a path to suit the main recipe, change it to be
+  relative to the file that it is in.
+
+### Working directories
+
+- **A task whose `working_dir` holds a template notices changes to its files.**
+  They were looked for in a folder with the template's own text as its name, so
+  a task with only inputs was skipped when they changed, and one with outputs
+  ran every time.
+- **A task notices changes to the outputs of a dependency that has a different
+  `working_dir`.** They were looked for in the task's own folder, so the
+  dependency ran again but the task that uses its outputs did not.
+- **A task's `working_dir` can be a folder that only the container has**, when its
+  runner has a `working_dir` too. The task failed unless the project had a folder
+  of the same name.
+
 ### Mistakes in recipes
 
 - **A dependency on a task that does not exist is reported in one line**, with

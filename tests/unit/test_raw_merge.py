@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from tasktree.raw_merge import (
     merge_recipe_files,
     CircularImportError,
@@ -688,6 +690,33 @@ class TestVariableMerging(RawMergeTestCase):
         self.assertEqual(
             merged["variables"],
             {"local_var": "root", "build.version": "1.2.3"},
+        )
+
+    def test_paths_that_variables_read_are_relative_to_their_own_file(self):
+        self.write("libs/build.yaml", "imports: [{file: deep/more.yaml, as: more}]\n")
+        recipe = self.write("tt.yaml", "imports: [{file: libs/build.yaml, as: build}]")
+        absolute = str(recipe.parent.absolute() / "elsewhere.txt")
+        for path, expected in (
+            ("text.txt", str(recipe.parent.absolute() / "libs/deep/text.txt")),
+            (absolute, absolute),
+            ("~/text.txt", "~/text.txt"),
+            ("", ""),
+            (5, 5),
+        ):
+            with self.subTest(path=path):
+                (recipe.parent / "libs/deep").mkdir(exist_ok=True)
+                (recipe.parent / "libs/deep/more.yaml").write_text(
+                    yaml.safe_dump({"variables": {"text": {"read": path}}})
+                )
+                self.assertEqual(
+                    merge_recipe(recipe)["variables"],
+                    {"build.more.text": {"read": expected}},
+                )
+
+    def test_a_path_that_the_main_recipe_reads_is_unchanged(self):
+        recipe = self.write("tt.yaml", "variables: {text: {read: text.txt}}\n")
+        self.assertEqual(
+            merge_recipe(recipe)["variables"], {"text": {"read": "text.txt"}}
         )
 
     def test_var_refs_in_imported_cmd_are_namespaced(self):
