@@ -17,6 +17,35 @@ says what changes for someone using `tt`.
   is pulled by Docker when missing, from whichever registry its name gives.
 - **`platform`** sets the `os/arch` of either kind of Docker runner.
 
+### Docker images
+
+- **Projects no longer overwrite each other's images.** Each image's tag now
+  ends with a code for its project: `tt-env-<runner>-<hash>` instead of
+  `tt-env-<runner>`. Scripts that use the old tag need to change, and images
+  under the old tags are left for you to remove.
+- **A change to an image's settings now re-runs its tasks**, such as an `ENV`
+  line in a Dockerfile. Only changes to its files used to count.
+- **Each containerised task re-runs once** after upgrading, because the image
+  is now recorded in a different way.
+
+### Templates
+
+- **Templates now work in the arguments passed to a dependency.** Only
+  `{{ arg.name }}`, written exactly like that, was filled in; anything else was
+  passed on as written. `arg.*`, `var.*`, `env.*` and most of `tt.*` can be
+  used. The [user guide](src/tasktree/README.md#parameterized-dependencies)
+  says which cannot, and why.
+- **Literal braces passed to a dependency now need a `{% raw %}` block**, such
+  as `{{ .Names }}` for `docker ps --format`.
+- **`default` and `is defined` now work on an environment variable that is not
+  set**, as in `{{ env.NAME | default('x') }}`, which was an error.
+- **A misspelled `arg.*` or `tt.*` name is explained**, with a list of the
+  names that exist.
+- **An argument called `items`, `values` or the like now gets its own value.**
+  It was filled in with a description of a Python method.
+- **The methods of a Python dictionary cannot be called on a namespace**, as in
+  `{{ env.get('HOME') }}`. Use `{{ env.HOME | default('/root') }}` instead.
+
 ### Input and output patterns
 
 - **Patterns mean the same thing in every runner.** They used to depend on the
