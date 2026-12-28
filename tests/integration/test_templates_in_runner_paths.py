@@ -147,13 +147,15 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
         self.assertIn("Dockerfile not found at", result.output)
 
     def test_commands_that_only_print_do_not_need_the_files(self):
-        for args in (["--list"], ["--show", "main"], ["--tree", "main"]):
-            with self.subTest(args=args):
-                result = self._invoke(
-                    *args, runner={**DOCKER, "dockerfile": "nope/Dockerfile"}
-                )
-                self.assertEqual(result.exit_code, 0, result.output)
-                self.assertIn("main", result.output)
+        for runner in (
+            {**DOCKER, "dockerfile": "nope/Dockerfile"},
+            {"type": "nix", "flake": "./nope"},
+        ):
+            for args in (["--list"], ["--show", "main"], ["--tree", "main"]):
+                with self.subTest(runner=runner, args=args):
+                    result = self._invoke(*args, runner=runner)
+                    self.assertEqual(result.exit_code, 0, result.output)
+                    self.assertIn("main", result.output)
 
 class TestTemplatesInNixPaths(RunnerPathsTestCase):
     def setUp(self):
