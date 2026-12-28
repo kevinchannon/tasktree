@@ -74,7 +74,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/task_config.py`** (~310 lines): Assembles a render context from the namespaces available to a field (`var`, `arg`, `env`, `tt`, `dep`, `self`), each raising an actionable error for a name it does not hold
 - **`src/tasktree/recipe_schema.py`** (~310 lines): Schema loading, deriving the merged-tree schema from the authored file schema, and turning `jsonschema` errors into recipe-relative messages
 - **`src/tasktree/hasher.py`** (~220 lines): Task hashing for incremental execution, cache key generation, runner definition hashing
-- **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--list`, `--show`, `--tree`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
+- **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
 - **`src/tasktree/state.py`** (~210 lines): State file management (.tasktree-state), task execution state tracking, name-aware pruning
 - **`src/tasktree/types.py`** (~180 lines): Custom Click parameter types for argument validation (hostname, email, IP, IPv4, IPv6, datetime)
 - **`src/tasktree/nix.py`** (~170 lines): Nix devShell realisation for `type: nix` runners
@@ -88,6 +88,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/logging.py`** (~100 lines): Logger interface and levels
 - **`src/tasktree/console_logger.py`** (~60 lines): The Rich-backed logger the CLI uses
 - **`src/tasktree/__init__.py`** (~50 lines): Package exports
+- **`src/tasktree/user_guide.py`** (~50 lines): The user guide that `--docs` prints — `src/tasktree/README.md`, with a primer for AI agents at each end
 - **`src/tasktree/interpreter.py`** (~40 lines): The Interpreter dataclass (`cmd`, `ext`, `preamble`) and its error type
 - **`src/tasktree/lsp/`**: Language Server Protocol implementation
   - **`server.py`**: Main LSP server with pygls handlers (initialize, shutdown, completion, document tracking)

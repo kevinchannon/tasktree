@@ -19,7 +19,7 @@ def init_recipe(logger: Logger):
         raise typer.Exit(1)
 
     template = """# Task Tree Recipe
-# See https://github.com/kevinchannon/tasktree for documentation
+# Run `tt --docs` for documentation, and `tt --schema` for the recipe schema
 
 # Example task definitions:
 

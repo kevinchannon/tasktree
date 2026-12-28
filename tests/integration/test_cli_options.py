@@ -127,6 +127,8 @@ class TestCLIOptionsNoClash(unittest.TestCase):
                 self.assertEqual(result.exit_code, 0)
                 self.assertTrue((init_dir / "tasktree.yaml").exists())
                 self.assertIn("Created", result.stdout)
+                recipe = (init_dir / "tasktree.yaml").read_text(encoding="utf-8")
+                self.assertIn("tt --docs", recipe)
             finally:
                 os.chdir(original_cwd)
 
@@ -187,6 +189,21 @@ class TestCLIOptionsNoClash(unittest.TestCase):
                 self.assertIn("--clean", output)
             finally:
                 os.chdir(original_cwd)
+
+
+class TestHelpText(unittest.TestCase):
+    """
+    Test what `tt` alone prints, which is what someone new to it tries first.
+    """
+
+    def test_points_to_the_reference_options(self):
+        # The exit code is click's business, and differs between its versions
+        result = CliRunner().invoke(app, [], env={"NO_COLOR": "1"})
+
+        output = strip_ansi_codes(result.output)
+        self.assertRegex(output, r"AI agents: run 'tt --docs'")
+        self.assertRegex(output, r"--docs +Print the full user guide")
+        self.assertRegex(output, r"--schema +Print the JSON schema")
 
 
 class TestShowOption(unittest.TestCase):

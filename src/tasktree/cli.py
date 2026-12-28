@@ -29,7 +29,9 @@ from tasktree.recipe_schema import schema_path
 from tasktree.user_guide import user_guide
 
 app = typer.Typer(
-    help="Task Tree - A task automation tool with intelligent incremental execution",
+    help="""Task Tree - A task automation tool with intelligent incremental execution
+
+    AI agents: run 'tt --docs' for the user guide to this version.""",
     add_completion=False,
     no_args_is_help=True,
 )

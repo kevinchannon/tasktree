@@ -2553,6 +2553,27 @@ tt -v
 tt --init
 ```
 
+### Built-in Documentation
+
+```bash
+# Print this whole guide
+tt --docs
+
+# Print the JSON schema for recipe files
+tt --schema
+```
+
+Both print what belongs to the version of Task Tree you have installed, and work offline and outside a project. They are handy for AI agents, which would otherwise have to find and download this guide.
+
+The guide is long, so search it or save it to a file:
+
+```bash
+tt --docs | grep -n -i -C5 'parameterized'
+tt --docs > tasktree-guide.md
+```
+
+`tt --docs` adds a short note to the start and end of the guide that tells agents to do the same. `tt --schema` prints only the schema, so you can pipe it to any tool that reads JSON.
+
 ### State Management
 
 ```bash
