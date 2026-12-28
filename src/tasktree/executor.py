@@ -722,7 +722,7 @@ class Executor:
             CannotLookUpFiles: If the task's runner has no means of listing files.
         """
         changed_files = self._check_inputs_changed(
-            task, cached_state, all_inputs, process_runner
+            task, cached_state, all_inputs, process_runner, args_dict
         )
         if changed_files:
             files_list = ", ".join(changed_files)
@@ -1080,25 +1080,8 @@ class Executor:
             task, args_dict
         )
 
-        # Collect early built-in variables (those that don't depend on working_dir)
-        # These can be used in the working_dir field itself
-        early_builtin_vars = self._collect_early_builtin_variables(
-            task, task_start_time
-        )
-
-        # Resolve working directory
-        # Validate that working_dir doesn't contain {{ tt.working_dir }} (circular dependency)
-        self._validate_no_working_dir_circular_ref(task.working_dir)
         self_maps = self._rendered_self_maps(task, args_dict)
-        working_dir_str = self._render_field(
-            task.working_dir,
-            early_builtin_vars,
-            regular_args,
-            exported_args,
-            task.name,
-            self_maps,
-        )
-        working_dir = self.recipe.project_root / working_dir_str
+        working_dir = self._host_working_dir(task, args_dict)
 
         # Collect all built-in variables (including tt.working_dir now that it's resolved)
         builtin_vars = self._collect_builtin_variables(
@@ -1145,6 +1128,7 @@ class Executor:
                 process_runner,
                 exported_env_vars,
                 updated_chain,
+                args_dict,
             )
         else:
             # Shell execution path - either local or inside an existing container.
@@ -1425,6 +1409,7 @@ class Executor:
         process_runner: ProcessRunner,
         exported_env_vars: dict[str, str] | None = None,
         call_chain: str | None = None,
+        args_dict: dict[str, Any] | None = None,
     ) -> None:
         """
         Execute task inside Docker container.
@@ -1438,7 +1423,7 @@ class Executor:
         process_runner: ProcessRunner instance to use for subprocess execution
         exported_env_vars: Exported arguments to set as environment variables
         call_chain: TT_CALL_CHAIN value for recursion detection
-        task_output: Control task subprocess output (all, out, err, on-err, none)
+        args_dict: Argument values, which working_dir may refer to
 
         Raises:
         ExecutionError: If Docker execution fails
@@ -1453,7 +1438,9 @@ class Executor:
         env = self._substitute_builtin_in_runner(env, builtin_vars)
 
         # Resolve container working directory (see _container_working_dir).
-        container_working_dir = self._container_working_dir(task, env, working_dir)
+        container_working_dir = self._container_working_dir(
+            self._rendered_working_dir(task, args_dict), env, working_dir
+        )
 
         # Validate and merge exported args with env vars (exported args take precedence)
         docker_env_vars = env.env_vars.copy() if env.env_vars else {}
@@ -1503,6 +1490,32 @@ class Executor:
             )
         except docker_module.DockerError as e:
             raise ExecutionError(str(e)) from e
+
+    def _host_working_dir(
+        self, task: Task, args_dict: dict[str, Any] | None = None
+    ) -> Path:
+        """The folder on the host that a task runs in, and its patterns are under."""
+        return self.recipe.project_root / self._rendered_working_dir(task, args_dict)
+
+    def _rendered_working_dir(
+        self, task: Task, args_dict: dict[str, Any] | None = None
+    ) -> str:
+        """
+        A task's own working_dir, with its templates filled in.
+
+        Raises:
+        ExecutionError: If it refers to itself, as {{ tt.working_dir }}
+        """
+        self._validate_no_working_dir_circular_ref(task.working_dir)
+        regular_args, exported_args, _ = self._split_task_args(task, args_dict or {})
+        return self._render_field(
+            task.working_dir,
+            self._collect_early_builtin_variables(task, datetime.now(timezone.utc)),
+            regular_args,
+            exported_args,
+            task.name,
+            self._rendered_self_maps(task, args_dict),
+        )
 
     @staticmethod
     def _validate_no_working_dir_circular_ref(text: str) -> None:
@@ -1979,6 +1992,7 @@ class Executor:
         cached_state: TaskState,
         all_inputs: list[str],
         process_runner: ProcessRunner | None = None,
+        args_dict: dict[str, Any] | None = None,
     ) -> list[str]:
         """
         Check if any input files have changed since last run.
@@ -1988,6 +2002,7 @@ class Executor:
         cached_state: Cached state from previous run
         all_inputs: All input glob patterns
         process_runner: Used to build/run the container for in-container probing
+        args_dict: Argument values, which working_dir may refer to
 
         Returns:
         List of changed file paths
@@ -1998,7 +2013,7 @@ class Executor:
         # fingerprints, etc.) and are not file paths — skip them.
         cached_files = [p for p in cached_state.input_state if not p.startswith("_")]
 
-        probe = self._freshness_probe(task, process_runner)
+        probe = self._freshness_probe(task, process_runner, args_dict)
         stat = probe.stat_patterns(all_inputs)
 
         current: dict[str, float] = {}
@@ -2085,7 +2100,7 @@ class Executor:
         )
         self.logger.trace(f"Checking {len(output_paths)} output pattern(s) for task '{task.name}'")
 
-        probe = self._freshness_probe(task, process_runner)
+        probe = self._freshness_probe(task, process_runner, args_dict)
         stat = probe.stat_patterns(output_paths)
         current = {path for matches in stat.values() for path in matches}
 
@@ -2108,7 +2123,7 @@ class Executor:
         return missing_patterns
 
     def _container_working_dir(
-        self, task: Task, env: Runner, host_working_dir: Path
+        self, task_working_dir: str, env: Runner, host_working_dir: Path
     ) -> str | None:
         """
         Resolve the working directory inside the container.
@@ -2119,13 +2134,16 @@ class Executor:
         case, or the user's chosen container path when they have remapped the
         project root (e.g. ".:/workspace" -> "/workspace").
         """
-        task_wd = "" if task.working_dir == "." else task.working_dir
+        task_wd = "" if task_working_dir == "." else task_working_dir
         if env.working_dir:
             return docker_module.resolve_container_working_dir(env.working_dir, task_wd)
         return str(self._resolve_container_path(host_working_dir, env.volumes or []))
 
     def _freshness_probe(
-        self, task: Task, process_runner: ProcessRunner | None
+        self,
+        task: Task,
+        process_runner: ProcessRunner | None,
+        args_dict: dict[str, Any] | None = None,
     ) -> FreshnessProbe:
         """
         Build the freshness probe used to resolve a task's input/output patterns.
@@ -2137,10 +2155,12 @@ class Executor:
         the local filesystem *is* the container -- returns a HostProbe rooted at
         the task's working directory.
         """
+        host_working_dir = self._host_working_dir(task, args_dict)
         env = self._docker_env_for_top_level_task(task)
         if env is not None:
-            host_working_dir = self.recipe.project_root / task.working_dir
-            container_dir = self._container_working_dir(task, env, host_working_dir)
+            container_dir = self._container_working_dir(
+                self._rendered_working_dir(task, args_dict), env, host_working_dir
+            )
 
             def run(argv: list[str]) -> str:
                 try:
@@ -2152,7 +2172,7 @@ class Executor:
 
             return RunnerProbe(container_dir or str(host_working_dir), run)
 
-        return HostProbe(self.recipe.project_root / task.working_dir)
+        return HostProbe(host_working_dir)
 
     def _docker_env_for_top_level_task(self, task: Task) -> Runner | None:
         """
@@ -2175,9 +2195,9 @@ class Executor:
             return None
         env = self.resolve_environment(task).runner
         if env and isinstance(env, ContainerisedRunner):
-            working_dir = self.recipe.project_root / task.working_dir
-            builtin_vars = self._collect_builtin_variables(
-                task, working_dir, datetime.now(timezone.utc)
+            # Without tt.working_dir, which a runner cannot refer to
+            builtin_vars = self._collect_early_builtin_variables(
+                task, datetime.now(timezone.utc)
             )
             return self._substitute_builtin_in_runner(env, builtin_vars)
         return None
@@ -2314,7 +2334,7 @@ class Executor:
         """
         Record current mtimes of all files matched by the task's input patterns.
         """
-        stat = self._freshness_probe(task, process_runner).stat_patterns(
+        stat = self._freshness_probe(task, process_runner, args_dict).stat_patterns(
             self._get_all_inputs(task, args_dict)
         )
         input_state: dict[str, float] = {}
@@ -2334,7 +2354,7 @@ class Executor:
         Used to detect when individual files within a glob-matched output set
         are later deleted, even if other files in the set still exist.
         """
-        stat = self._freshness_probe(task, process_runner).stat_patterns(
+        stat = self._freshness_probe(task, process_runner, args_dict).stat_patterns(
             self._expand_output_paths(task, args_dict)
         )
         output_state: dict[str, float] = {}

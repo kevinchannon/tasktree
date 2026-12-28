@@ -67,6 +67,13 @@ says what changes for someone using `tt`.
 - **A variable defined with `eval:` can use other variables** in its command. If
   the task did not use them itself, they were reported as not defined.
 
+### Working directories
+
+- **A task whose `working_dir` holds a template notices changes to its files.**
+  They were looked for in a folder with the template's own text as its name, so
+  a task with only inputs was skipped when they changed, and one with outputs
+  ran every time.
+
 ### Mistakes in recipes
 
 - **A dependency on a task that does not exist is reported in one line**, with
