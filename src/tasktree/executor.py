@@ -1082,7 +1082,8 @@ class Executor:
         )
 
         self_maps = self._rendered_self_maps(task, args_dict)
-        working_dir = self._host_working_dir(task, args_dict)
+        task_working_dir = self._rendered_working_dir(task, args_dict, task_start_time)
+        working_dir = self.recipe.project_root / task_working_dir
 
         # Collect all built-in variables (including tt.working_dir now that it's resolved)
         builtin_vars = self._collect_builtin_variables(
@@ -1129,7 +1130,7 @@ class Executor:
                 process_runner,
                 exported_env_vars,
                 updated_chain,
-                args_dict,
+                task_working_dir,
             )
         else:
             # Shell execution path - either local or inside an existing container.
@@ -1410,7 +1411,7 @@ class Executor:
         process_runner: ProcessRunner,
         exported_env_vars: dict[str, str] | None = None,
         call_chain: str | None = None,
-        args_dict: dict[str, Any] | None = None,
+        task_working_dir: str = ".",
     ) -> None:
         """
         Execute task inside Docker container.
@@ -1424,7 +1425,7 @@ class Executor:
         process_runner: ProcessRunner instance to use for subprocess execution
         exported_env_vars: Exported arguments to set as environment variables
         call_chain: TT_CALL_CHAIN value for recursion detection
-        args_dict: Argument values, which working_dir may refer to
+        task_working_dir: The task's own working_dir, rendered
 
         Raises:
         ExecutionError: If Docker execution fails
@@ -1440,7 +1441,7 @@ class Executor:
 
         # Resolve container working directory (see _container_working_dir).
         container_working_dir = self._container_working_dir(
-            self._rendered_working_dir(task, args_dict), env, working_dir
+            task_working_dir, env, working_dir
         )
 
         # Validate and merge exported args with env vars (exported args take precedence)
@@ -1499,10 +1500,16 @@ class Executor:
         return self.recipe.project_root / self._rendered_working_dir(task, args_dict)
 
     def _rendered_working_dir(
-        self, task: Task, args_dict: dict[str, Any] | None = None
+        self,
+        task: Task,
+        args_dict: dict[str, Any] | None = None,
+        start_time: datetime | None = None,
     ) -> str:
         """
         A task's own working_dir, with its templates filled in.
+
+        A task that is running gives its start_time, so that a timestamp here is
+        the same as in its command.
 
         Raises:
         ExecutionError: If it refers to itself, as {{ tt.working_dir }}
@@ -1511,7 +1518,9 @@ class Executor:
         regular_args, exported_args, _ = self._split_task_args(task, args_dict or {})
         return self._render_field(
             task.working_dir,
-            self._collect_early_builtin_variables(task, datetime.now(timezone.utc)),
+            self._collect_early_builtin_variables(
+                task, start_time or datetime.now(timezone.utc)
+            ),
             regular_args,
             exported_args,
             task.name,
