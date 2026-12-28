@@ -388,6 +388,10 @@ This works for `{{ arg.* }}`, `{{ env.* }}` and `{{ tt.* }}`. Take care with spe
 - **Names that exist, but cannot be used in that place**, such as an [exported argument](#exported-arguments): using the default would hide a value that was passed in.
 - **Outputs and inputs that are not defined**: `{{ dep.* }}` and `{{ self.* }}`.
 
+#### Names, not Python objects
+
+A namespace holds only the names your recipe gives it. An argument can be called `items` or `values`, say, and `{{ arg.items }}` is its value. So the methods of a Python dictionary are not available on a namespace: `{{ env.get('HOME') }}` is an error, and `{{ env.HOME | default('/root') }}` does the same job. The methods of a *value* are available, as in `{{ arg.name.upper() }}`.
+
 #### Gotcha: literal `{{ ... }}` in commands
 
 Since the whole command is treated as a Jinja2 template, **any** `{{ ... }}` is interpreted by Jinja2 — even when you did not intend it as a Task Tree placeholder. This bites a few common cases:
