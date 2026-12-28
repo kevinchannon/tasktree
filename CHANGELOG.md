@@ -156,8 +156,4 @@ says what changes for someone using `tt`.
   written, in red, instead of failing, and do not fail on a schema error.
 - **A variable whose value holds other braces**, such as a Go template passed
   to `docker --format`, now works in a command.
-- **`parse_arg_spec`, part of the public API, no longer checks the shape of a
-  spec.** The schema does that for recipes. A caller passing its own dict may
-  have an unknown key ignored, or get an `AttributeError` where it used to get
-  a `ValueError`.
 - **`jsonschema` is now a runtime dependency.**
