@@ -74,7 +74,7 @@ class TestPlaceholdersInVariableValues(TemplatedVariableTestCase):
             task_extra="    inputs: [{ s: src.txt }]\n",
         )
 
-    def test_value_read_from_a_file(self):
+    def test_value_read_from_a_file_is_not_a_template(self):
         self.write("value.txt", "{{ env.TT_TEST_E }}")
         self.write(
             "tasktree.yaml",
@@ -82,7 +82,7 @@ class TestPlaceholdersInVariableValues(TemplatedVariableTestCase):
             "tasks:\n  main:\n    cmd: echo got={{ var.v }}> out.txt\n",
         )
         self.run_tt("main")
-        self.assertEqual(self.read("out.txt"), "got=EE")
+        self.assertEqual(self.read("out.txt"), "got={{ env.TT_TEST_E }}")
 
     def test_dependency_output(self):
         self.write(

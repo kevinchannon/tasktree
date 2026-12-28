@@ -41,8 +41,7 @@ class TestExpandVariableDependencies(unittest.TestCase):
             ["{{ var.base }}"],
             {"env": "NAME"},
             {"eval": None},
-            {"read": None},
-            {"read": "no-such-file"},
+            {"read": "{{ var.base }}"},
         ):
             with self.subTest(definition=definition):
                 variables = {"base": "x", "derived": definition}

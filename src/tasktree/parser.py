@@ -679,6 +679,9 @@ class Recipe:
         # printed by --list with nothing running, and an argument's value is
         # settled before the task starts.
 
+        templates = _variables_for_the_task_to_fill_in(
+            self.raw_variables, self.evaluated_variables
+        )
         for task_name, task in self.tasks.items():
             if task_name not in reachable_tasks:
                 continue
@@ -695,7 +698,7 @@ class Recipe:
                 render_arg_spec(arg, self.evaluated_variables, static_builtins, where)
                 for arg in task.args
             ]
-            _write_out_templated_variables(task, self.evaluated_variables)
+            _write_out_templated_variables(task, templates)
 
         self._check_runner_paths(runners_to_check, host_builtins)
 
@@ -1013,24 +1016,21 @@ def _is_env_variable_reference(value: Any) -> bool:
     return isinstance(value, dict) and "env" in value
 
 
-def _resolve_env_variable(
-    var_name: str, env_var_name: str, default: str | None = None
-) -> str:
+def _resolve_env_variable(var_name: str, env_var_name: str) -> str:
     """
     Resolve environment variable value.
 
     Args:
     var_name: Name of the variable being defined
     env_var_name: Name of environment variable to read
-    default: Optional default value to use if environment variable is not set
 
     Returns:
-    Environment variable value as string, or default if not set and default provided
+    Environment variable value as string
 
     Raises:
-    ValueError: If environment variable is not set and no default provided
+    ValueError: If environment variable is not set
     """
-    value = os.environ.get(env_var_name, default)
+    value = os.environ.get(env_var_name)
 
     if value is None:
         raise ValueError(
@@ -1283,19 +1283,21 @@ def _resolve_variable_value(
     name: str,
     raw_value: Any,
     resolved: dict[str, str],
-    resolution_stack: list[str],
     file_path: Path,
     recipe_data: dict | None = None,
     builtins: dict[str, str] | None = None,
 ) -> str:
     """
-    Resolve a single variable value with circular reference detection.
+    Work out the value of a single variable.
+
+    Only text that is written in the recipe is filled in. A file's contents, a
+    command's output and an environment variable's value are not the recipe
+    author's, so they are used exactly as they are.
 
     Args:
     name: Variable name being resolved
     raw_value: Raw value from YAML (int, str, bool, float, dict with env/read/eval)
     resolved: Dictionary of already-resolved variables
-    resolution_stack: Stack of variables currently being resolved (for circular detection)
     file_path: Path to recipe file (for resolving relative file paths in { read: ... })
     recipe_data: Parsed YAML data (for accessing default_runner in { eval: ... })
     builtins: Built-in variable values that a command in { eval: ... } can use
@@ -1304,147 +1306,51 @@ def _resolve_variable_value(
     Resolved string value
 
     Raises:
-    ValueError: If circular reference detected or validation fails
+    ValueError: If the variable uses itself or validation fails
     """
-    # Check for circular reference
-    if name in resolution_stack:
-        cycle = " -> ".join(resolution_stack + [name])
-        raise ValueError(f"Circular reference detected in variables: {cycle}")
+    if _is_eval_reference(raw_value):
+        command = raw_value["eval"]
+        _check_does_not_use_itself(name, command)
+        command = render_references(command, build_eval_config(resolved, builtins or {}))
+        return _resolve_eval_variable(name, command, file_path, recipe_data)
 
-    resolution_stack.append(name)
+    if _is_file_read_reference(raw_value):
+        filepath = raw_value["read"]
+        return _resolve_file_variable(
+            name, filepath, _resolve_file_path(filepath, file_path)
+        )
 
-    try:
-        # Check if this is an eval reference
-        if _is_eval_reference(raw_value):
-            command = render_references(
-                raw_value["eval"], build_eval_config(resolved, builtins or {})
-            )
+    if _is_env_variable_reference(raw_value):
+        if not _uses_default(raw_value):
+            return _resolve_env_variable(name, raw_value["env"])
+        return _fill_in_variables(name, raw_value["default"], resolved)
 
-            # Execute command and capture output
-            string_value = _resolve_eval_variable(name, command, file_path, recipe_data)
+    validator = get_click_type(_infer_variable_type(raw_value))
+    value = validator.convert(raw_value, None, None)
+    # Lowercase for booleans, to match YAML and shell conventions
+    text = str(value).lower() if isinstance(value, bool) else str(value)
+    return _fill_in_variables(name, text, resolved)
 
-            # Still perform variable-in-variable substitution
-            from tasktree.substitution import substitute_variables
 
-            try:
-                resolved_value = substitute_variables(string_value, resolved)
-            except ValueError as e:
-                # Check if the undefined variable is in the resolution stack (circular reference)
-                error_msg = str(e)
-                if "not defined" in error_msg:
-                    match = re.search(r"Variable '([\w.]+)' is not defined", error_msg)
-                    if match:
-                        undefined_var = match.group(1)
-                        if undefined_var in resolution_stack:
-                            cycle = " -> ".join(resolution_stack + [undefined_var])
-                            raise ValueError(
-                                f"Circular reference detected in variables: {cycle}"
-                            )
-                # Re-raise the original error if not circular
-                raise
+def _uses_default(env_reference: dict[str, Any]) -> bool:
+    """Whether an { env: NAME, default: ... } falls back on its default."""
+    return (
+        env_reference.get("default") is not None
+        and env_reference["env"] not in os.environ
+    )
 
-            return resolved_value
 
-        # Check if this is a file read reference
-        if _is_file_read_reference(raw_value):
-            filepath = raw_value["read"]
+def _check_does_not_use_itself(name: str, text: str) -> None:
+    if name in collect_template_refs(text)["var"]:
+        raise ValueError(f"Circular reference detected in variables: {name} -> {name}")
 
-            # Resolve path (handles tilde, absolute, relative)
-            resolved_path = _resolve_file_path(filepath, file_path)
 
-            # Read file contents
-            string_value = _resolve_file_variable(name, filepath, resolved_path)
+def _fill_in_variables(name: str, text: str, resolved: dict[str, str]) -> str:
+    """Fill in the variables that a variable's own text uses."""
+    from tasktree.substitution import substitute_variables
 
-            # Still perform variable-in-variable substitution
-            from tasktree.substitution import substitute_variables
-
-            try:
-                resolved_value = substitute_variables(string_value, resolved)
-            except ValueError as e:
-                # Check if the undefined variable is in the resolution stack (circular reference)
-                error_msg = str(e)
-                if "not defined" in error_msg:
-                    match = re.search(r"Variable '([\w.]+)' is not defined", error_msg)
-                    if match:
-                        undefined_var = match.group(1)
-                        if undefined_var in resolution_stack:
-                            cycle = " -> ".join(resolution_stack + [undefined_var])
-                            raise ValueError(
-                                f"Circular reference detected in variables: {cycle}"
-                            )
-                # Re-raise the original error if not circular
-                raise
-
-            return resolved_value
-
-        # Check if this is an environment variable reference
-        if _is_env_variable_reference(raw_value):
-            env_var_name, default = raw_value["env"], raw_value.get("default")
-
-            # Resolve from os.environ (with optional default)
-            string_value = _resolve_env_variable(name, env_var_name, default)
-
-            # Still perform variable-in-variable substitution
-            from tasktree.substitution import substitute_variables
-
-            try:
-                resolved_value = substitute_variables(string_value, resolved)
-            except ValueError as e:
-                # Check if the undefined variable is in the resolution stack (circular reference)
-                error_msg = str(e)
-                if "not defined" in error_msg:
-                    match = re.search(r"Variable '([\w.]+)' is not defined", error_msg)
-                    if match:
-                        undefined_var = match.group(1)
-                        if undefined_var in resolution_stack:
-                            cycle = " -> ".join(resolution_stack + [undefined_var])
-                            raise ValueError(
-                                f"Circular reference detected in variables: {cycle}"
-                            )
-                # Re-raise the original error if not circular
-                raise
-
-            return resolved_value
-
-        # Validate and infer type
-        type_name = _infer_variable_type(raw_value)
-        from tasktree.types import get_click_type
-
-        validator = get_click_type(type_name)
-
-        # Validate and stringify the value
-        string_value = validator.convert(raw_value, None, None)
-
-        # Convert to string (lowercase for booleans to match YAML/shell conventions)
-        if isinstance(string_value, bool):
-            string_value_str = str(string_value).lower()
-        else:
-            string_value_str = str(string_value)
-
-        # Substitute any {{ var.name }} references in the string value
-        from tasktree.substitution import substitute_variables
-
-        try:
-            resolved_value = substitute_variables(string_value_str, resolved)
-        except ValueError as e:
-            # Check if the undefined variable is in the resolution stack (circular reference)
-            error_msg = str(e)
-            if "not defined" in error_msg:
-                # Extract the variable name from the error message
-                match = re.search(r"Variable '([\w.]+)' is not defined", error_msg)
-                if match:
-                    undefined_var = match.group(1)
-                    if undefined_var in resolution_stack:
-                        cycle = " -> ".join(resolution_stack + [undefined_var])
-                        raise ValueError(
-                            f"Circular reference detected in variables: {cycle}"
-                        )
-            # Re-raise the original error if not circular
-            raise
-
-        return resolved_value
-    finally:
-        resolution_stack.pop()
+    _check_does_not_use_itself(name, text)
+    return substitute_variables(text, resolved)
 
 
 def _text_using_variables(raw_value: Any) -> str:
@@ -1455,22 +1361,8 @@ def _text_using_variables(raw_value: Any) -> str:
     reports what is wrong.
     """
     if isinstance(raw_value, dict):
-        if "read" in raw_value:
-            return _file_text_if_readable(raw_value["read"])
         raw_value = raw_value.get("eval", raw_value.get("default"))
     return raw_value if isinstance(raw_value, str) else ""
-
-
-def _file_text_if_readable(filepath: Any) -> str:
-    """
-    A file's text, or nothing if it cannot be read, which evaluation reports.
-    """
-    if not isinstance(filepath, str):
-        return ""
-    try:
-        return Path(filepath).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return ""
 
 
 def _expand_variable_dependencies(
@@ -1510,31 +1402,62 @@ def _expand_variable_dependencies(
     return expanded
 
 
-def _write_out_templated_variables(task: Task, variables: dict[str, str]) -> None:
+def _text_that_becomes_the_value(raw_value: Any) -> str:
     """
-    Put each variable whose value is itself a template into the task's fields.
+    The recipe's own text for a variable's value.
+
+    Empty for a value that comes from outside the recipe.
+    """
+    if isinstance(raw_value, dict):
+        is_default = _is_env_variable_reference(raw_value) and _uses_default(raw_value)
+        raw_value = raw_value["default"] if is_default else None
+    return raw_value if isinstance(raw_value, str) else ""
+
+
+def _with_variables_written_out(text: str, templates: dict[str, str]) -> str:
+    """The text with each reference to one of these replaced by its template."""
+    return sub_expressions(
+        VAR_REFERENCE_EXTRACT_PATTERN,
+        lambda match: templates.get(match[1], match[0]),
+        text,
+    )
+
+
+def _variables_for_the_task_to_fill_in(
+    raw_variables: dict[str, Any], evaluated: Iterable[str]
+) -> dict[str, str]:
+    """
+    The templates of the variables that use more than other variables.
+
+    They are taken from the recipe's text, not from evaluated values, and still
+    refer to the variables that are plain data. So those are filled in along
+    with the rest, and what they hold is never taken for part of a template.
+    """
+    templates: dict[str, str] = {}
+    for name, raw_value in raw_variables.items():
+        if name not in evaluated:
+            continue
+        text = _with_variables_written_out(
+            _text_that_becomes_the_value(raw_value), templates
+        )
+        refs = collect_template_refs(text)
+        if any(names for prefix, names in refs.items() if prefix != "var"):
+            templates[name] = text
+    return templates
+
+
+def _write_out_templated_variables(task: Task, templates: dict[str, str]) -> None:
+    """
+    Put the variables whose value is itself a template into a task's fields.
 
     ``"{{ tt.project_root }}/dist"`` means what it would mean written in the
     field, but the renderer inserts a value as it is. Written out first, it is
     rendered, and has its self and dep references resolved, along with the
     text around it. Any other value stays data, braces and all.
     """
-    templated = {
-        name: value
-        for name, value in variables.items()
-        if any(
-            names
-            for prefix, names in collect_template_refs(value).items()
-            if prefix != "var"
-        )
-    }
 
     def written_out(text: str) -> str:
-        return sub_expressions(
-            VAR_REFERENCE_EXTRACT_PATTERN,
-            lambda match: templated.get(match[1], match[0]),
-            text,
-        )
+        return _with_variables_written_out(text, templates)
 
     for field_name in ("cmd", "working_dir", "inputs", "outputs"):
         setattr(task, field_name, map_strings(getattr(task, field_name), written_out))
@@ -1600,7 +1523,7 @@ def _evaluate_variable_subset(
     Dictionary of evaluated variable values (for specified variables and their dependencies)
 
     Raises:
-    ValueError: For validation errors, undefined refs, or circular refs
+    ValueError: For validation errors, or a use of itself or of an undefined variable
 
     Example:
     >>> raw_vars = {"a": "{{ var.b }}", "b": "value", "c": "unused"}
@@ -1612,7 +1535,6 @@ def _evaluate_variable_subset(
     variables_to_eval = _expand_variable_dependencies(variable_names, raw_variables)
 
     resolved = {}  # name -> resolved string value
-    resolution_stack = []  # For circular detection
 
     # Evaluate variables in order (to handle references between variables)
     for var_name, raw_value in raw_variables.items():
@@ -1622,7 +1544,6 @@ def _evaluate_variable_subset(
                     var_name,
                     raw_value,
                     resolved,
-                    resolution_stack,
                     file_path,
                     data,
                     builtins,

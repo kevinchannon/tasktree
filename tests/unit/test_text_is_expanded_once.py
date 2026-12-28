@@ -135,5 +135,60 @@ class TestEvalCommands(FilledInCommandTestCase):
                     self._filled_in({"last": {"eval": f"echo {{{{ {reference} }}}}"}})
 
 
+class TestTextFromOutsideTheRecipe(FilledInCommandTestCase):
+    OUTSIDE = "{{ env.TT_TEST_E }} {{ var.a }} {{ arg.who }} {{ tt.task_name }}"
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "file.txt").write_text(self.OUTSIDE)
+        environment = patch.dict(os.environ, {"TT_TEST_RAW": self.OUTSIDE})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_it_is_used_exactly_as_it_is(self):
+        for source in (
+            {"read": "file.txt"},
+            {"eval": f"{PRINT_FILE} file.txt"},
+            {"env": "TT_TEST_RAW", "default": "{{ var.a }}"},
+        ):
+            for expected, definitions in (
+                (self.OUTSIDE, {"last": source}),
+                (f"{self.OUTSIDE}/one", {
+                    "text": source, "last": "{{ var.text }}/{{ var.a }}",
+                }),
+                # Only the recipe's own part is a template
+                (f"{self.OUTSIDE}/main/ada", {
+                    "text": source,
+                    "middle": "{{ var.text }}/{{ tt.task_name }}",
+                    "last": "{{ var.middle }}/{{ arg.who }}",
+                }),
+            ):
+                with self.subTest(source=source, definitions=definitions):
+                    self.assertEqual(
+                        self._filled_in({"a": "one", **definitions}), expected
+                    )
+
+    def test_the_default_of_an_environment_variable_is_the_recipes(self):
+        default = "{{ var.a }}-{{ tt.task_name }}"
+        self.assertEqual(
+            self._filled_in({
+                "a": "one", "last": {"env": "TT_TEST_NOT_SET", "default": default},
+            }),
+            "one-main",
+        )
+
+
+class TestVariablesThatUseThemselves(FilledInCommandTestCase):
+    def test_it_is_reported(self):
+        for definition in (
+            "{{ var.last }}",
+            {"eval": "echo {{ var.last }}"},
+            {"env": "TT_TEST_NOT_SET", "default": "{{ var.last }}"},
+        ):
+            with self.subTest(definition=definition):
+                with self.assertRaisesRegex(ValueError, "Circular.*last -> last"):
+                    self._filled_in({"last": definition})
+
+
 if __name__ == "__main__":
     unittest.main()

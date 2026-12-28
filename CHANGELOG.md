@@ -71,6 +71,11 @@ says what changes for someone using `tt`.
   `{{ arg.* }}`, `{{ tt.task_name }}` or anything else that belongs to a task is
   now an error, because no task is running yet. Any other braces, such as a Go
   template, are left for the command.
+- **Text from outside a recipe is no longer a template (breaking).** The contents
+  of a `read:` file, the output of an `eval:` command and the value of an
+  environment variable are used exactly as they are. `{{ env.SECRET }}` in a file
+  was replaced with the value of `SECRET`. If you relied on this, put the
+  reference in the recipe, next to the variable: `"{{ var.text }}-{{ var.name }}"`.
 - **A `read:` path in an imported recipe is relative to that recipe.** It was
   relative to the main recipe, so a recipe in another folder could not read its
   own files. If you wrote such a path to suit the main recipe, change it to be
