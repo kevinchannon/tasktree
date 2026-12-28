@@ -1121,6 +1121,7 @@ class Executor:
         # Route to Docker execution or regular execution
         if not force_shell_execution and env and isinstance(env, ContainerisedRunner):
             # Docker execution path - launch container
+            self._check_is_a_folder(self._folder_to_run_docker_from(env, working_dir))
             self._run_task_in_docker(
                 task,
                 env,
@@ -1138,6 +1139,7 @@ class Executor:
             # cases; a nested-in-container task uses its runner's interpreter.
             # A Nix runner stays on this path: it only adds the realised
             # devShell environment, it provides no isolation.
+            self._check_is_a_folder(working_dir)
             extra_env = None
             if env and isinstance(env, NixRunner):
                 env = env.with_paths_filled_in(
@@ -1170,6 +1172,17 @@ class Executor:
         except CannotLookUpFiles as e:
             # With no state recorded the task runs next time, which is always safe
             self._warn_that_files_cannot_be_looked_up(task, args_dict, e)
+
+    @staticmethod
+    def _check_is_a_folder(working_dir: Path) -> None:
+        """
+        Checked before a task runs, as the operating system reports a missing
+        folder in the same way as a missing program.
+        """
+        if not working_dir.exists():
+            raise ExecutionError(f"The working directory '{working_dir}' does not exist")
+        if not working_dir.is_dir():
+            raise ExecutionError(f"The working directory '{working_dir}' is not a folder")
 
     def _warn_that_files_cannot_be_looked_up(
         self, task: Task, args_dict: dict[str, Any], missing: CannotLookUpFiles

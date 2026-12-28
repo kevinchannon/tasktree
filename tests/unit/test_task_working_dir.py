@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from helpers.logging import logger_stub
-from tasktree.executor import Executor
+from tasktree.executor import ExecutionError, Executor
 from tasktree.parser import DockerImageRunner, HostRunner, NixRunner, Recipe, Task
 from tasktree.process_runner import TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager
@@ -45,6 +45,7 @@ class TestTaskWorkingDir(unittest.TestCase):
         executor = self._executor(Task(name="main", cmd=stamp, working_dir=stamp))
         with (
             patch("tasktree.executor.datetime", _FastClock),
+            patch.object(executor, "_check_is_a_folder"),
             patch.object(executor, "_run_command_as_script") as run,
         ):
             executor.execute_task("main", TaskOutputTypes.ALL)
@@ -94,6 +95,27 @@ class TestTaskWorkingDir(unittest.TestCase):
                     ):
                         folder = executor._host_working_dir(task)
                     self.assertEqual(folder, self.root / expected)
+
+    def test_a_folder_that_a_task_cannot_run_in_is_named(self):
+        (self.root / "file").write_text("x")
+        host = HostRunner(name="r")
+        docker = DockerImageRunner(name="r", image="x")
+        for runner in (host, docker):
+            for folder, problem in (
+                ("gone", "does not exist"),
+                ("file", "is not a folder"),
+            ):
+                with self.subTest(runner=type(runner).__name__, folder=folder):
+                    executor = self._executor(
+                        Task(name="main", cmd="x", working_dir=folder, runner="r")
+                    )
+                    executor.recipe.runners["r"] = runner
+                    with self.assertRaises(ExecutionError) as raised:
+                        executor.execute_task("main", TaskOutputTypes.ALL)
+                    self.assertIn(
+                        f"working directory '{self.root / folder}' {problem}",
+                        str(raised.exception),
+                    )
 
     def test_docker_runs_from_the_project_only_if_the_folder_is_the_containers(self):
         (self.root / "here").mkdir()
