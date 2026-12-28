@@ -367,6 +367,27 @@ Recipes are rendered with the [Jinja2](https://jinja.palletsprojects.com/) templ
 
 Because the full Jinja2 engine is used, the usual Jinja2 features (filters, conditionals, loops, etc.) are also available inside any templated field. If a placeholder cannot be resolved (an undefined variable, a missing dependency output, and so on), Task Tree reports an actionable error naming the task and the missing value — you will not see a raw Jinja2 traceback.
 
+#### When a name does not exist
+
+A template that uses a name which does not exist is an error, unless it allows for that with the `default` filter or an `is defined` test:
+
+```yaml
+tasks:
+  fetch:
+    # CACHE_DIR may not be set, and there is no tt.uid on Windows
+    cmd: >
+      ./fetch.sh
+      --cache "{{ env.CACHE_DIR | default('.cache') }}"
+      --owner "{{ tt.uid | default('1000') }}"
+      {% if env.HTTP_PROXY is defined %}--proxy "{{ env.HTTP_PROXY }}"{% endif %}
+```
+
+This works for `{{ arg.* }}`, `{{ env.* }}` and `{{ tt.* }}`. Take care with spelling, as a misspelled name with a `default` quietly uses the default. These are always an error:
+
+- **Variables that are not defined**: Task Tree looks for the `{{ var.* }}` names a task uses before it renders anything, so that it only evaluates those. To allow for a missing environment variable there, give [the variable itself a default](#via-variables-section).
+- **Names that exist, but cannot be used in that place**, such as an [exported argument](#exported-arguments): using the default would hide a value that was passed in.
+- **Outputs and inputs that are not defined**: `{{ dep.* }}` and `{{ self.* }}`.
+
 #### Gotcha: literal `{{ ... }}` in commands
 
 Since the whole command is treated as a Jinja2 template, **any** `{{ ... }}` is interpreted by Jinja2 — even when you did not intend it as a Task Tree placeholder. This bites a few common cases:
@@ -2227,7 +2248,7 @@ tasks:
 - **Working directory**: `{{ tt.working_dir }}` reflects the task's `working_dir` setting, or the project root if not specified
 - **Recipe vs Project**: `{{ tt.recipe_dir }}` points to where the recipe file is located, while `{{ tt.project_root }}` points to where the `.tasktree-state` file is (usually the same, but can differ)
 - **Username fallback**: If `os.getlogin()` fails, `{{ tt.user_name }}` falls back to `$USER` or `$USERNAME` environment variables, or `"unknown"` if neither is set
-- **`{{ tt.uid }}` / `{{ tt.gid }}` are POSIX only**: `os.getuid()`/`os.getgid()` don't exist on Windows, so these variables are not defined there — referencing them fails rather than rendering an empty value. In a runner field that surfaces as the usual "built-in variable not defined" error; in a task `cmd` it surfaces as the template engine's undefined-variable error for the task. They exist primarily to pass the host UID/GID as Docker build args; see [Containerised Runners (Docker)](#containerised-runners-docker)
+- **`{{ tt.uid }}` / `{{ tt.gid }}` are POSIX only**: `os.getuid()`/`os.getgid()` don't exist on Windows, so these variables are not defined there — referencing them fails rather than rendering an empty value, unless you [give a default](#when-a-name-does-not-exist). In a runner field that surfaces as the usual "built-in variable not defined" error; in a task `cmd` it surfaces as the template engine's undefined-variable error for the task. They exist primarily to pass the host UID/GID as Docker build args; see [Containerised Runners (Docker)](#containerised-runners-docker)
 
 ## File Imports
 
