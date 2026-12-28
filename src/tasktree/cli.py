@@ -7,6 +7,7 @@ dependency resolution, and rich terminal output via the Rich library.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import List, Optional
 
 import click
@@ -26,6 +27,7 @@ from tasktree.logging import LogLevel
 from tasktree.parser import LoadedRecipe, load_recipe
 from tasktree.process_runner import TaskOutputTypes
 from tasktree.recipe_schema import schema_path
+from tasktree.user_guide import user_guide_path
 
 app = typer.Typer(
     help="Task Tree - A task automation tool with intelligent incremental execution",
@@ -64,13 +66,31 @@ def _version_callback(value: bool):
         raise typer.Exit()
 
 
+def _print_verbatim(path: Path) -> None:
+    """
+    Write a file's bytes to stdout unchanged.
+
+    Not console.print: Rich would wrap lines and read [...] as markup, and
+    piped output on Windows cannot encode every character in the user guide.
+    """
+    click.echo(path.read_bytes(), nl=False)
+
+
 def _schema_callback(value: bool):
     """
     Print the recipe schema and exit.
     """
     if value:
-        # Not console.print: Rich would wrap lines and read [...] as markup
-        click.echo(schema_path().read_bytes(), nl=False)
+        _print_verbatim(schema_path())
+        raise typer.Exit()
+
+
+def _docs_callback(value: bool):
+    """
+    Print the user guide and exit.
+    """
+    if value:
+        _print_verbatim(user_guide_path())
         raise typer.Exit()
 
 
@@ -141,6 +161,13 @@ def main(
         callback=_version_callback,
         is_eager=True,
         help="Show version and exit",
+    ),
+    docs: Optional[bool] = typer.Option(
+        None,
+        "--docs",
+        callback=_docs_callback,
+        is_eager=True,
+        help="Print the full user guide and exit",
     ),
     schema: Optional[bool] = typer.Option(
         None,

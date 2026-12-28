@@ -10,12 +10,14 @@ from typer.testing import CliRunner
 
 from tasktree.cli import app
 
-AUTHORED_SCHEMA = Path(__file__).parents[2] / "schema" / "tasktree-schema.json"
+REPO_ROOT = Path(__file__).parents[2]
+AUTHORED_SCHEMA = REPO_ROOT / "schema" / "tasktree-schema.json"
+USER_README = REPO_ROOT / "src" / "tasktree" / "README.md"
 
 
-class TestSchemaOption(unittest.TestCase):
+class EmptyDirectoryTestCase(unittest.TestCase):
     """
-    --schema prints the recipe schema and nothing else, wherever it is run.
+    Runs each test in an empty directory, so outside any project.
     """
 
     def setUp(self):
@@ -25,6 +27,12 @@ class TestSchemaOption(unittest.TestCase):
         # Cleanups run in reverse, and Windows cannot delete the current directory
         self.addCleanup(os.chdir, original_cwd)
         os.chdir(tmpdir.name)
+
+
+class TestSchemaOption(EmptyDirectoryTestCase):
+    """
+    --schema prints the recipe schema and nothing else, wherever it is run.
+    """
 
     def test_prints_the_authored_schema_byte_for_byte(self):
         result = CliRunner().invoke(app, ["--schema"])
@@ -45,6 +53,26 @@ class TestSchemaOption(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(result.stdout_bytes, AUTHORED_SCHEMA.read_bytes())
+
+
+class TestDocsOption(EmptyDirectoryTestCase):
+    """
+    --docs prints the user README, not the developer one at the repo root.
+    """
+
+    def test_prints_the_user_readme_byte_for_byte(self):
+        result = CliRunner().invoke(app, ["--docs"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(result.stdout_bytes, USER_README.read_bytes())
+
+    def test_works_beside_a_recipe_that_cannot_be_read(self):
+        Path("tasktree.yaml").write_text("tasks: [unclosed", encoding="utf-8")
+
+        result = CliRunner().invoke(app, ["--docs"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(result.stdout_bytes, USER_README.read_bytes())
 
 
 if __name__ == "__main__":
