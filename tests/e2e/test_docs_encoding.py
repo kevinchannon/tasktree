@@ -29,7 +29,7 @@ class TestDocsEncoding(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, USER_README.read_bytes())
+        self.assertIn(USER_README.read_bytes(), result.stdout)
 
 
 if __name__ == "__main__":

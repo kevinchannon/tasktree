@@ -8,11 +8,12 @@ from tempfile import TemporaryDirectory
 
 from typer.testing import CliRunner
 
+from tasktree import __version__
 from tasktree.cli import app
+from tasktree.user_guide import user_guide
 
 REPO_ROOT = Path(__file__).parents[2]
 AUTHORED_SCHEMA = REPO_ROOT / "schema" / "tasktree-schema.json"
-USER_README = REPO_ROOT / "src" / "tasktree" / "README.md"
 
 
 class EmptyDirectoryTestCase(unittest.TestCase):
@@ -57,14 +58,14 @@ class TestSchemaOption(EmptyDirectoryTestCase):
 
 class TestDocsOption(EmptyDirectoryTestCase):
     """
-    --docs prints the user README, not the developer one at the repo root.
+    --docs prints the user guide, wherever it is run.
     """
 
-    def test_prints_the_user_readme_byte_for_byte(self):
+    def test_prints_the_user_guide_byte_for_byte(self):
         result = CliRunner().invoke(app, ["--docs"])
 
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(result.stdout_bytes, USER_README.read_bytes())
+        self.assertEqual(result.stdout_bytes, user_guide(__version__))
 
     def test_works_beside_a_recipe_that_cannot_be_read(self):
         Path("tasktree.yaml").write_text("tasks: [unclosed", encoding="utf-8")
@@ -72,7 +73,7 @@ class TestDocsOption(EmptyDirectoryTestCase):
         result = CliRunner().invoke(app, ["--docs"])
 
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(result.stdout_bytes, USER_README.read_bytes())
+        self.assertEqual(result.stdout_bytes, user_guide(__version__))
 
 
 class TestReferenceOptionsBesideATask(EmptyDirectoryTestCase):
@@ -85,12 +86,15 @@ class TestReferenceOptionsBesideATask(EmptyDirectoryTestCase):
             "tasks:\n  build:\n    cmd: echo ran > ran.txt\n", encoding="utf-8"
         )
 
-        for option, printed in (("--schema", AUTHORED_SCHEMA), ("--docs", USER_README)):
+        for option, printed in (
+            ("--schema", AUTHORED_SCHEMA.read_bytes()),
+            ("--docs", user_guide(__version__)),
+        ):
             with self.subTest(option=option):
                 result = CliRunner().invoke(app, [option, "build"])
 
                 self.assertEqual(result.exit_code, 0, result.output)
-                self.assertEqual(result.stdout_bytes, printed.read_bytes())
+                self.assertEqual(result.stdout_bytes, printed)
                 self.assertEqual(result.stderr, "")
                 self.assertFalse(Path("ran.txt").exists())
 
