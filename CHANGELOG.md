@@ -71,6 +71,8 @@ says what changes for someone using `tt`.
   `{{ arg.* }}`, `{{ tt.task_name }}` or anything else that belongs to a task is
   now an error, because no task is running yet. Any other braces, such as a Go
   template, are left for the command.
+- **Filters and other expressions work on variables used in variables**, such as
+  `"{{ var.name | upper }}"`. They were left as they were written.
 - **Text from outside a recipe is no longer a template (breaking).** The contents
   of a `read:` file, the output of an `eval:` command and the value of an
   environment variable are used exactly as they are. `{{ env.SECRET }}` in a file

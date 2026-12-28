@@ -187,6 +187,7 @@ def map_strings(value: Any, fill: Callable[[str], str]) -> Any:
 
 
 _EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+_STATEMENT = re.compile(r"\{%[-+]?\s*(?:if|for|set|raw)\b")
 
 
 def render_variables(text: str, variables: Mapping[str, Any]) -> str:
@@ -220,10 +221,11 @@ def render_variables(text: str, variables: Mapping[str, Any]) -> str:
 
 def render_references(text: str, context: dict[str, Any]) -> str:
     """
-    Fill in the expressions that refer to something of Tasktree's.
+    Fill in the expressions that refer to something in the context.
 
-    Any other braces are left as written. They belong to the command that the
-    text is for, such as ``docker ps --format '{{.Names}}'``.
+    An expression that also needs something else is left as written, for
+    whatever can fill it in. So are braces that refer to nothing: they belong to
+    the command that the text is for, as in ``docker ps --format '{{.Names}}'``.
 
     Args:
     text: Template text
@@ -236,11 +238,17 @@ def render_references(text: str, context: dict[str, Any]) -> str:
     ValueError: If one of them cannot be filled in
     """
 
+    def needs(part: str) -> set[str]:
+        return {prefix for prefix, names in collect_template_refs(part).items() if names}
+
     def fill(match: re.Match) -> str:
         expression = match.group(0)
-        refers = any(collect_template_refs(expression).values())
-        return render(expression, context) if refers else expression
+        needed = needs(expression)
+        return render(expression, context) if needed and needed <= {*context} else expression
 
+    # What a statement does depends on the text around it
+    if _STATEMENT.search(text):
+        return render(text, context) if needs(text) <= {*context} else text
     return sub_expressions(_EXPRESSION, fill, text)
 
 

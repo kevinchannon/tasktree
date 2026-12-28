@@ -104,6 +104,40 @@ class TestVariablesUsedByVariables(FilledInCommandTestCase):
         self.assertEqual(self._command_run("lib.main"), "one-lib.main-end")
 
 
+class TestExpressionsInVariables(FilledInCommandTestCase):
+    def test_a_variables_text_is_filled_in_by_jinja(self):
+        for expected, text in (
+            ("ONE", "{{ var.a | upper }}"),
+            ("one-two", "{{ var.a ~ '-two' }}"),
+            ("yes", "{% if var.a == 'one' %}yes{% else %}no{% endif %}"),
+            ("{{ var.a }}", "{% raw %}{{ var.a }}{% endraw %}"),
+            ("{{.Names}} ONE", "{{.Names}} {{ var.a | upper }}"),
+            ("{% other %} one", "{% other %} {{ var.a }}"),
+            ("ONE-main", "{{ var.a | upper }}-{{ tt.task_name }}"),
+            ("onemain", "{{ var.a ~ tt.task_name }}"),
+        ):
+            for definition in (text, {"env": "TT_TEST_NOT_SET", "default": text}):
+                with self.subTest(definition=definition):
+                    self.assertEqual(
+                        self._filled_in({"a": "one", "last": definition}), expected
+                    )
+
+    def test_an_expression_uses_a_value_as_it_is(self):
+        (self.root / "file.txt").write_text("{{ env.tt_test_e }}")
+        self.assertEqual(
+            self._filled_in({
+                "file": {"read": "file.txt"}, "last": "{{ var.file | upper }}",
+            }),
+            "{{ ENV.TT_TEST_E }}",
+        )
+
+    def test_a_variable_that_is_not_defined_is_reported(self):
+        for text in ("{{ var.ghost }}", "{{ var.ghost | upper }}"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "'ghost' is not defined"):
+                    self._filled_in({"last": text})
+
+
 class TestEvalCommands(FilledInCommandTestCase):
     def test_a_command_is_filled_in_before_it_runs(self):
         (self.root / "file.txt").write_text("text")

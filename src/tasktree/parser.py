@@ -30,7 +30,7 @@ from tasktree.raw_merge import (
     prune_unreferenced_runners,
 )
 from tasktree.rendering import map_strings, render_references, render_variables
-from tasktree.task_config import build_eval_config
+from tasktree.task_config import build_eval_config, build_variable_config
 from tasktree.template_refs import TEMPLATE_PREFIXES, collect_template_refs
 from tasktree.template_spans import sub_expressions
 
@@ -1347,10 +1347,8 @@ def _check_does_not_use_itself(name: str, text: str) -> None:
 
 def _fill_in_variables(name: str, text: str, resolved: dict[str, str]) -> str:
     """Fill in the variables that a variable's own text uses."""
-    from tasktree.substitution import substitute_variables
-
     _check_does_not_use_itself(name, text)
-    return substitute_variables(text, resolved)
+    return render_references(text, build_variable_config(resolved))
 
 
 def _text_using_variables(raw_value: Any) -> str:

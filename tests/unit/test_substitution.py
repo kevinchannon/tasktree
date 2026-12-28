@@ -11,7 +11,6 @@ from tasktree.substitution import (
     substitute_arguments,
     substitute_dependency_outputs,
     substitute_self_references,
-    substitute_variables,
 )
 from tasktree.parser import Task
 
@@ -104,94 +103,6 @@ class TestPlaceholderPattern(unittest.TestCase):
             self.assertIsNotNone(match, f"Expected pattern to match: {text}")
             self.assertEqual(match.group(1), expected_prefix)
             self.assertEqual(match.group(2), expected_name)
-
-
-class TestSubstituteVariables(unittest.TestCase):
-    """
-    Test substitute_variables function.
-    """
-
-    def test_substitute_single_variable(self):
-        """
-        Test basic {{ var.x }} substitution.
-        """
-        result = substitute_variables("Hello {{ var.name }}!", {"name": "World"})
-        self.assertEqual(result, "Hello World!")
-
-    def test_substitute_multiple_variables(self):
-        """
-        Test multiple different variables in same string.
-        """
-        text = "{{ var.greeting }} {{ var.name }}!"
-        variables = {"greeting": "Hello", "name": "World"}
-        result = substitute_variables(text, variables)
-        self.assertEqual(result, "Hello World!")
-
-    def test_substitute_same_variable_multiple_times(self):
-        """
-        Test same variable appears multiple times.
-        """
-        text = "{{ var.name }} says hello to {{ var.name }}"
-        variables = {"name": "Alice"}
-        result = substitute_variables(text, variables)
-        self.assertEqual(result, "Alice says hello to Alice")
-
-    def test_substitute_no_placeholders(self):
-        """
-        Test string without placeholders returns unchanged.
-        """
-        text = "No placeholders here"
-        result = substitute_variables(text, {"foo": "bar"})
-        self.assertEqual(result, text)
-
-    def test_substitute_ignores_arg_prefix(self):
-        """
-        Test {{ arg.name }} is not substituted.
-        """
-        text = "{{ var.foo }} {{ arg.bar }}"
-        variables = {"foo": "FOO", "bar": "BAR"}
-        result = substitute_variables(text, variables)
-        self.assertEqual(result, "FOO {{ arg.bar }}")
-
-    def test_substitute_undefined_variable_raises(self):
-        """
-        Test error for undefined variable reference.
-        """
-        with self.assertRaises(ValueError) as cm:
-            substitute_variables("{{ var.missing }}", {})
-        self.assertIn("missing", str(cm.exception))
-        self.assertIn("not defined", str(cm.exception))
-
-    def test_substitute_with_whitespace_variations(self):
-        """
-        Test whitespace handling in placeholders.
-        """
-        variables = {"name": "World"}
-        test_cases = [
-            ("{{var.name}}", "World"),
-            ("{{ var.name }}", "World"),
-        ]
-        for text, expected in test_cases:
-            result = substitute_variables(text, variables)
-            self.assertEqual(result, expected)
-
-    def test_substitute_empty_string_value(self):
-        """
-        Test variable with empty string value.
-        """
-        result = substitute_variables("foo{{ var.x }}bar", {"x": ""})
-        self.assertEqual(result, "foobar")
-
-    def test_substitute_in_complex_text(self):
-        """
-        Test substitution in realistic command string.
-        """
-        text = 'echo "Deploying to {{ var.server }} on port {{ var.port }}"'
-        variables = {"server": "production.example.com", "port": "8080"}
-        result = substitute_variables(text, variables)
-        self.assertEqual(
-            result, 'echo "Deploying to production.example.com on port 8080"'
-        )
 
 
 class TestSubstituteArguments(unittest.TestCase):

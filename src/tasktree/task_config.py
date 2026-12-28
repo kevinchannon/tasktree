@@ -342,6 +342,15 @@ _BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
 }
 
 
+def build_variable_config(variables: Mapping[str, str]) -> dict[str, Any]:
+    """
+    Assemble the context for a variable's own text: the variables before it.
+
+    What it uses besides them is filled in by whatever uses the variable.
+    """
+    return {"var": _VarNamespace(variables)}
+
+
 _NO_TASK_YET = "variables are worked out before any task runs"
 
 
