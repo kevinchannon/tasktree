@@ -4926,7 +4926,8 @@ tasks:
 """)
 
             recipe = parse_recipe(recipe_path)
-            self.assertEqual(recipe.runners["my_runner"].context, "docker")
+            runner = recipe.runners["my_runner"].with_paths_filled_in(str)
+            self.assertEqual(runner.context, "docker")
 
 
 class TestRunnerHierarchy(unittest.TestCase):
@@ -5267,7 +5268,7 @@ tasks:
             runner = recipe.runners[recipe.tasks["build"].runner]
             self.assertIsInstance(runner, DockerRunner)
             self.assertEqual(runner.dockerfile, "Dockerfile")
-            self.assertEqual(runner.context, ".")
+            self.assertEqual(runner.with_paths_filled_in(str).context, ".")
 
     def test_inline_runner_with_interpreter_reference(self):
         """Test that an inline runner can reference a named interpreter."""

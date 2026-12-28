@@ -1396,10 +1396,8 @@ class Executor:
         if isinstance(env, DockerImageRunner):
             image_source = {"image": subst(env.image)}
         else:
-            image_source = {
-                "dockerfile": subst(env.dockerfile) if env.dockerfile else "",
-                "context": subst(env.context) if env.context else "",
-            }
+            filled = env.with_paths_filled_in(subst)
+            image_source = {"dockerfile": filled.dockerfile, "context": filled.context}
 
         # Create new environment with substituted values
         return replace(

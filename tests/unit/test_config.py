@@ -557,6 +557,21 @@ class TestConfigFieldValidation(unittest.TestCase):
                 parse_config_file(config_path)
             self.assertIn('runners.default.dockerfile', str(ctx.exception))
 
+    def test_the_default_context_is_the_project_root(self):
+        """
+        Unlike in a recipe, where it is the Dockerfile's folder: see issue #306.
+        """
+        with TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / ".tasktree-config.yml"
+            config_path.write_text(
+                "runners:\n"
+                "  default:\n"
+                "    type: containerised\n"
+                "    engine: docker\n"
+                "    dockerfile: docker/Dockerfile\n"
+            )
+            self.assertEqual(parse_config_file(config_path).context, ".")
+
     def test_context_must_be_string(self):
         """
         Test that parse_config_file raises ConfigError when 'context' is not a string.

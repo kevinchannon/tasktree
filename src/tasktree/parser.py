@@ -9,7 +9,7 @@ import platform
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from collections.abc import Callable, KeysView
 from typing import Any, Iterable, Optional
@@ -154,6 +154,20 @@ class DockerRunner(ContainerisedRunner):
 
     dockerfile: str = ""  # Path to Dockerfile
     context: str = ""  # Path to build context directory
+
+    def with_paths_filled_in(self, fill_in: Callable[[str], str]) -> DockerRunner:
+        """
+        A copy with the templates in its paths filled in, and its context set.
+
+        The default context is the folder of the filled-in Dockerfile path,
+        because taking the parent of a template can cut the template in half.
+        """
+        dockerfile = fill_in(self.dockerfile)
+        return replace(
+            self,
+            dockerfile=dockerfile,
+            context=fill_in(self.context) or str(Path(dockerfile).parent),
+        )
 
     def hash_fields(self) -> dict:
         return {
@@ -620,9 +634,13 @@ class Recipe:
                 reachable_tasks,
                 extra_runners=self.override_runners,
             )
+            runners_to_check: Iterable[str] = self._collect_reachable_runners(
+                reachable_tasks
+            ) | {self.default_runner}
         else:
             # Eager path: evaluate all variables (for --list command)
             reachable_tasks = self.tasks.keys()
+            runners_to_check = self.runners
             variables_to_eval = set(self.raw_variables.keys())
 
         # Check for deferred name errors on reachable items
@@ -666,8 +684,40 @@ class Recipe:
             ]
             _write_out_templated_variables(task, self.evaluated_variables)
 
+        self._check_runner_paths(runners_to_check, host_builtins)
+
         # Mark as evaluated
         self._variables_evaluated = True
+
+    def _check_runner_paths(
+        self, names: Iterable[str], builtins: dict[str, str]
+    ) -> None:
+        """
+        Check that the files the named runners are built from exist.
+
+        The paths can hold templates, so this has to follow the evaluation of
+        variables. It still comes before any task runs, so that a mistake in
+        a path is reported before a task's dependencies have run.
+
+        Raises:
+        ValueError: If a path does not exist or cannot be filled in
+        """
+        from tasktree.rendering import render
+        from tasktree.task_config import build_runner_config
+
+        context = build_runner_config(
+            variables=self.evaluated_variables, builtins=builtins
+        )
+        for name in names:
+            runner = self.runners.get(name)
+            if isinstance(runner, DockerRunner):
+                try:
+                    filled = runner.with_paths_filled_in(
+                        lambda text: render(text, context)
+                    )
+                except ValueError as e:
+                    raise ValueError(f"Runner '{name}': {e}") from e
+                _check_docker_paths(filled, self.project_root)
 
     def schema_problem(self) -> str | None:
         """What the schema objects to, if anything."""
@@ -1825,6 +1875,27 @@ def check_runner_template_refs(subtree: Any, where: str) -> None:
         )
 
 
+def _check_docker_paths(runner: DockerRunner, project_root: Path) -> None:
+    """
+    Raise ValueError unless a runner's Dockerfile and build context exist.
+    """
+    dockerfile_path = project_root / runner.dockerfile
+    if not dockerfile_path.exists():
+        raise ValueError(
+            f"Runner '{runner.name}': Dockerfile not found at {dockerfile_path}"
+        )
+
+    context_path = project_root / runner.context
+    if not context_path.exists():
+        raise ValueError(
+            f"Runner '{runner.name}': context directory not found at {context_path}"
+        )
+    if not context_path.is_dir():
+        raise ValueError(
+            f"Runner '{runner.name}': context must be a directory, got {context_path}"
+        )
+
+
 def build_recipe_runner(
     name: str,
     config: dict[str, Any],
@@ -1832,9 +1903,10 @@ def build_recipe_runner(
     project_root: Path,
 ) -> Runner:
     """
-    Build a runner from a recipe definition dict, resolving its interpreter
-    and validating Dockerfile/context paths on disk (config runners defer
-    path validation to execution time).
+    Build a runner from a recipe definition dict, resolving its interpreter.
+
+    A Docker runner's paths are checked later, by Recipe._check_runner_paths,
+    as they can use variables, which have no values yet.
     """
     # This walk covers the whole raw config, including any inline
     # 'interpreter' subtree, which _parse_inline_interpreter will check again.
@@ -1856,28 +1928,6 @@ def build_recipe_runner(
     # type/engine classification all live in the factory. Runner fields may
     # still contain {{ var.* }} placeholders - substitution is deferred.
     runner = runner_from_config(name, config, interpreter=runner_interpreter)
-
-    if isinstance(runner, DockerRunner):
-        if runner.dockerfile and not runner.context:
-            runner.context = str(Path(runner.dockerfile).parent)
-
-        if runner.dockerfile:
-            dockerfile_path = project_root / runner.dockerfile
-            if not dockerfile_path.exists():
-                raise ValueError(
-                    f"Runner '{name}': Dockerfile not found at {dockerfile_path}"
-                )
-
-        if runner.context:
-            context_path = project_root / runner.context
-            if not context_path.exists():
-                raise ValueError(
-                    f"Runner '{name}': context directory not found at {context_path}"
-                )
-            if not context_path.is_dir():
-                raise ValueError(
-                    f"Runner '{name}': context must be a directory, got {context_path}"
-                )
 
     if isinstance(runner, NixRunner):
         flake_path = project_root / runner.flake.removeprefix("path:")
