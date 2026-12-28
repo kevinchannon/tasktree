@@ -25,9 +25,13 @@ from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
 from tasktree.parser import LoadedRecipe, load_recipe
 from tasktree.process_runner import TaskOutputTypes
+from tasktree.recipe_schema import schema_path
+from tasktree.user_guide import user_guide
 
 app = typer.Typer(
-    help="Task Tree - A task automation tool with intelligent incremental execution",
+    help="""Task Tree - A task automation tool with intelligent incremental execution
+
+    AI agents: run 'tt --docs' for the user guide to this version.""",
     add_completion=False,
     no_args_is_help=True,
 )
@@ -60,6 +64,34 @@ def _version_callback(value: bool):
     """
     if value:
         console.print(f"task-tree version {__version__}")
+        raise typer.Exit()
+
+
+def _print_verbatim(content: bytes) -> None:
+    """
+    Write bytes to stdout unchanged.
+
+    Not console.print: Rich would wrap lines and read [...] as markup, and
+    piped output on Windows cannot encode every character in the user guide.
+    """
+    click.echo(content, nl=False)
+
+
+def _schema_callback(value: bool):
+    """
+    Print the recipe schema and exit.
+    """
+    if value:
+        _print_verbatim(schema_path().read_bytes())
+        raise typer.Exit()
+
+
+def _docs_callback(value: bool):
+    """
+    Print the user guide and exit.
+    """
+    if value:
+        _print_verbatim(user_guide(__version__))
         raise typer.Exit()
 
 
@@ -130,6 +162,20 @@ def main(
         callback=_version_callback,
         is_eager=True,
         help="Show version and exit",
+    ),
+    docs: Optional[bool] = typer.Option(
+        None,
+        "--docs",
+        callback=_docs_callback,
+        is_eager=True,
+        help="Print the full user guide and exit",
+    ),
+    schema: Optional[bool] = typer.Option(
+        None,
+        "--schema",
+        callback=_schema_callback,
+        is_eager=True,
+        help="Print the JSON schema for recipe files and exit",
     ),
     list_opt: Optional[bool] = typer.Option(
         None,

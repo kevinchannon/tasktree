@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 REPO_ROOT = Path(__file__).parents[2]
 PACKAGED_SCHEMA = "tasktree/schema/tasktree-schema.json"
+PACKAGED_README = "tasktree/README.md"
 
 
 @unittest.skipIf(shutil.which("uv") is None, "wheel build needs the uv CLI")
@@ -56,6 +57,12 @@ class TestWheelContents(unittest.TestCase):
         packaged_candidate = schema_candidates()[0]
         relative = packaged_candidate.relative_to(packaged_candidate.parents[2])
         self.assertEqual(relative.as_posix(), PACKAGED_SCHEMA)
+
+    def test_wheel_carries_the_user_readme(self):
+        """An installed tasktree prints it for --docs."""
+        authored = (REPO_ROOT / "src" / "tasktree" / "README.md").read_bytes()
+        with zipfile.ZipFile(self.wheel) as wheel:
+            self.assertEqual(wheel.read(PACKAGED_README), authored)
 
 
 @unittest.skipIf(shutil.which("uv") is None, "sdist build needs the uv CLI")

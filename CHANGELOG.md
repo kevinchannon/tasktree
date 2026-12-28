@@ -5,6 +5,12 @@ says what changes for someone using `tt`.
 
 ## Unreleased
 
+### Built-in documentation
+
+- **`tt --docs` prints the user guide** for the installed version, with a short
+  note for AI agents at each end.
+- **`tt --schema` prints the JSON schema** for recipe files.
+
 ### Running an existing image
 
 - **A containerised runner can name an `image`** instead of a `dockerfile`. It
