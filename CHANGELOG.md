@@ -62,6 +62,11 @@ says what changes for someone using `tt`.
 - **`--list`, `--show` and `--tree` no longer fail when a Dockerfile or a flake
   is missing.** They only print, so they do not need it.
 
+### Variables
+
+- **A variable defined with `eval:` can use other variables** in its command. If
+  the task did not use them itself, they were reported as not defined.
+
 ### Mistakes in recipes
 
 - **A dependency on a task that does not exist is reported in one line**, with

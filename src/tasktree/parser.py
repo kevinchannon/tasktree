@@ -1440,6 +1440,32 @@ def _resolve_variable_value(
         resolution_stack.pop()
 
 
+def _text_using_variables(raw_value: Any) -> str:
+    """
+    The text of a variable's definition that may refer to other variables.
+
+    Empty for a definition that has none, or is not valid: evaluating it
+    reports what is wrong.
+    """
+    if isinstance(raw_value, dict):
+        if "read" in raw_value:
+            return _file_text_if_readable(raw_value["read"])
+        raw_value = raw_value.get("eval", raw_value.get("default"))
+    return raw_value if isinstance(raw_value, str) else ""
+
+
+def _file_text_if_readable(filepath: Any) -> str:
+    """
+    A file's text, or nothing if it cannot be read, which evaluation reports.
+    """
+    if not isinstance(filepath, str):
+        return ""
+    try:
+        return Path(filepath).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 def _expand_variable_dependencies(
     variable_names: set[str], raw_variables: dict[str, Any]
 ) -> set[str]:
@@ -1469,63 +1495,10 @@ def _expand_variable_dependencies(
     to_process = list(variable_names)
 
     while to_process:
-        var_name = to_process.pop(0)
-
-        if var_name not in raw_variables:
-            continue
-
-        raw_value = raw_variables[var_name]
-
-        # Extract referenced variables from the raw value
-        # Handle string values with {{ var.* }} patterns
-        if isinstance(raw_value, str):
-            for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(raw_value):
-                referenced_var = match.group(1)
-                if referenced_var not in expanded:
-                    expanded.add(referenced_var)
-                    to_process.append(referenced_var)
-        # Handle { read: filepath } variables - check file contents for variable references
-        elif isinstance(raw_value, dict) and "read" in raw_value:
-            filepath = raw_value["read"]
-            # For dependency expansion, we speculatively read files to find variable references
-            # This is acceptable because file reads are relatively cheap compared to eval commands
-            try:
-                # Try to read the file (may not exist yet, which is fine for dependency tracking)
-                # Skip if filepath is None or empty (validation error will be caught during evaluation)
-                if filepath and isinstance(filepath, str):
-                    from pathlib import Path
-
-                    if Path(filepath).exists():
-                        # Explicit UTF-8, as the read: evaluation itself uses:
-                        # a locale default would fail here on a file that
-                        # reads fine there.
-                        file_content = Path(filepath).read_text(
-                            encoding="utf-8"
-                        )
-                        # Extract variable references from file content
-                        for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(file_content):
-                            referenced_var = match.group(1)
-                            if referenced_var not in expanded:
-                                expanded.add(referenced_var)
-                                to_process.append(referenced_var)
-            except (IOError, OSError, TypeError):
-                # If file can't be read during expansion, that's okay
-                # The error will be caught during actual evaluation
-                pass
-        # Handle { env: VAR, default: ... } variables - check default value for variable references
-        elif (
-            isinstance(raw_value, dict)
-            and "env" in raw_value
-            and "default" in raw_value
-        ):
-            default_value = raw_value["default"]
-            # Check if default value contains variable references
-            if isinstance(default_value, str):
-                for match in VAR_REFERENCE_EXTRACT_PATTERN.finditer(default_value):
-                    referenced_var = match.group(1)
-                    if referenced_var not in expanded:
-                        expanded.add(referenced_var)
-                        to_process.append(referenced_var)
+        text = _text_using_variables(raw_variables.get(to_process.pop()))
+        found = set(VAR_REFERENCE_EXTRACT_PATTERN.findall(text)) - expanded
+        expanded |= found
+        to_process.extend(found)
 
     return expanded
 
