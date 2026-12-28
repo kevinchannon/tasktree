@@ -79,6 +79,14 @@ class TestVariablesInRunnerFields(unittest.TestCase):
                 value = self._value_seen_by(task, interpreters=interpreters, **recipe)
                 self.assertEqual(value, "HELLO")
 
+    def test_a_variable_that_only_an_interpreter_uses_is_evaluated(self):
+        value = self._value_seen_by(
+            {"interpreter": "py"},
+            variables={"greeting": {"eval": "echo hello"}},
+            interpreters={"py": self._interpreter("{{ var.greeting }}")},
+        )
+        self.assertEqual(value, "hello")
+
     def test_the_default_interpreter_can_use_variables(self):
         interpreters = {"default": "py", "py": self._interpreter("{{ var.greeting }}")}
         self.assertEqual(self._value_seen_by({}, interpreters=interpreters), "hello")

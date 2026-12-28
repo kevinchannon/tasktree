@@ -642,10 +642,10 @@ class Recipe:
         # Variables reach a task's command, working directory and patterns, and
         # the fields of its runner and interpreter, through the renderer, at
         # the point each is used: the patterns when they are matched against
-        # the filesystem, and the rest when the task runs. Only the fields that cannot wait
-        # for a point of use are rendered here -- a description is printed
-        # by --list with nothing running, and an argument's value is settled
-        # before the task starts.
+        # the filesystem, and the rest when the task runs. Only the fields that
+        # cannot wait for a point of use are rendered here -- a description is
+        # printed by --list with nothing running, and an argument's value is
+        # settled before the task starts.
         host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
 
         for task_name, task in self.tasks.items():

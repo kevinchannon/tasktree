@@ -1861,8 +1861,8 @@ class Executor:
         Render a runner or interpreter field against the runner context.
 
         Only ``var.*``, ``env.*`` and ``tt.*`` are available (see
-        ``build_runner_config``); per-task namespaces fail the render because runners are shared across
-        tasks.
+        ``build_runner_config``); per-task namespaces fail the render because
+        runners are shared across tasks.
 
         Args:
         text: Field text containing {{ ... }} placeholders
