@@ -25,6 +25,7 @@ from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
 from tasktree.parser import LoadedRecipe, load_recipe
 from tasktree.process_runner import TaskOutputTypes
+from tasktree.recipe_schema import schema_path
 
 app = typer.Typer(
     help="Task Tree - A task automation tool with intelligent incremental execution",
@@ -60,6 +61,16 @@ def _version_callback(value: bool):
     """
     if value:
         console.print(f"task-tree version {__version__}")
+        raise typer.Exit()
+
+
+def _schema_callback(value: bool):
+    """
+    Print the recipe schema and exit.
+    """
+    if value:
+        # Not console.print: Rich would wrap lines and read [...] as markup
+        click.echo(schema_path().read_bytes(), nl=False)
         raise typer.Exit()
 
 
@@ -130,6 +141,13 @@ def main(
         callback=_version_callback,
         is_eager=True,
         help="Show version and exit",
+    ),
+    schema: Optional[bool] = typer.Option(
+        None,
+        "--schema",
+        callback=_schema_callback,
+        is_eager=True,
+        help="Print the JSON schema for recipe files and exit",
     ),
     list_opt: Optional[bool] = typer.Option(
         None,
