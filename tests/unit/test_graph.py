@@ -764,6 +764,22 @@ class TestResolveDependencyInvocation(unittest.TestCase):
                 ):
                     self._resolve([f"{{{{ tt.{name} }}}}"])
 
+    def test_default_does_not_hide_a_name_that_cannot_be_used(self):
+        for name in ("tt.timestamp", "self.inputs.x", "dep.build.outputs.x"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "cannot be used here"):
+                    self._resolve([f"{{{{ {name} | default('y') }}}}"])
+
+    def test_jinja_decides_whether_a_name_matters(self):
+        for text, expected in (
+            ("{{ arg.typo | default('y') }}", "y"),
+            ("{{ tt.typo | default('y') }}", "y"),
+            ("{{ env.TT_TEST_UNSET | default('y') }}", "y"),
+            ("{% if false %}{{ arg.typo }}{{ self.inputs.x }}{% endif %}n", "n"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self._resolve([text]), {"mode": expected})
+
     def test_a_missing_built_in_variable_is_reported_with_those_that_exist(self):
         with self.assertRaisesRegex(
             ValueError, r"'typo' is not defined. Available: .*project_root"

@@ -12,8 +12,10 @@ tested independently of resolution and rendering.
 """
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+
+from jinja2 import StrictUndefined
 
 
 class _OutputsNamespace(dict):
@@ -90,12 +92,12 @@ class _EnvNamespace(dict):
     """
     The ``env`` namespace.
 
-    Raises an actionable error when a template references an environment variable
-    that is not set, matching the wording users rely on.
+    Those that are set are not listed for one that is not, as there are many
+    and their names can be private.
     """
 
     def __missing__(self, key: str) -> Any:
-        raise ValueError(f"Environment variable '{key}' is not set")
+        return StrictUndefined(hint=f"Environment variable '{key}' is not set")
 
 
 class _FieldNamespace:
@@ -189,6 +191,18 @@ def _as_value(value: Any) -> Any:
     return str(value)
 
 
+def _missing(kind: str, name: str, available: Iterable[str]) -> StrictUndefined:
+    """
+    Stand in for a name that a namespace does not hold.
+
+    Returned rather than raised, so that Jinja decides whether it matters: a
+    template may allow for it with ``default`` or ``is defined``. The message
+    is only seen if it does not.
+    """
+    names = ", ".join(sorted(available)) or "(none)"
+    return StrictUndefined(hint=f"{kind} '{name}' is not defined. Available: {names}")
+
+
 class _ArgNamespace(dict):
     """
     The ``arg`` namespace.
@@ -197,7 +211,9 @@ class _ArgNamespace(dict):
     plain dict for regular arguments -- but raises an actionable error when
     a template references an *exported* argument. Exported arguments are
     only available to commands as ``$NAME`` environment variables, never via
-    ``{{ arg.name }}`` substitution.
+    ``{{ arg.name }}`` substitution. That is raised, rather than left
+    undefined, so that a ``default`` cannot quietly replace a value the user
+    passed in.
     """
 
     def __init__(self, values: Mapping[str, Any], exported_names: set[str]):
@@ -212,7 +228,34 @@ class _ArgNamespace(dict):
                 f"Exported arguments are available to commands as environment "
                 f"variables: ${key}"
             )
-        raise KeyError(key)
+        return _missing("Argument", key, self)
+
+
+class _BuiltinNamespace(dict):
+    """
+    The ``tt`` namespace.
+
+    Which names it holds depends on the platform as well as on the field:
+    there is no ``tt.uid`` on Windows.
+
+    One that exists, but not for this field, can be given with the reason.
+    Using it is raised, as for an exported argument.
+    """
+
+    def __init__(
+        self,
+        values: Mapping[str, str],
+        unavailable: Mapping[str, str] | None = None,
+    ):
+        super().__init__(values)
+        self._unavailable = dict(unavailable or {})
+
+    def __missing__(self, key: str) -> Any:
+        if key in self._unavailable:
+            raise ValueError(
+                f"{{{{ tt.{key} }}}} cannot be used here: {self._unavailable[key]}."
+            )
+        return _missing("Built-in variable", key, self)
 
 
 def build_runner_config(
@@ -240,8 +283,38 @@ def build_runner_config(
     """
     return {
         "env": _EnvNamespace(env if env is not None else os.environ),
-        "tt": dict(builtins or {}),
+        "tt": _BuiltinNamespace(builtins or {}),
     }
+
+
+class _UnavailableNamespace:
+    """
+    A namespace that exists, but not for the field being rendered.
+
+    Its use is raised, rather than left undefined, so that it is explained.
+    """
+
+    def __init__(self, prefix: str, reason: str, instead: Sequence[str]):
+        self._prefix = prefix
+        self._reason = reason
+        self._instead = " or ".join(f"{{{{ {name}.* }}}}" for name in instead)
+
+    def __getitem__(self, key: Any) -> Any:
+        raise ValueError(
+            f"{{{{ {self._prefix}.* }}}} cannot be used here: {self._reason}.\n"
+            f"Use {self._instead} instead."
+        )
+
+
+_TIME_VARIES = (
+    "dependencies are worked out several times in a run, "
+    "and each could get a different time"
+)
+_BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
+    "working_dir": "it is not known until the task runs",
+    "timestamp": _TIME_VARIES,
+    "timestamp_unix": _TIME_VARIES,
+}
 
 
 def build_dependency_arg_config(
@@ -256,7 +329,7 @@ def build_dependency_arg_config(
     Assemble the context for the arguments a task passes to its dependencies.
 
     These are filled in while working out which tasks to run, so only what is
-    known by then is here.
+    known by then can be used. The rest is here to say why it cannot.
 
     Args:
     variables: Evaluated recipe variables (the ``var`` namespace)
@@ -267,15 +340,25 @@ def build_dependency_arg_config(
     of ``os.environ``
 
     Returns:
-    A context dict with ``var``, ``arg``, ``env`` and ``tt`` keys suitable for
-    passing to ``rendering.render``.
+    A context dict with a key for each namespace, suitable for passing to
+    ``rendering.render``.
     """
     regular_args = {k: v for k, v in args.items() if k not in exported_args}
-    return {
+    usable = {
         "var": _VarNamespace(variables),
         "arg": _ArgNamespace(regular_args, exported_args),
         "env": _EnvNamespace(env if env is not None else os.environ),
-        "tt": dict(builtins),
+        "tt": _BuiltinNamespace(builtins, _BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS),
+    }
+    return usable | {
+        "self": _UnavailableNamespace(
+            "self", "a task's own inputs and outputs are filled in later", [*usable]
+        ),
+        "dep": _UnavailableNamespace(
+            "dep",
+            "the outputs of dependencies are not known until the dependencies are",
+            [*usable],
+        ),
     }
 
 
@@ -338,7 +421,7 @@ def build_task_config(
         "var": _VarNamespace(variables or {}),
         "arg": _ArgNamespace(args or {}, exported_args or set()),
         "env": env_snapshot,
-        "tt": dict(builtins or {}),
+        "tt": _BuiltinNamespace(builtins or {}),
         "dep": dep_namespace,
         "self": self_namespace,
     }

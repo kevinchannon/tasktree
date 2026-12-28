@@ -105,8 +105,8 @@ class TestDependencyArgRendering(unittest.TestCase):
 
     def test_what_cannot_be_filled_in_is_a_recipe_error(self):
         for template, said in (
-            ("{{ self.inputs.x }}", "{{ self.inputs.x }} cannot be used here"),
-            ("{{ dep.dep.outputs.x }}", "{{ dep.dep.outputs.x }} cannot be used here"),
+            ("{{ self.inputs.x }}", "{{ self.* }} cannot be used here"),
+            ("{{ dep.dep.outputs.x }}", "{{ dep.* }} cannot be used here"),
             ("{{ tt.timestamp }}", "{{ tt.timestamp }} cannot be used here"),
             ("{{ arg.typo }}", "Argument 'typo' is not defined"),
             ("{{ arg.shell_only }}", "Argument 'shell_only' is exported"),
