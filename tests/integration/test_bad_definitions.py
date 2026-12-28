@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import yaml
 
 from tasktree.config import ConfigError, parse_config_file
-from tasktree.graph import resolve_execution_order
+from tasktree.graph import TaskNotFoundError, resolve_execution_order
 from tasktree.parser import parse_recipe
 
 DOCKER = {"type": "containerised", "engine": "docker", "dockerfile": "Dockerfile"}
@@ -207,13 +207,13 @@ class TestBadDependencyArguments(BadDefinitionTestCase):
 
     def test_bad_dependency_arguments(self):
         cases = {
-            "no task name": ({"": ["1"]}, "not found"),
-            "no arguments listed": ({"x": []}, "Empty argument list"),
+            "no task name": ({"": ["1"]}, TaskNotFoundError, "depends on ''"),
+            "no arguments listed": ({"x": []}, ValueError, "Empty argument list"),
         }
-        for name, (spec, named) in cases.items():
+        for name, (spec, error, named) in cases.items():
             with self.subTest(name):
                 recipe = parse_recipe(self.write("tasktree.yaml", dependency(spec)))
-                with self.assertRaisesRegex(ValueError, named):
+                with self.assertRaisesRegex(error, named):
                     resolve_execution_order(recipe, "main")
 
 

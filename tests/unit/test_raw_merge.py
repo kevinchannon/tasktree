@@ -158,7 +158,7 @@ class TestImportErrors(RawMergeTestCase):
         with self.assertRaises(CircularImportError) as cm:
             merge_recipe(recipe)
         self.assertEqual(
-            str(cm.exception), "Circular import detected: tt.yaml → tt.yaml"
+            str(cm.exception), "Circular import detected: tt.yaml -> tt.yaml"
         )
 
     def test_a_cycle_spelled_with_dots_is_still_a_cycle(self):
@@ -216,7 +216,7 @@ class TestImportErrors(RawMergeTestCase):
             merge_recipe(recipe)
         self.assertEqual(
             str(cm.exception),
-            "Circular import detected: tt.yaml → other.yaml → tt.yaml",
+            "Circular import detected: tt.yaml -> other.yaml -> tt.yaml",
         )
 
     def test_diamond_import_is_not_circular(self):
@@ -1258,6 +1258,40 @@ class TestLocalTaskNameValidation(RawMergeTestCase):
         with self.assertRaises(ValueError) as cm:
             merge_recipe(recipe)
         self.assertEqual(str(cm.exception), "Task name must not be empty")
+
+
+class TestTasksSectionType(RawMergeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.importer = self.write(
+            "tasktree.yaml",
+            "imports: [{file: lib.yaml, as: lib}]\ntasks: {main: {cmd: echo}}\n",
+        )
+
+    def test_a_section_that_is_not_a_mapping_is_rejected_with_its_file(self):
+        for tasks, type_name in (
+            ("[main]", "list"),
+            ("[]", "list"),
+            ("main", "str"),
+            ("''", "str"),
+            ("5", "int"),
+            ("0", "int"),
+            ("false", "bool"),
+        ):
+            library = self.write("lib.yaml", f"tasks: {tasks}\n")
+            for recipe in (library, self.importer):
+                with self.subTest(tasks=tasks, recipe=recipe.name):
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        f"lib.yaml: tasks must be a mapping, not {type_name}$",
+                    ):
+                        merge_recipe(recipe)
+
+    def test_an_empty_section_has_no_tasks(self):
+        for tasks in ("", "{}"):
+            with self.subTest(tasks=tasks):
+                self.write("lib.yaml", f"tasks: {tasks}\n")
+                self.assertEqual(list(merge_recipe(self.importer)["tasks"]), ["main"])
 
 
 class TestTaskProvenance(RawMergeTestCase):

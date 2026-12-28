@@ -1045,7 +1045,7 @@ class Executor:
             # Extract task names from tuples for display
             task_names_in_cycle = [entry[1] for entry in chain_list[cycle_start_idx:]]
             cycle_path = task_names_in_cycle + [task_fqn]
-            cycle_str = " → ".join(cycle_path)
+            cycle_str = " -> ".join(cycle_path)
 
             raise ExecutionError(
                 f"Recursion detected in task invocation chain:\n"

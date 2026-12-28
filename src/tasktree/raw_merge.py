@@ -125,7 +125,7 @@ def _merge_file(
     # written, which is how the author will recognise it.
     resolved = file_path.resolve()
     if any(entry.resolve() == resolved for entry in import_stack):
-        chain = " → ".join(str(f.name) for f in import_stack + [file_path])
+        chain = " -> ".join(str(f.name) for f in import_stack + [file_path])
         raise CircularImportError(f"Circular import detected: {chain}")
 
     data = _load_yaml(file_path)
@@ -209,15 +209,14 @@ def _merge_file(
 
     _validate_top_level_keys(data, file_path)
 
-    local_tasks = data.get("tasks") or {}
-    if isinstance(local_tasks, dict):
-        # Unlike runner/variable/interpreter names (deferred until the item
-        # proves reachable), an invalid task name raises immediately -
-        # parity with the old object path.
-        for name in local_tasks:
-            error = local_name_error(name, "Task")
-            if error:
-                raise ValueError(error)
+    local_tasks = _local_tasks(data, file_path)
+    # Unlike runner/variable/interpreter names (deferred until the item
+    # proves reachable), an invalid task name raises immediately -
+    # parity with the old object path.
+    for name in local_tasks:
+        error = local_name_error(name, "Task")
+        if error:
+            raise ValueError(error)
     if namespace:
         local_tasks = rewrite_var_refs(local_tasks, namespace)
         for task in local_tasks.values():
@@ -487,6 +486,26 @@ def _take_description(data: dict[str, Any], file_path: Path) -> str:
             f"{type(description).__name__}"
         )
     return description
+
+
+def _local_tasks(data: dict[str, Any], file_path: Path) -> dict[str, Any]:
+    """
+    One file's own 'tasks' section, empty if it has none.
+
+    The schema would also reject one of the wrong type, but it checks the
+    merged tree, which no longer knows which file the section came from.
+
+    Raises:
+    ValueError: If the section is not a mapping
+    """
+    tasks = data.get("tasks")
+    if tasks is None:
+        return {}
+    if not isinstance(tasks, dict):
+        raise ValueError(
+            f"{file_path}: tasks must be a mapping, not {type(tasks).__name__}"
+        )
+    return tasks
 
 
 def _validate_top_level_keys(data: dict[str, Any], file_path: Path) -> None:
