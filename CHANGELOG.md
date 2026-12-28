@@ -59,6 +59,9 @@ says what changes for someone using `tt`.
 - **Templates now work in a runner's `dockerfile`, `context`, `flake` and
   `devshell`.** A path with a template in it was never found. Mistakes in these
   fields are still reported before any task runs.
+- **Templates now work in a `str` argument's `choices`**, and in the `default` beside
+  them. The default was compared with the choices before either was filled in,
+  so the recipe was rejected.
 - **`--list`, `--show` and `--tree` no longer fail when a Dockerfile or a flake
   is missing.** They only print, so they do not need it.
 

@@ -64,7 +64,7 @@ def list_tasks(
 
     for task_name in task_names:
         task = recipe.get_task(task_name)
-        args_formatted = _format_task_arguments(task.args)
+        args_formatted = _task_arguments_or_exit(logger, task_name, task.args)
         table.add_row(task_name, args_formatted, marked(str(task.desc or "")))
 
     logger.info(table)
@@ -99,6 +99,22 @@ def _parent(dotted_name: str) -> str:
     The import label a task or nested label belongs to; local names have no dots.
     """
     return dotted_name.rpartition(".")[0]
+
+
+def _task_arguments_or_exit(
+    logger: Logger, task_name: str, arg_specs: list[str | dict]
+) -> str:
+    """
+    The formatted arguments. Filling in a template can leave a specification
+    that is not valid, such as a default that is not one of the choices.
+    """
+    try:
+        return _format_task_arguments(arg_specs)
+    except ValueError as e:
+        logger.error(
+            f"[red]Error in the arguments of task '{task_name}': {escape(str(e))}[/red]"
+        )
+        raise typer.Exit(1)
 
 
 def _format_task_arguments(arg_specs: list[str | dict]) -> str:

@@ -205,9 +205,6 @@ that reports itself when addressed:**
 - Imported `interpreter: {use: name}` references are not namespaced, so an
   imported file cannot use the interpreters it defines. Verified identical
   on `main`. Gates: `TestImportedInterpreterUseReferences`.
-- A template in an argument's `choices` is rejected before variables are
-  evaluated, because `_parse_arg_dict` validates default-against-choices at
-  recipe-parse time. Gate: `test_a_filter_in_a_choice_is_rendered`.
 - `config.py` validates its runner's shape but does not apply the
   `var`/`env`/host-`tt` template restriction recipes get, so the two entry
   points can still disagree about which templates a runner may use. No gate.

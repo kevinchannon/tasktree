@@ -36,6 +36,7 @@ from tasktree.template_refs import (
     collect_template_refs,
     expand_variable_refs,
 )
+from tasktree.template_spans import holds_a_template
 
 
 
@@ -2904,8 +2905,13 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
             # After validation, convert to string for storage
             default_str = str(default)
         else:
-            # For string type, validate default is in choices
-            if choices is not None and default not in choices:
+            # Specs are parsed again once their templates are filled in, so a
+            # comparison that cannot be made yet is made then
+            if (
+                choices is not None
+                and not any(holds_a_template(str(v)) for v in [default, *choices])
+                and default not in choices
+            ):
                 raise ValueError(
                     f"Default value for argument '{arg_name}' ({default}) is not in the choices list.\n"
                     f"Valid choices: {choices}"
