@@ -172,12 +172,14 @@ def _check_dependency_value(task_name: str, spec: ArgSpec, value: Any) -> None:
     Check one value against the argument's choices, or its min and max.
 
     A value can be of another type than the argument, such as a number written
-    without quotes for a str argument, so it is compared as the argument's type.
+    without quotes for a str argument. It is converted from text, as it would be
+    on the command line, because converting 1.5 itself to an int gives 1.
     """
     if spec.choices is None and spec.min_val is None and spec.max_val is None:
         return
 
-    typed = dependency_value(task_name, spec, value)
+    # This refuses a value outside min and max
+    typed = dependency_value(task_name, spec, str(value))
     if spec.choices is not None and typed not in spec.choices:
         raise InvalidDependencyValue(
             task_name,

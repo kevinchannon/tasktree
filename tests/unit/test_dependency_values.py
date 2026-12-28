@@ -113,6 +113,16 @@ class TestMinAndMax(unittest.TestCase):
 
 
 class TestTypes(unittest.TestCase):
+    def test_a_fraction_is_not_rounded_to_fit_a_whole_number(self):
+        for value, arg in (
+            (1.5, {"choices": [1, 2]}),
+            (10.5, {"type": "int", "min": 1, "max": 10}),
+        ):
+            with self.subTest(value=value, arg=arg):
+                with self.assertRaises(ValueError) as cm:
+                    args_given({"build": [value]}, arg)
+                self.assertIn(f"'{value}' is not a valid integer", str(cm.exception))
+
     def test_text_that_is_not_of_the_type_names_the_argument(self):
         with self.assertRaises(ValueError) as cm:
             args_given({"build": ["abc"]}, {"type": "int"})
