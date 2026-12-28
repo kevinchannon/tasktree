@@ -16,6 +16,8 @@ Task Tree (tt) is a task automation tool that combines simple command execution 
 - **Docker support**: Full Docker integration with volume mounts, port mappings, build arguments, and user mapping
 - **Named inputs/outputs**: Reference specific inputs and outputs by name for better clarity and DRY principles
 
+Task Tree is a command-line tool. It is not designed to be used as a Python library, and that use is not supported. Judge compatibility by what someone running `tt` sees: its commands, recipes, config files and saved state. Internal functions and exception types can change freely, and such changes do not belong in the changelog.
+
 ## IMPORTANT! Development philosophies
 
 ### Small, incremental changes
