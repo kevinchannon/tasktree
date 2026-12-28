@@ -44,7 +44,9 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
         (self.root / "docker" / "files").mkdir(parents=True)
         (self.root / "docker" / "Dockerfile").write_text("FROM alpine\n")
 
-    def _paths_built_from(self, **paths) -> tuple[Path, Path]:
+    def _paths_built_from(
+        self, args: tuple = ("main",), recipe: dict | None = None, **paths
+    ) -> tuple[Path, Path]:
         """The Dockerfile and context that a run would build an image from."""
         built = []
 
@@ -54,7 +56,7 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
             raise ValueError("stop before using Docker")
 
         with patch.object(DockerManager, "ensure_image_built", record):
-            result = self._invoke("main", runner={**DOCKER, **paths})
+            result = self._invoke(*args, runner={**DOCKER, **paths}, **(recipe or {}))
         self.assertTrue(built, result.output)
         return built[0]
 
@@ -77,12 +79,52 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
                     self._paths_built_from(**paths), (docker / "Dockerfile", context)
                 )
 
+    def test_the_paths_are_filled_in_however_a_runner_is_chosen(self):
+        dockerfile = "{{ var.dir }}/Dockerfile"
+        runner = {**DOCKER, "dockerfile": dockerfile}
+        imported = {
+            "variables": {"dir": "docker"},
+            "runners": {"box": runner},
+            "tasks": {"main": {"cmd": "echo", "runner": "box", "pin_runner": True}},
+        }
+        (self.root / "lib.yaml").write_text(yaml.safe_dump(imported))
+        for chosen_by, args, recipe in (
+            ("inline", ["main"], {"tasks": {"main": {"cmd": "echo", "runner": runner}}}),
+            (
+                "command line",
+                ["--runner", "box", "main"],
+                {"tasks": {"main": {"cmd": "echo"}}},
+            ),
+            (
+                "import",
+                ["lib.main"],
+                {
+                    "variables": {"dir": "not-this-one"},
+                    "imports": [{"file": "lib.yaml", "as": "lib"}],
+                    "tasks": {"other": {"cmd": "echo"}},
+                },
+            ),
+        ):
+            with self.subTest(chosen_by=chosen_by):
+                docker = self.root / "docker"
+                self.assertEqual(
+                    self._paths_built_from(args, recipe, dockerfile=dockerfile),
+                    (docker / "Dockerfile", docker),
+                )
+
     def test_a_path_that_does_not_exist_is_reported_before_anything_runs(self):
         for paths, message in (
             ({"dockerfile": "{{ var.dir }}/Nope"}, "Dockerfile not found at"),
             (
                 {"dockerfile": "docker/Dockerfile", "context": "{{ var.dir }}/nope"},
                 "context directory not found at",
+            ),
+            (
+                {
+                    "dockerfile": "docker/Dockerfile",
+                    "context": "{{ var.dir }}/Dockerfile",
+                },
+                "context must be a directory",
             ),
             ({"dockerfile": "{{ env.NOPE }}/Dockerfile"}, "'NOPE' is not set"),
         ):

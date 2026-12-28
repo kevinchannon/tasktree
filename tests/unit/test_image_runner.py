@@ -93,14 +93,17 @@ class TestImageRunnerHash(unittest.TestCase):
 
 
 class TestImageRunnerTemplates(unittest.TestCase):
-    def _task_hash(self, field: str, value: object, tag: str, other: str) -> str:
-        """The hash of a task whose runner has the field, given two variables."""
+    def _task_hash(self, fields: dict, tag: str, other: str) -> str:
+        """The hash of a task whose runner has the fields, given two variables."""
         recipe = {
             "variables": {"tag": tag, "other": other},
-            "runners": {"box": {**DOCKER, "image": "alpine", field: value}},
+            "runners": {"box": {**DOCKER, **fields}},
             "tasks": {"t": {"runner": "box", "cmd": "echo"}},
         }
         with TemporaryDirectory() as tmpdir:
+            for folder in ("a", "b"):
+                (Path(tmpdir) / folder).mkdir()
+                (Path(tmpdir) / folder / "Dockerfile").touch()
             recipe_path = Path(tmpdir) / "tasktree.yaml"
             recipe_path.write_text(yaml.safe_dump(recipe))
             parsed = parse_recipe(recipe_path, root_task="t")
@@ -110,15 +113,20 @@ class TestImageRunnerTemplates(unittest.TestCase):
             return executor.task_hash(parsed.tasks["t"])
 
     def test_only_a_variable_that_the_runner_uses_changes_the_tasks_hash(self):
-        for field, value in (
-            ("image", "python:{{ var.tag }}"),
-            ("volumes", ["/{{ var.tag }}:/data"]),
-            ("env_vars", {"TAG": "{% if var.tag == 'a' %}x{% endif %}"}),
+        for fields in (
+            {"image": "python:{{ var.tag }}"},
+            {"image": "alpine", "volumes": ["/{{ var.tag }}:/data"]},
+            {
+                "image": "alpine",
+                "env_vars": {"TAG": "{% if var.tag == 'a' %}x{% endif %}"},
+            },
+            {"dockerfile": "{{ var.tag }}/Dockerfile"},
+            {"dockerfile": "a/Dockerfile", "context": "{{ var.tag }}"},
         ):
-            with self.subTest(field=field):
-                before = self._task_hash(field, value, tag="a", other="a")
-                unrelated = self._task_hash(field, value, tag="a", other="b")
-                changed = self._task_hash(field, value, tag="b", other="a")
+            with self.subTest(fields=fields):
+                before = self._task_hash(fields, tag="a", other="a")
+                unrelated = self._task_hash(fields, tag="a", other="b")
+                changed = self._task_hash(fields, tag="b", other="a")
                 self.assertEqual(before, unrelated)
                 self.assertNotEqual(before, changed)
 
