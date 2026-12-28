@@ -205,6 +205,17 @@ class NixRunner(Runner):
     devshell: str = "default"  # devShells.<system>.<devshell> attribute
     narhashes: tuple[str, ...] = ()  # Locked input narHashes, filled at realise time
 
+    def with_paths_filled_in(self, fill_in: Callable[[str], str]) -> NixRunner:
+        """
+        A copy with the templates in its flake and devshell filled in.
+
+        Raises:
+        ValueError: If the flake turns out to be a remote flakeref
+        """
+        flake = fill_in(self.flake)
+        _reject_remote_flakeref(flake)
+        return replace(self, flake=flake, devshell=fill_in(self.devshell))
+
     def hash_fields(self) -> dict:
         return {
             "flake": self.flake,
@@ -710,14 +721,16 @@ class Recipe:
         )
         for name in names:
             runner = self.runners.get(name)
-            if isinstance(runner, DockerRunner):
-                try:
-                    filled = runner.with_paths_filled_in(
-                        lambda text: render(text, context)
-                    )
-                except ValueError as e:
-                    raise ValueError(f"Runner '{name}': {e}") from e
+            if not isinstance(runner, (DockerRunner, NixRunner)):
+                continue
+            try:
+                filled = runner.with_paths_filled_in(lambda text: render(text, context))
+            except ValueError as e:
+                raise ValueError(f"Runner '{name}': {e}") from e
+            if isinstance(filled, DockerRunner):
                 _check_docker_paths(filled, self.project_root)
+            else:
+                _check_flake_path(filled, self.project_root)
 
     def schema_problem(self) -> str | None:
         """What the schema objects to, if anything."""
@@ -1727,14 +1740,13 @@ def parse_docker_args(args_value: Any, runner_name: str) -> DockerArgs:
 
 
 def _parse_runners_from_data(
-    data: dict[str, Any], project_root: Path
+    data: dict[str, Any],
 ) -> tuple[dict[str, Runner], str, dict[str, Interpreter], str]:
     """
     Parse runner and interpreter definitions from YAML data.
 
     Args:
     data: Parsed YAML data containing 'runners' and/or 'interpreters' sections
-    project_root: Root directory of the project (for validating Dockerfile/context paths)
 
     Returns:
     Tuple of (runners dict, default_runner_name, interpreters dict,
@@ -1763,7 +1775,7 @@ def _parse_runners_from_data(
             continue  # Skip the default key itself
 
         runners[env_name] = build_recipe_runner(
-            env_name, env_config, interpreters, project_root
+            env_name, env_config, interpreters
         )
 
     return runners, default_runner, interpreters, default_interpreter
@@ -1896,17 +1908,28 @@ def _check_docker_paths(runner: DockerRunner, project_root: Path) -> None:
         )
 
 
+def _check_flake_path(runner: NixRunner, project_root: Path) -> None:
+    """
+    Raise ValueError unless a runner's flake directory exists.
+    """
+    flake_path = project_root / runner.flake.removeprefix("path:")
+    if not flake_path.is_dir():
+        raise ValueError(
+            f"Runner '{runner.name}': flake directory not found at {flake_path}"
+        )
+
+
 def build_recipe_runner(
     name: str,
     config: dict[str, Any],
     interpreters: dict[str, Interpreter],
-    project_root: Path,
 ) -> Runner:
     """
     Build a runner from a recipe definition dict, resolving its interpreter.
 
-    A Docker runner's paths are checked later, by Recipe._check_runner_paths,
-    as they can use variables, which have no values yet.
+    The paths that it is built from are checked later, by
+    Recipe._check_runner_paths, as they can use variables, which have no
+    values yet.
     """
     # This walk covers the whole raw config, including any inline
     # 'interpreter' subtree, which _parse_inline_interpreter will check again.
@@ -1928,13 +1951,6 @@ def build_recipe_runner(
     # type/engine classification all live in the factory. Runner fields may
     # still contain {{ var.* }} placeholders - substitution is deferred.
     runner = runner_from_config(name, config, interpreter=runner_interpreter)
-
-    if isinstance(runner, NixRunner):
-        flake_path = project_root / runner.flake.removeprefix("path:")
-        if not flake_path.is_dir():
-            raise ValueError(
-                f"Runner '{name}': flake directory not found at {flake_path}"
-            )
 
     return runner
 
@@ -2012,6 +2028,19 @@ def _is_local_flakeref(flake: str) -> bool:
     return flake.startswith(("path:", ".", "/"))
 
 
+def _reject_remote_flakeref(flake: str) -> None:
+    """
+    Raise ValueError for a remote flakeref, which is not supported yet. That is
+    checked here rather than in the schema so the message can say so.
+    """
+    if not _is_local_flakeref(flake):
+        raise ValueError(
+            f"remote flakerefs are not yet supported (planned); "
+            f"'flake' must be a local path ('.', './sub' or 'path:./sub'), "
+            f"got {flake!r}"
+        )
+
+
 def nix_runner_from_config(
     name: str,
     config: dict,
@@ -2022,23 +2051,20 @@ def nix_runner_from_config(
     Build a NixRunner from its definition dict.
 
     Raises:
-    ValueError: If the flake is a remote flakeref, which is not supported
-    yet. That is checked here rather than in the schema so the message can
-    say so.
+    ValueError: If the flake is a remote flakeref. One that starts with a
+    template is only known to be remote once it is filled in.
     """
-    flake = config["flake"]
-    if not _is_local_flakeref(flake):
-        raise ValueError(
-            f"Runner '{name}': remote flakerefs are not yet supported (planned); "
-            f"'flake' must be a local path ('.', './sub' or 'path:./sub'), "
-            f"got {flake!r}"
-        )
+    if not config["flake"].startswith("{"):
+        try:
+            _reject_remote_flakeref(config["flake"])
+        except ValueError as e:
+            raise ValueError(f"Runner '{name}': {e}") from e
 
     return NixRunner(
         name=name,
         interpreter=interpreter,
         working_dir=config.get("working_dir", ""),
-        flake=flake,
+        flake=config["flake"],
         devshell=config.get("devshell", "default"),
     )
 
@@ -2325,10 +2351,10 @@ def _build_recipe(
     """Construct the Recipe, variables unevaluated, from the merged tree."""
     tasks = _build_tasks_from_merged(merged)
     runners, default_runner, interpreters, default_interpreter = (
-        _parse_runners_from_data(merged.data, project_root)
+        _parse_runners_from_data(merged.data)
     )
 
-    _materialise_inline_definitions(tasks, runners, interpreters, project_root)
+    _materialise_inline_definitions(tasks, runners, interpreters)
 
     raw_variables = merged.data.get("variables")
 
@@ -2393,7 +2419,6 @@ def _materialise_inline_definitions(
     tasks: dict[str, Task],
     runners: dict[str, Runner],
     interpreters: dict[str, Interpreter],
-    project_root: Path,
 ) -> None:
     """
     Turn each task's inline runner/interpreter definition into a named one.
@@ -2412,7 +2437,7 @@ def _materialise_inline_definitions(
                     f"collides with an imported runner"
                 )
             runners[inline_name] = build_recipe_runner(
-                inline_name, task.runner_def, interpreters, project_root
+                inline_name, task.runner_def, interpreters
             )
             task.runner = inline_name
         if task.interpreter_def is not None:

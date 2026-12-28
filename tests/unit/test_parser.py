@@ -5067,7 +5067,7 @@ class TestRunnerFromConfig(unittest.TestCase):
 class TestNixRunnerRecipeParsing(unittest.TestCase):
     """
     Tests for parsing 'type: nix' runners from a recipe file, including the
-    on-disk flake path validation done by build_recipe_runner.
+    on-disk flake path validation.
     """
 
     def test_parse_recipe_with_nix_runner(self):

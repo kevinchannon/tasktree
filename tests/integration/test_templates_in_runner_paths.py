@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from tasktree.cli import app
 from tasktree.docker import DockerManager
+from tasktree.nix import NixManager
 
 DOCKER = {"type": "containerised", "engine": "docker"}
 
@@ -111,6 +112,52 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
                 )
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertIn("main", result.output)
+
+class TestTemplatesInNixPaths(RunnerPathsTestCase):
+    def setUp(self):
+        super().setUp()
+        (self.root / "nix").mkdir()
+
+    def _run(self, flake: str, devshell: str = "default"):
+        """Run the task, and return what was asked of Nix, and the output."""
+        asked_for = []
+
+        def record(manager, runner, process_runner):
+            asked_for.append((runner.flake, runner.devshell))
+            return {}
+
+        runner = {"type": "nix", "flake": flake, "devshell": devshell}
+        with patch.object(NixManager, "realise_env", record):
+            result = self._invoke(
+                "main",
+                runner=runner,
+                variables={"dir": "nix", "shell": "ci", "remote": "github:a/b"},
+            )
+        return asked_for, result
+
+    def test_the_flake_and_devshell_are_filled_in(self):
+        for flake, expected in (
+            ("./{{ var.dir }}", "./nix"),
+            ("path:./{{ var.dir | lower }}", "path:./nix"),
+            ("{{ env.NOPE | default('./nix') }}", "./nix"),
+        ):
+            with self.subTest(flake=flake):
+                asked_for, result = self._run(flake, "{{ var.shell }}")
+                self.assertEqual(asked_for, [(expected, "ci")], result.output)
+
+    def test_a_mistake_is_reported_before_anything_runs(self):
+        for flake, devshell, message in (
+            ("./{{ var.dir }}/nope", "ci", "flake directory not found at"),
+            ("{{ var.remote }}", "ci", "remote flakerefs are not yet supported"),
+            ("./nix", "{{ env.NOPE }}", "'NOPE' is not set"),
+        ):
+            with self.subTest(flake=flake, devshell=devshell):
+                asked_for, result = self._run(flake, devshell)
+                self.assertNotEqual(result.exit_code, 0)
+                self.assertEqual(asked_for, [])
+                self.assertIn("Runner 'box'", result.output)
+                self.assertIn(message, " ".join(result.output.split()))
+                self.assertNotIn("first-ran", result.output)
 
 
 if __name__ == "__main__":

@@ -1154,6 +1154,9 @@ class Executor:
             # devShell environment, it provides no isolation.
             extra_env = None
             if env and isinstance(env, NixRunner):
+                env = env.with_paths_filled_in(
+                    lambda text: self._render_runner_field(text, builtin_vars)
+                )
                 devshell_env = self.nix_manager.realise_env(env, process_runner)
                 extra_env = nix_module.merge_devshell_path(
                     devshell_env, os.environ.get("PATH")
