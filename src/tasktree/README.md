@@ -390,7 +390,21 @@ This works for `{{ arg.* }}`, `{{ env.* }}` and `{{ tt.* }}`. Take care with spe
 
 #### Names, not Python objects
 
-A namespace holds only the names your recipe gives it. An argument can be called `items` or `values`, say, and `{{ arg.items }}` is its value. So the methods of a Python dictionary are not available on a namespace: `{{ env.get('HOME') }}` is an error, and `{{ env.HOME | default('/root') }}` does the same job. The methods of a *value* are available, as in `{{ arg.name.upper() }}`.
+A namespace holds only the names your recipe gives it. An argument can be called `items` or `values`, say, and `{{ arg.items }}` is its value. So the methods of a Python dictionary are not available on a namespace: `{{ env.get('HOME') }}` is an error, and `{{ env.HOME | default('/root') }}` does the same job. To change a value, use a filter, as in `{{ arg.name | upper }}`.
+
+#### Text is expanded once
+
+Text that you write in a recipe is a template. It is expanded once, and what goes into it is never expanded again. Text that comes from outside the recipe is not a template, so it is used exactly as it is:
+
+| Expanded | Used exactly as it is |
+|---|---|
+| A variable's value, such as `"{{ var.base }}/x"` | The contents of a file, from `{ read: ... }` |
+| The command in `{ eval: ... }` | The output of that command |
+| The `default` in `{ env: ..., default: ... }` | The value of the environment variable |
+
+So if a file holds `{{ env.SECRET }}`, a variable that reads it holds those characters, not your secret.
+
+Variables can use variables that are defined above them, to any depth. In a variable, braces that do not refer to one of Task Tree's names are kept, so `"{{.Names}}"` can hold a format for `docker ps`.
 
 #### Gotcha: literal `{{ ... }}` in commands
 
@@ -483,13 +497,10 @@ tasks:
 **Generating repetitive command sequences.** A `{% for %}` loop expands a list into many commands:
 
 ```yaml
-variables:
-  services: "auth,billing,gateway"
-
 tasks:
   restart-all:
     cmd: |
-      {% for svc in var.services.split(",") %}
+      {% for svc in ["auth", "billing", "gateway"] %}
       systemctl restart {{ svc }}.service
       {% endfor %}
 ```
@@ -2117,6 +2128,9 @@ tasks:
 **Execution:**
 
 - Commands are executed when `tt` starts (parse time), before any task execution
+- The command is filled in before it runs. It can use `{{ var.* }}`, `{{ env.* }}` and the `{{ tt.* }}` that do not depend on a task, such as `cat "{{ var.path }}"`. As in a task's `cmd`, values go in as they are, so quote them if they may hold spaces or other special characters.
+- `{{ arg.* }}`, `{{ self.* }}`, `{{ dep.* }}`, `{{ tt.task_name }}`, `{{ tt.working_dir }}` and the timestamps cannot be used, because no task is running yet
+- The output is [used exactly as it is](#text-is-expanded-once)
 - Working directory is the recipe file location
 - Uses `default_env` shell if specified in the recipe, otherwise platform default (bash on Unix, cmd on Windows)
 - Stdout is captured as the variable value
