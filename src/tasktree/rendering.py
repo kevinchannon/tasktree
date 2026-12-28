@@ -9,6 +9,7 @@ Jinja2 errors are intercepted and translated into actionable, Tasktree-flavoured
 messages. Users should never see a raw Jinja2 traceback.
 """
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -122,6 +123,28 @@ def _translate_reserved(text: str) -> str:
     return sub_in_code(_DEP_OUTPUT, r'dep["\1"].outputs.\2', text)
 
 
+def _quote_unusual_variable_names(text: str, variables: Mapping[str, Any]) -> str:
+    """
+    Rewrite ``var.my-name`` as ``var["my-name"]`` for the variables there are.
+
+    A recipe can give a variable any name without a dot, but to Jinja that is
+    ``var.my`` minus ``name``. Only the names of real variables are rewritten,
+    so a subtraction still works.
+    """
+    unusual = [
+        name
+        for name in variables
+        if not all(part.isidentifier() for part in name.split("."))
+    ]
+    if not unusual:
+        return text
+    longest_first = "|".join(map(re.escape, sorted(unusual, key=len, reverse=True)))
+    pattern = re.compile(rf"(?<![\w.])var\s*\.\s*({longest_first})(?![\w-])")
+    return sub_in_code(
+        pattern, lambda match: f"var[{json.dumps(match[1], ensure_ascii=False)}]", text
+    )
+
+
 def _alias_reserved(context: dict[str, Any]) -> dict[str, Any]:
     """Expose the ``self`` namespace under the non-reserved alias."""
     if "self" not in context:
@@ -151,6 +174,7 @@ def render(text: str, context: dict[str, Any], task_name: str | None = None) -> 
     where = f" in task '{task_name}'" if task_name else ""
 
     text = _translate_reserved(text)
+    text = _quote_unusual_variable_names(text, context.get("var") or {})
     context = _alias_reserved(context)
 
     try:

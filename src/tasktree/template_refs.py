@@ -29,9 +29,12 @@ TEMPLATE_PREFIXES = ("var", "arg", "env", "tt", "dep", "self")
 # read as a reference to var.x and -- worse -- had its text rewritten on
 # import as though var were the namespace prefix. A prefix only counts at
 # the start of a path, never partway along one.
+_NOT_ASCII = r"[^\x00-\x7f]"
+_NAME_CHARACTER = rf"(?:[A-Za-z0-9_-]|{_NOT_ASCII})"
 _REFERENCE = re.compile(
     r"(?<![\w.])(var|arg|env|tt|dep|self)\s*\.\s*"
-    r"([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_][A-Za-z0-9_-]*)*)"
+    rf"((?:[A-Za-z_]|{_NOT_ASCII}){_NAME_CHARACTER}*"
+    rf"(?:\.(?:[A-Za-z0-9_]|{_NOT_ASCII}){_NAME_CHARACTER}*)*)"
 )
 
 

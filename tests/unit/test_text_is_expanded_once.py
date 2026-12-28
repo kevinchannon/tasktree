@@ -138,6 +138,36 @@ class TestExpressionsInVariables(FilledInCommandTestCase):
                     self._filled_in({"last": text})
 
 
+class TestVariableNames(FilledInCommandTestCase):
+    def test_any_name_without_a_dot_can_be_used(self):
+        for name in ("my-name", "naïve", "名前", "🎉", "my-1st", "class", "items"):
+            for expected, last in (
+                ("one", f"{{{{ var.{name} }}}}"),
+                ("ONE-main", f"{{{{ var.{name} | upper }}}}-{{{{ tt.task_name }}}}"),
+            ):
+                with self.subTest(name=name, last=last):
+                    # 'my' is there to be mistaken for part of the longer names
+                    variables = {"my": "wrong", name: "one"}
+                    self.assertEqual(
+                        self._filled_in({**variables, "last": last}), expected
+                    )
+                    self._write("tasktree.yaml", {
+                        "variables": variables,
+                        "tasks": {"main": {"args": ["who"], "cmd": last}},
+                    })
+                    self.assertEqual(self._command_run("main"), expected)
+
+    def test_in_an_imported_recipe(self):
+        self._write("lib.yaml", {
+            "variables": {"my-name": "one", "last": "{{ var.my-name }}-end"},
+            "tasks": {"main": {"cmd": "{{ var.my-name }} {{ var.last }}"}},
+        })
+        self._write(
+            "tasktree.yaml", {"imports": [{"file": "lib.yaml", "as": "my-lib"}]}
+        )
+        self.assertEqual(self._command_run("my-lib.main"), "one one-end")
+
+
 class TestEvalCommands(FilledInCommandTestCase):
     def test_a_command_is_filled_in_before_it_runs(self):
         (self.root / "file.txt").write_text("text")
