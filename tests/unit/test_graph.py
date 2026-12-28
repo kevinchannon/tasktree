@@ -305,6 +305,7 @@ class TestGraphErrors(unittest.TestCase):
         """
         # Create a circular dependency: A -> B -> C -> A
         tasks = {
+            "outside": Task(name="outside", cmd="echo", deps=["a"]),
             "a": Task(name="a", cmd="echo a", deps=["b"]),
             "b": Task(name="b", cmd="echo b", deps=["c"]),
             "c": Task(name="c", cmd="echo c", deps=["a"]),
@@ -314,12 +315,14 @@ class TestGraphErrors(unittest.TestCase):
         )
 
         # The loop can start at any of its tasks, but follows the dependencies
-        with self.assertRaisesRegex(
-            CycleError,
-            "^Dependencies form a loop: "
-            "(a → b → c → a|b → c → a → b|c → a → b → c)$",
-        ):
-            resolve_execution_order(recipe, "a")
+        for target in ("a", "outside"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(
+                    CycleError,
+                    "^Dependencies form a loop: "
+                    "(a → b → c → a|b → c → a → b|c → a → b → c)$",
+                ):
+                    resolve_execution_order(recipe, target)
 
     def test_a_missing_dependency_is_reported_with_the_task_that_names_it(self):
         for dep in ("nope", {"nope": ["1"]}, {"nope": {"x": "1"}}):
