@@ -70,13 +70,17 @@ class _VarNamespace(dict):
     A variable whose own name matches an intermediate segment wins over the
     namespace: with both ``build`` and ``build.greeting`` defined,
     ``var.build`` is the value of ``build``.
+
+    A name is only ever looked up in full. An imported file and the root one
+    can each define ``greeting``, so within ``var.build`` the bare name would
+    find the wrong one.
     """
 
     def __init__(self, variables: Mapping[str, Any], prefix: str = ""):
         super().__init__(variables)
         self._prefix = prefix
 
-    def __missing__(self, key: str) -> Any:
+    def __getitem__(self, key: str) -> Any:
         qualified = f"{self._prefix}{key}"
         if dict.__contains__(self, qualified):
             return dict.__getitem__(self, qualified)

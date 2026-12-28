@@ -226,6 +226,29 @@ class TestMissingArguments(unittest.TestCase):
             self._render("{{ arg.token | default('y') }}")
 
 
+class TestVariablesFromImports(unittest.TestCase):
+    """Imported variables keep the dotted name that merging gives them."""
+
+    def _render(self, text: str, **variables: str) -> str:
+        names = {name.replace("__", "."): v for name, v in variables.items()}
+        return render(text, build_task_config(variables=names))
+
+    def test_one_with_the_same_name_as_a_root_variable_keeps_its_value(self):
+        for reference, expected in (
+            ("var.n", "root"),
+            ("var.a.n", "imported"),
+            ("var.a.b.n", "nested"),
+        ):
+            with self.subTest(reference=reference):
+                text = f"{{{{ {reference} }}}}"
+                result = self._render(text, n="root", a__n="imported", a__b__n="nested")
+                self.assertEqual(result, expected)
+
+    def test_a_root_variable_is_not_found_under_an_import(self):
+        with self.assertRaisesRegex(ValueError, "Variable 'a.n' is not defined"):
+            self._render("{{ var.a.n }}", n="root", a__other="imported")
+
+
 class TestMissingEnvironmentVariables(unittest.TestCase):
     """The same rule as for arguments."""
 
