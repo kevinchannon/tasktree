@@ -66,6 +66,10 @@ says what changes for someone using `tt`.
 
 - **A variable defined with `eval:` can use other variables** in its command. If
   the task did not use them itself, they were reported as not defined.
+- **A `read:` path in an imported recipe is relative to that recipe.** It was
+  relative to the main recipe, so a recipe in another folder could not read its
+  own files. If you wrote such a path to suit the main recipe, change it to be
+  relative to the file that it is in.
 
 ### Working directories
 

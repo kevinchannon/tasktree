@@ -47,6 +47,28 @@ class TestVariablesUsedByVariables(unittest.TestCase):
         (self.root / "out.txt").unlink()
         self._assert_writes("hello-world", "lib.main")
 
+    def test_an_imported_recipe_reads_its_own_file(self):
+        folder = self.root / "libs"
+        folder.mkdir()
+        (folder / "text.txt").write_text("from-the-library")
+        self._write(
+            "libs/lib.yaml",
+            {
+                "variables": {"text": {"read": "text.txt"}},
+                "tasks": {
+                    "main": {
+                        "cmd": 'echo {{ var.text }}> "{{ tt.recipe_dir }}/out.txt"'
+                    }
+                },
+            },
+        )
+        self._write(
+            "tasktree.yaml", {"imports": [{"file": "libs/lib.yaml", "as": "lib"}]}
+        )
+        self._assert_writes("from-the-library", "lib.main")
+        os.chdir(folder)
+        self._assert_writes("from-the-library", "--tasks", "../tasktree.yaml", "lib.main")
+
 
 if __name__ == "__main__":
     unittest.main()
