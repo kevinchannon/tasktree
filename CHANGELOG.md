@@ -73,6 +73,9 @@ says what changes for someone using `tt`.
   They were looked for in a folder with the template's own text as its name, so
   a task with only inputs was skipped when they changed, and one with outputs
   ran every time.
+- **A task notices changes to the outputs of a dependency that has a different
+  `working_dir`.** They were looked for in the task's own folder, so the
+  dependency ran again but the task that uses its outputs did not.
 
 ### Mistakes in recipes
 

@@ -79,5 +79,38 @@ class TestTemplatesInWorkingDir(WorkingDirTestCase):
                     (self.root / ".tasktree-state").unlink()
 
 
+class TestDependencyInAnotherFolder(WorkingDirTestCase):
+    def test_a_change_to_what_is_inherited_is_noticed(self):
+        made = {"inputs": ["in.txt"], "outputs": ["*.out"], "cmd": "echo made> a.out"}
+        folders = [("sub", "."), (".", "sub"), ("sub", "other/deep"), ("sub", "sub")]
+        for folder, dependents_folder in folders:
+            for name, definition in {
+                "outputs": made,
+                "inputs, with no outputs": {"inputs": ["in.txt"], "cmd": "echo"},
+            }.items():
+                with self.subTest(
+                    folder=folder, dependents_folder=dependents_folder, inherited=name
+                ):
+                    self.write_recipe(
+                        {
+                            "tasks": {
+                                "first": {**definition, "working_dir": folder},
+                                "main": {
+                                    "deps": ["first"],
+                                    "working_dir": dependents_folder,
+                                    "cmd": "echo",
+                                },
+                            }
+                        }
+                    )
+                    (self.root / dependents_folder).mkdir(parents=True, exist_ok=True)
+                    self.write(f"{folder}/in.txt", "one")
+                    self.assertEqual(self.tasks_run("main"), ["first", "main"])
+                    self.assertEqual(self.tasks_run("main"), [])
+                    self.write(f"{folder}/in.txt", "two")
+                    self.assertEqual(self.tasks_run("main"), ["first", "main"])
+                    (self.root / ".tasktree-state").unlink()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import platform
+import posixpath
 import shlex
 import subprocess
 import sys
@@ -1917,11 +1918,57 @@ class Executor:
         # dependency's own invocation, not this task's: a dependency's output
         # path may name the arguments it was called with. Rendering them here
         # would use the wrong arguments.
+        def render_inherited(
+            pattern: str, dependency: Task, dependency_args: dict[str, Any]
+        ) -> str:
+            rendered = self.render_pattern(pattern, dependency, dependency_args)
+            if os.path.isabs(rendered):
+                return rendered
+            path = self._path_between_working_dirs(
+                task, args_dict, dependency, dependency_args
+            )
+            return posixpath.join(path, rendered)
+
         implicit_inputs = get_implicit_inputs(
-            self.recipe, task, args_dict, render_pattern=self.render_pattern
+            self.recipe, task, args_dict, render_pattern=render_inherited
         )
         all_inputs.extend(implicit_inputs)
         return _with_braces_expanded(all_inputs)
+
+    def _path_between_working_dirs(
+        self,
+        task: Task,
+        args_dict: dict[str, Any] | None,
+        dependency: Task,
+        dependency_args: dict[str, Any],
+    ) -> str:
+        """
+        The path from a task's folder to its dependency's, empty if they are
+        the same or if only a container knows where they are.
+        """
+        if self._container_folder_owner(task) != self._container_folder_owner(
+            dependency
+        ):
+            return ""
+        # Resolved because ".." from a link leads to the parent of its target
+        folder = self._host_working_dir(task, args_dict).resolve()
+        dependency_folder = self._host_working_dir(
+            dependency, dependency_args
+        ).resolve()
+        try:
+            path = Path(os.path.relpath(dependency_folder, folder)).as_posix()
+        except ValueError:
+            # On Windows, there is no such path from one drive to another
+            return dependency_folder.as_posix()
+        return "" if path == "." else path
+
+    def _container_folder_owner(self, task: Task) -> str | None:
+        """
+        The runner whose own working_dir places a task's folder in a container,
+        or None if the folder is the one in the project.
+        """
+        runner = self._docker_env_for_top_level_task(task)
+        return runner.name if runner and runner.working_dir else None
 
     # TODO: Understand why task isn't used
     def _check_runner_changed(
