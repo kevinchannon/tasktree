@@ -79,7 +79,7 @@ jobs:
 
       - name: Test tt --docs command
         shell: bash
-        run: tt --docs | tail -n 6 | grep "NOTE FOR AI AGENTS"
+        run: tt --docs | tail -n 10 | grep "NOTE FOR AI AGENTS"
 
       - name: Test tt --list command
         if: runner.os != 'Windows'
@@ -172,7 +172,7 @@ jobs:
       - name: Test tt --docs command
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          tt --docs | tail -n 6 | grep "NOTE FOR AI AGENTS"
+          tt --docs | tail -n 10 | grep "NOTE FOR AI AGENTS"
         shell: bash
 
       - name: Test tt --list command
