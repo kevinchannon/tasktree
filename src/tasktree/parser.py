@@ -9,7 +9,7 @@ import platform
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from collections.abc import Callable, KeysView
 from typing import Any, Iterable, Optional
@@ -639,14 +639,10 @@ class Recipe:
         # Also update the deprecated 'variables' field for backward compatibility
         self.variables = self.evaluated_variables
 
-        # Runner fields below are still substituted textually; only tasks
-        # have moved to the renderer.
-        from tasktree.substitution import substitute_variables
-
-        # Variables reach a task's command, working directory and patterns
-        # through the renderer, at the point each is used: the command and
-        # working directory when the task runs, the patterns when they are
-        # matched against the filesystem. Only the fields that cannot wait
+        # Variables reach a task's command, working directory and patterns, and
+        # the fields of its runner and interpreter, through the renderer, at
+        # the point each is used: the patterns when they are matched against
+        # the filesystem, and the rest when the task runs. Only the fields that cannot wait
         # for a point of use are rendered here -- a description is printed
         # by --list with nothing running, and an argument's value is settled
         # before the task starts.
@@ -669,67 +665,6 @@ class Recipe:
                 for arg in task.args
             ]
             _write_out_templated_variables(task, self.evaluated_variables)
-
-        # Substitute evaluated variables into reachable runners only
-        reachable_runner_names = self._collect_reachable_runners(reachable_tasks)
-        for env_name, env in self.runners.items():
-            if env_name not in reachable_runner_names:
-                continue
-            if env.interpreter is not None:
-                env.interpreter = replace(
-                    env.interpreter,
-                    cmd=substitute_variables(
-                        env.interpreter.cmd, self.evaluated_variables
-                    ),
-                    preamble=substitute_variables(
-                        env.interpreter.preamble, self.evaluated_variables
-                    ),
-                )
-
-            # Substitute in working_dir
-            if env.working_dir:
-                env.working_dir = substitute_variables(
-                    env.working_dir, self.evaluated_variables
-                )
-
-            if isinstance(env, DockerImageRunner):
-                env.image = substitute_variables(env.image, self.evaluated_variables)
-
-            # Container-only fields: only present on containerised runners
-            if isinstance(env, ContainerisedRunner):
-                env.platform = substitute_variables(
-                    env.platform, self.evaluated_variables
-                )
-
-                if env.volumes:
-                    env.volumes = [
-                        substitute_variables(vol, self.evaluated_variables)
-                        for vol in env.volumes
-                    ]
-
-                if env.ports:
-                    env.ports = [
-                        substitute_variables(port, self.evaluated_variables)
-                        for port in env.ports
-                    ]
-
-                if env.env_vars:
-                    env.env_vars = {
-                        key: substitute_variables(value, self.evaluated_variables)
-                        for key, value in env.env_vars.items()
-                    }
-
-                if env.args.build:
-                    env.args.build = [
-                        substitute_variables(arg, self.evaluated_variables)
-                        for arg in env.args.build
-                    ]
-
-                if env.args.run:
-                    env.args.run = [
-                        substitute_variables(arg, self.evaluated_variables)
-                        for arg in env.args.run
-                    ]
 
         # Mark as evaluated
         self._variables_evaluated = True

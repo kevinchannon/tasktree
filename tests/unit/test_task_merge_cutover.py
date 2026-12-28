@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from helpers.rendering import runner_field_when_used
+
 from tasktree.parser import parse_recipe
 
 
@@ -118,9 +120,10 @@ class TestImportedTaskVarRefDivergence(TaskCutoverTestCase):
         recipe = self.write_recipe_with_import()
         recipe_obj = parse_recipe(recipe)
         runner = recipe_obj.runners["sub.boxed.__inline__"]
-        # Variables are substituted during parse_recipe's eager evaluation;
-        # the namespaced reference must have resolved to the imported value
-        self.assertEqual(runner.working_dir, "imported-value")
+        # The namespaced reference must resolve to the imported value
+        self.assertEqual(
+            runner_field_when_used(recipe_obj, runner.working_dir), "imported-value"
+        )
 
 
 if __name__ == "__main__":

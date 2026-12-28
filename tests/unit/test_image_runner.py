@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from helpers.logging import logger_stub
+from helpers.rendering import runner_field_when_used
 
 from tasktree.config import parse_config_file
 from tasktree.docker import DockerError, DockerManager
@@ -110,7 +111,8 @@ class TestImageRunnerTemplates(unittest.TestCase):
             recipe = parse_recipe(recipe_path)
             recipe.evaluate_variables("t")
 
-            self.assertEqual(recipe.runners["py"].image, "python:3.12-slim")
+            image = runner_field_when_used(recipe, recipe.runners["py"].image)
+            self.assertEqual(image, "python:3.12-slim")
 
     @patch.dict(os.environ, {"ARCH": "arm64"})
     def test_platform_templates_are_filled_in(self):
