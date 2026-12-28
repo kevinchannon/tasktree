@@ -82,6 +82,9 @@ class _VarNamespace(Namespace):
         super().__init__(variables)
         self._prefix = prefix
 
+    def __contains__(self, key: object) -> bool:
+        return dict.__contains__(self, f"{self._prefix}{key}")
+
     def __getitem__(self, key: str) -> Any:
         qualified = f"{self._prefix}{key}"
         if dict.__contains__(self, qualified):

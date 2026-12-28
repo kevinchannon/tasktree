@@ -303,6 +303,15 @@ class TestVariablesFromImports(unittest.TestCase):
                 result = self._render(text, n="root", a__n="imported", a__b__n="nested")
                 self.assertEqual(result, expected)
 
+    def test_a_variable_named_like_an_import_keeps_its_value(self):
+        self.assertEqual(self._render("{{ var.a }}", a="root", a__n="x"), "root")
+
+    def test_the_names_in_an_import_are_its_own(self):
+        for name, expected in (("n", "false"), ("m", "true")):
+            with self.subTest(name=name):
+                text = f"{{{{ '{name}' in var.a }}}}"
+                self.assertEqual(self._render(text, n="root", a__m="x"), expected)
+
     def test_a_root_variable_is_not_found_under_an_import(self):
         with self.assertRaisesRegex(ValueError, "Variable 'a.n' is not defined"):
             self._render("{{ var.a.n }}", n="root", a__other="imported")
