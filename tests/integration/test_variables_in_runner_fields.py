@@ -27,7 +27,7 @@ class TestVariablesInRunnerFields(unittest.TestCase):
         python = Path(sys.executable).as_posix()
         return {"cmd": f'"{python}"', "ext": ".py", "preamble": f"value = '{value}'"}
 
-    def _value_seen_by(self, task: dict, **recipe) -> str:
+    def _value_seen_by(self, task: dict, options: tuple = (), **recipe) -> str:
         """Run a task, and return the value that its interpreter was given."""
         recipe = {
             "variables": {"greeting": "hello"},
@@ -35,7 +35,7 @@ class TestVariablesInRunnerFields(unittest.TestCase):
             **recipe,
         }
         (self.root / "tasktree.yaml").write_text(yaml.safe_dump(recipe))
-        result = CliRunner().invoke(app, ["--force", "main"], env={"NO_COLOR": "1"})
+        result = CliRunner().invoke(app, ["--force", *options, "main"], env={"NO_COLOR": "1"})
         self.assertEqual(result.exit_code, 0, result.output)
         return (self.root / "out.txt").read_text()
 
@@ -55,6 +55,57 @@ class TestVariablesInRunnerFields(unittest.TestCase):
     def test_a_tasks_own_interpreter_can_use_variables(self):
         interpreter = self._interpreter("{{ var.greeting | upper }}")
         self.assertEqual(self._value_seen_by({"interpreter": interpreter}), "HELLO")
+
+    def test_a_named_interpreter_can_use_variables(self):
+        interpreters = {"py": self._interpreter("{{ var.greeting | upper }}")}
+        for used_by, task, recipe in (
+            ("a task", {"interpreter": "py"}, {}),
+            (
+                "a runner",
+                {"runner": "r"},
+                {"runners": {"r": {"interpreter": {"use": "py"}}}},
+            ),
+            ("an inline runner", {"runner": {"interpreter": {"use": "py"}}}, {}),
+        ):
+            with self.subTest(used_by=used_by):
+                value = self._value_seen_by(task, interpreters=interpreters, **recipe)
+                self.assertEqual(value, "HELLO")
+
+    def test_the_default_interpreter_can_use_variables(self):
+        interpreters = {"default": "py", "py": self._interpreter("{{ var.greeting }}")}
+        self.assertEqual(self._value_seen_by({}, interpreters=interpreters), "hello")
+
+    def test_an_interpreter_chosen_on_the_command_line_can_use_variables(self):
+        interpreters = {"py": self._interpreter("{{ var.greeting }}")}
+        value = self._value_seen_by(
+            {}, options=["--interpreter", "py"], interpreters=interpreters
+        )
+        self.assertEqual(value, "hello")
+
+    def test_an_imported_interpreter_uses_its_own_files_variables(self):
+        imported = {
+            "variables": {"greeting": "from-lib"},
+            "interpreters": {"py": self._interpreter("{{ var.greeting }}")},
+            "runners": {"r": {"interpreter": {"use": "py"}}},
+            "tasks": {"main": {"cmd": WRITE_VALUE, "runner": "r", "pin_runner": True}},
+        }
+        (self.root / "lib.yaml").write_text(yaml.safe_dump(imported))
+        value = self._value_seen_by(
+            {"deps": ["lib.main"], "cmd": "echo {{ var.greeting }}"},
+            imports=[{"file": "lib.yaml", "as": "lib"}],
+        )
+        self.assertEqual(value, "from-lib")
+
+    def test_the_variables_of_an_unused_interpreter_are_not_evaluated(self):
+        value = self._value_seen_by(
+            {"interpreter": "py"},
+            variables={"greeting": "hello", "bad": {"eval": "exit 1"}},
+            interpreters={
+                "py": self._interpreter("{{ var.greeting }}"),
+                "unused": self._interpreter("{{ var.bad }}"),
+            },
+        )
+        self.assertEqual(value, "hello")
 
 
 if __name__ == "__main__":

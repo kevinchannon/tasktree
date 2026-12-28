@@ -2138,9 +2138,9 @@ def _collect_referenced_variable_names(
     Uses the generic template-reference walker over the merged raw tree:
     every string in a reachable task's definition (inline runner and
     interpreter definitions included) plus the definitions of the runners
-    those tasks reference (and the default runner). Deliberately biased
-    toward over-matching - evaluating an extra variable is harmless,
-    missing one breaks rendering.
+    those tasks reference (and the default runner), and every interpreter
+    left by pruning. Deliberately biased toward over-matching - evaluating
+    an extra variable is harmless, missing one breaks rendering.
     """
     tasks_data = data.get("tasks")
     if not isinstance(tasks_data, dict):
@@ -2167,6 +2167,7 @@ def _collect_referenced_variable_names(
             for name, config in runners_data.items()
             if name != "default" and name in referenced_runners
         )
+    nodes.append(data.get("interpreters"))
 
     return collect_template_refs(nodes)["var"]
 
@@ -2180,7 +2181,11 @@ def _variables_used(data: dict[str, Any], extra_runners: Iterable[str]) -> set[s
     return _expand_variable_dependencies(referenced, data.get("variables") or {})
 
 
-def _default_runner_is_used(data: dict[str, Any], overrides: Iterable[str]) -> bool:
+def _default_runner_is_used(
+    data: dict[str, Any],
+    overrides: Iterable[str],
+    keep_interpreters: Iterable[str],
+) -> bool:
     """
     Whether anything falls back on 'runners: default:'. A task naming no
     runner does, unless the CLI overrides every task's runner; so does an
@@ -2191,13 +2196,16 @@ def _default_runner_is_used(data: dict[str, Any], overrides: Iterable[str]) -> b
         if any(isinstance(t, dict) and not t.get("runner") for t in tasks.values()):
             return True
 
-    runners = {k: v for k, v in data["runners"].items() if k != "default"}
     variables = data.get("variables")
     if not isinstance(variables, dict):
         return False
+    runners = {k: v for k, v in data["runners"].items() if k != "default"}
+    without_default = {**data, "runners": runners}
+    prune_unreferenced_runners(without_default, keep=overrides)
+    prune_unreferenced_interpreters(without_default, keep=keep_interpreters)
     return any(
         isinstance(variables.get(name), dict) and "eval" in variables[name]
-        for name in _variables_used({**data, "runners": runners}, overrides)
+        for name in _variables_used(without_default, overrides)
     )
 
 
@@ -2214,7 +2222,7 @@ def _prune_unused_definitions(
     if (
         isinstance(runners, dict)
         and "default" in runners
-        and not _default_runner_is_used(data, keep_runners)
+        and not _default_runner_is_used(data, keep_runners, keep_interpreters)
     ):
         del runners["default"]
 
