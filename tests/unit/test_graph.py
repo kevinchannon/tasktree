@@ -316,6 +316,24 @@ class TestGraphErrors(unittest.TestCase):
         with self.assertRaises(CycleError):
             resolve_execution_order(recipe, "a")
 
+    def test_a_missing_dependency_is_reported_with_the_task_that_names_it(self):
+        for dep in ("nope", {"nope": ["1"]}, {"nope": {"x": "1"}}):
+            recipe = Recipe(
+                tasks={
+                    "main": Task(name="main", cmd="echo", deps=["middle"]),
+                    "middle": Task(name="middle", cmd="echo", deps=[dep]),
+                },
+                project_root=Path.cwd(),
+                recipe_path=Path("tasktree.yaml"),
+            )
+            for resolve in (resolve_execution_order, build_dependency_tree):
+                with self.subTest(dep=dep, resolve=resolve.__name__):
+                    with self.assertRaisesRegex(
+                        TaskNotFoundError,
+                        "^Task 'middle' depends on 'nope', which does not exist$",
+                    ):
+                        resolve(recipe, "main")
+
     def test_graph_build_tree_missing_task(self):
         """
         Test TaskNotFoundError in build_dependency_tree().
@@ -326,8 +344,6 @@ class TestGraphErrors(unittest.TestCase):
         recipe = Recipe(
             tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
         )
-
-        from tasktree.graph import TaskNotFoundError, build_dependency_tree
 
         with self.assertRaises(TaskNotFoundError):
             build_dependency_tree(recipe, "nonexistent")

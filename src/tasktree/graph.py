@@ -15,6 +15,7 @@ from tasktree.parser import (
     parse_arg_spec,
     parse_dependency_spec,
 )
+from tasktree.raw_merge import dep_task_names
 from tasktree.rendering import map_strings, render
 from tasktree.substitution import substitute_arguments
 from tasktree.task_config import build_dependency_arg_config
@@ -206,6 +207,17 @@ class TaskNode:
         return f"{self.task_name}({args_str})"
 
 
+def _check_dependencies_exist(task: Task, recipe: Recipe) -> None:
+    """
+    Raise TaskNotFoundError if a task depends on one that is not in the recipe.
+    """
+    for name in dep_task_names(task.deps):
+        if name not in recipe.tasks:
+            raise TaskNotFoundError(
+                f"Task '{task.name}' depends on '{name}', which does not exist"
+            )
+
+
 def resolve_execution_order(
     recipe: Recipe, target_task: str, target_args: dict[str, Any] | None = None
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -250,9 +262,8 @@ def resolve_execution_order(
             # Already processed
             return
 
-        task = recipe.tasks.get(node.task_name)
-        if task is None:
-            raise TaskNotFoundError(f"Task not found: {node.task_name}")
+        task = recipe.tasks[node.task_name]
+        _check_dependencies_exist(task, recipe)
 
         # Get parent task's exported argument names
         parent_exported_args = _get_exported_arg_names(task)
@@ -654,9 +665,8 @@ def build_dependency_tree(
 
     def build_tree(task_name: str, args: dict[str, Any] | None) -> dict:
         """Recursively build dependency tree."""
-        task = recipe.tasks.get(task_name)
-        if task is None:
-            raise TaskNotFoundError(f"Task not found: {task_name}")
+        task = recipe.tasks[task_name]
+        _check_dependencies_exist(task, recipe)
 
         # Create node identifier for cycle detection
         from tasktree.hasher import hash_args

@@ -62,6 +62,11 @@ says what changes for someone using `tt`.
 - **`--list`, `--show` and `--tree` no longer fail when a Dockerfile or a flake
   is missing.** They only print, so they do not need it.
 
+### Mistakes in recipes
+
+- **A dependency on a task that does not exist is reported in one line**, with
+  the task that names it. It printed a Python traceback.
+
 ### Input and output patterns
 
 - **Patterns mean the same thing in every runner.** They used to depend on the

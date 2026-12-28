@@ -9,6 +9,7 @@ import typer
 from tasktree.cli_commands import get_action_success_string, get_action_failure_string
 from tasktree.executor import Executor
 from tasktree.graph import (
+    TaskNotFoundError,
     resolve_execution_order,
     resolve_dependency_output_references,
     resolve_self_references,
@@ -121,7 +122,7 @@ def execute_dynamic_task(
     # This is important for correct state pruning after template substitution
     try:
         execution_order = resolve_execution_order(recipe, task_name, args_dict)
-    except ValueError as e:
+    except (ValueError, TaskNotFoundError) as e:
         logger.error(f"[red]Error in dependencies: {e}[/red]")
         raise typer.Exit(1)
 
