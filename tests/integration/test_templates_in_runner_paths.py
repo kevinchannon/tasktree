@@ -94,23 +94,30 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
                     (docker / "Dockerfile", docker),
                 )
 
-    def test_the_paths_of_a_config_files_runner_are_filled_in(self):
-        runner = {
-            **DOCKER,
-            "dockerfile": "{{ env.TT_TEST_DIR }}/Dockerfile",
-            "context": "{{ env.TT_TEST_DIR }}",
-        }
-        (self.root / ".tasktree-config.yml").write_text(
-            yaml.safe_dump({"runners": {"default": runner}})
-        )
+    def test_a_config_files_runner_gets_the_same_paths_as_a_recipes(self):
         docker = self.root / "docker"
-        with patch.dict(os.environ, {"TT_TEST_DIR": "docker"}):
-            self.assertEqual(
-                self._paths_built_from(
+        for paths, context in (
+            ({"dockerfile": "docker/Dockerfile"}, docker),
+            ({"dockerfile": "{{ env.TT_TEST_DIR }}/Dockerfile"}, docker),
+            ({"dockerfile": "docker/Dockerfile", "context": "."}, self.root),
+            (
+                {
+                    "dockerfile": "docker/Dockerfile",
+                    "context": "{{ env.TT_TEST_DIR }}/files",
+                },
+                docker / "files",
+            ),
+        ):
+            config = {"runners": {"default": {**DOCKER, **paths}}}
+            (self.root / ".tasktree-config.yml").write_text(yaml.safe_dump(config))
+            with (
+                self.subTest(paths=paths),
+                patch.dict(os.environ, {"TT_TEST_DIR": "docker"}),
+            ):
+                built_from = self._paths_built_from(
                     recipe={"runners": {}, "tasks": {"main": {"cmd": "echo"}}}
-                ),
-                (docker / "Dockerfile", docker),
-            )
+                )
+                self.assertEqual(built_from, (docker / "Dockerfile", context))
 
     def test_a_path_that_does_not_exist_is_reported_before_anything_runs(self):
         for paths, message in (
