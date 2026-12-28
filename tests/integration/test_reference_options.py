@@ -75,5 +75,25 @@ class TestDocsOption(EmptyDirectoryTestCase):
         self.assertEqual(result.stdout_bytes, USER_README.read_bytes())
 
 
+class TestReferenceOptionsBesideATask(EmptyDirectoryTestCase):
+    """
+    Given with a task name, the options still only print.
+    """
+
+    def test_the_task_does_not_run_and_nothing_else_is_printed(self):
+        Path("tasktree.yaml").write_text(
+            "tasks:\n  build:\n    cmd: echo ran > ran.txt\n", encoding="utf-8"
+        )
+
+        for option, printed in (("--schema", AUTHORED_SCHEMA), ("--docs", USER_README)):
+            with self.subTest(option=option):
+                result = CliRunner().invoke(app, [option, "build"])
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(result.stdout_bytes, printed.read_bytes())
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(Path("ran.txt").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
