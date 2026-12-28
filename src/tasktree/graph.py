@@ -2,7 +2,7 @@
 Dependency resolution using topological sorting.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Set
 from graphlib import TopologicalSorter
 from typing import Any
 
@@ -11,10 +11,14 @@ from tasktree.parser import (
     Recipe,
     Task,
     DependencyInvocation,
+    host_builtin_variables,
     parse_arg_spec,
     parse_dependency_spec,
 )
-from tasktree.substitution import substitute_dependency_args, substitute_arguments
+from tasktree.rendering import map_strings, render
+from tasktree.substitution import substitute_arguments
+from tasktree.task_config import build_dependency_arg_config
+from tasktree.template_refs import collect_template_refs
 
 
 def _get_exported_arg_names(task: Task) -> set[str]:
@@ -59,12 +63,11 @@ def resolve_dependency_invocation(
     recipe: Recipe,
 ) -> DependencyInvocation:
     """
-    Parse dependency specification and substitute parent argument templates.
+    Fill in the templates in a dependency's arguments, and parse the result.
 
-    This function handles template substitution in dependency arguments. It:
-    1. Checks if dependency arguments contain {{ arg.* }} templates
-    2. Substitutes templates using parent task's arguments
-    3. Delegates to parse_dependency_spec for type conversion and validation
+    The arguments can use the parent task's arguments, recipe variables,
+    environment variables and most built-in variables. parse_dependency_spec then
+    converts and validates them.
 
     Args:
     dep_spec: Dependency specification (str or dict with task name and args)
@@ -81,7 +84,7 @@ def resolve_dependency_invocation(
     or dependency task doesn't exist
 
     Examples:
-    Simple string (no templates):
+    Simple string:
     >>> resolve_dependency_invocation("build", "test", {}, set(), recipe)
     DependencyInvocation("build", None)
 
@@ -99,71 +102,107 @@ def resolve_dependency_invocation(
     ... )
     DependencyInvocation("build", {"mode": "production"})
     """
-    # Simple string case - no args to substitute
-    if isinstance(dep_spec, str):
+    # Anything of another shape is for parse_dependency_spec to accept or refuse
+    if not isinstance(dep_spec, dict) or len(dep_spec) != 1:
         return parse_dependency_spec(dep_spec, recipe)
 
-    # Dictionary case: {"task_name": args_spec}
-    if not isinstance(dep_spec, dict) or len(dep_spec) != 1:
-        # Invalid format, let parse_dependency_spec handle the error
-        return parse_dependency_spec(dep_spec, recipe)
+    builtins = {
+        **host_builtin_variables(recipe.project_root, recipe.recipe_path),
+        "task_name": parent_task_name,
+    }
+    context = build_dependency_arg_config(
+        variables=recipe.evaluated_variables,
+        args=parent_args,
+        exported_args=parent_exported_args,
+        builtins=builtins,
+    )
+
+    def check_refs(refs: dict[str, set[str]]) -> None:
+        _check_refs_are_available(refs)
+        _check_refs_are_defined("Built-in variable", refs["tt"], builtins)
+        _check_refs_are_defined(
+            "Argument", refs["arg"], parent_args, unusable=parent_exported_args
+        )
+
+    def fill(value: str) -> str:
+        return _render_dependency_arg(value, parent_task_name, context, check_refs)
 
     task_name, arg_spec = next(iter(dep_spec.items()))
+    return parse_dependency_spec({task_name: map_strings(arg_spec, fill)}, recipe)
 
-    # Check if any argument values contain templates
-    has_templates = False
-    if isinstance(arg_spec, list):
-        # Positional args: check each value
-        for val in arg_spec:
-            if isinstance(val, str) and "{{ arg." in val:
-                has_templates = True
-                break
-    elif isinstance(arg_spec, dict):
-        # Named args: check each value
-        for val in arg_spec.values():
-            if isinstance(val, str) and "{{ arg." in val:
-                has_templates = True
-                break
 
-    # If no templates, use existing parser (fast path for backward compatibility)
-    if not has_templates:
-        return parse_dependency_spec(dep_spec, recipe)
+_TIME_VARIES = (
+    "dependencies are worked out several times in a run, "
+    "and each could get a different time"
+)
 
-    # Template substitution path
-    # Substitute {{ arg.* }} in argument values
-    substituted_arg_spec: list[Any] | dict[str, Any]
+# Why each of these cannot be used in the arguments passed to a dependency
+_UNAVAILABLE_NAMESPACES = {
+    "self": "a task's own inputs and outputs are filled in later",
+    "dep": "the outputs of dependencies are not known until the dependencies are",
+}
+_UNAVAILABLE_BUILTINS = {
+    "working_dir": "it is not known until the task runs",
+    "timestamp": _TIME_VARIES,
+    "timestamp_unix": _TIME_VARIES,
+}
 
-    if isinstance(arg_spec, list):
-        # Positional args: substitute each value that's a string
-        substituted_arg_spec = []
-        for val in arg_spec:
-            if isinstance(val, str):
-                substituted_val = substitute_dependency_args(
-                    val, parent_task_name, parent_args, parent_exported_args
-                )
-                substituted_arg_spec.append(substituted_val)
-            else:
-                # Non-string values (bool, int, etc.) pass through unchanged
-                substituted_arg_spec.append(val)
-    elif isinstance(arg_spec, dict):
-        # Named args: substitute each string value
-        substituted_arg_spec = {}
-        for arg_name, val in arg_spec.items():
-            if isinstance(val, str):
-                substituted_val = substitute_dependency_args(
-                    val, parent_task_name, parent_args, parent_exported_args
-                )
-                substituted_arg_spec[arg_name] = substituted_val
-            else:
-                # Non-string values pass through unchanged
-                substituted_arg_spec[arg_name] = val
-    else:
-        # Invalid format, let parse_dependency_spec handle it
-        return parse_dependency_spec(dep_spec, recipe)
 
-    # Create new dep_spec with substituted values and parse it
-    substituted_dep_spec = {task_name: substituted_arg_spec}
-    return parse_dependency_spec(substituted_dep_spec, recipe)
+def _render_dependency_arg(
+    value: str,
+    parent_task_name: str,
+    context: dict[str, Any],
+    check_refs: Callable[[dict[str, set[str]]], None],
+) -> str:
+    """
+    Fill in the templates in one argument that a task passes to a dependency.
+    """
+    try:
+        check_refs(collect_template_refs(value))
+        return render(value, context, parent_task_name)
+    except ValueError as e:
+        raise ValueError(
+            f"Task '{parent_task_name}': cannot fill in an argument for a dependency\n"
+            f"Template: {value}\n"
+            f"Error: {e}"
+        ) from e
+
+
+def _check_refs_are_available(refs: dict[str, set[str]]) -> None:
+    for prefix, reason in _UNAVAILABLE_NAMESPACES.items():
+        for name in sorted(refs[prefix]):
+            raise ValueError(
+                f"{{{{ {prefix}.{name} }}}} cannot be used here: {reason}.\n"
+                f"Use {{{{ arg.* }}}}, {{{{ var.* }}}}, {{{{ env.* }}}} "
+                f"or {{{{ tt.* }}}} instead."
+            )
+    for name in sorted(_first_segments(refs["tt"]) & _UNAVAILABLE_BUILTINS.keys()):
+        raise ValueError(
+            f"{{{{ tt.{name} }}}} cannot be used here: {_UNAVAILABLE_BUILTINS[name]}."
+        )
+
+
+def _check_refs_are_defined(
+    kind: str,
+    names: set[str],
+    defined: Mapping[str, Any],
+    unusable: Set[str] = frozenset(),
+) -> None:
+    """
+    Report a name that is not defined, with those that are.
+
+    Ones that exist but cannot be used are left for the render, which says why.
+    """
+    for name in sorted(_first_segments(names) - defined.keys() - unusable):
+        available = ", ".join(sorted(defined.keys() - unusable))
+        raise ValueError(
+            f"{kind} '{name}' is not defined. Available: {available or '(none)'}"
+        )
+
+
+def _first_segments(names: set[str]) -> set[str]:
+    """The names themselves, without any attribute or method that follows them."""
+    return {name.split(".")[0] for name in names}
 
 
 class CycleError(Exception):
@@ -289,7 +328,6 @@ def resolve_execution_order(
         dep_nodes = set()
         for dep_spec in task.deps:
             # Resolve dependency specification with parent context
-            # This handles template substitution if {{ arg.* }} is present
             dep_inv = resolve_dependency_invocation(
                 dep_spec,
                 parent_task_name=node.task_name,
@@ -580,7 +618,7 @@ def get_implicit_inputs(
     recipe: Parsed recipe containing all tasks
     task: Task to get implicit inputs for
     task_args: Argument values for the current task execution (used to
-               resolve {{ arg.* }} templates in dependency arg specs)
+               fill in templates in dependency arg specs)
     render_pattern: Renders one inherited pattern, given the dependency it
                came from and that dependency's arguments. Supplied by the
                executor, which owns rendering; without it only {{ arg.* }}
@@ -596,8 +634,8 @@ def get_implicit_inputs(
 
     # Inherit from dependencies
     for dep_spec in task.deps:
-        # Resolve the dependency invocation, substituting any {{ arg.* }}
-        # templates in the dep's argument values from the parent task's args.
+        # Resolve the dependency invocation, filling in any templates in the
+        # dep's argument values.
         dep_inv = resolve_dependency_invocation(
             dep_spec,
             parent_task_name=task.name,

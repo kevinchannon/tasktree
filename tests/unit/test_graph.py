@@ -8,6 +8,7 @@ from tasktree.graph import (
     TaskNotFoundError,
     build_dependency_tree,
     get_implicit_inputs,
+    resolve_dependency_invocation,
     resolve_dependency_output_references,
     resolve_execution_order,
     resolve_self_references,
@@ -700,6 +701,80 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
         )
 
         self.assertEqual(tasks["package"].cmd, "ship out/{{ arg.gone }}/app")
+
+
+class TestResolveDependencyInvocation(unittest.TestCase):
+    """
+    Test filling in the arguments a task passes to a dependency.
+    """
+
+    def _resolve(self, dep_args, dep_spec=("mode",), **parent_args):
+        recipe = Recipe(
+            tasks={"build": Task(name="build", cmd="", args=list(dep_spec))},
+            project_root=Path("/project"),
+            recipe_path=Path("/project/tasktree.yaml"),
+            evaluated_variables={"release": "fast"},
+        )
+        return resolve_dependency_invocation(
+            {"build": dep_args}, "main", parent_args, {"secret"}, recipe
+        ).args
+
+    def test_positional_and_named_arguments_are_filled_in(self):
+        for dep_args in (["{{ var.release }}"], {"mode": "{{ var.release }}"}):
+            with self.subTest(dep_args=dep_args):
+                self.assertEqual(self._resolve(dep_args), {"mode": "fast"})
+
+    def test_values_that_are_not_text_are_left_alone(self):
+        spec = [{"mode": {"type": "int"}}]
+        self.assertEqual(self._resolve([3], spec), {"mode": 3})
+
+    def test_the_result_is_converted_to_the_dependencys_type(self):
+        spec = [{"mode": {"type": "int"}}]
+        self.assertEqual(self._resolve(["{{ arg.n + 1 }}"], spec, n=2), {"mode": 3})
+
+    def test_a_boolean_is_written_as_yaml_does(self):
+        self.assertEqual(self._resolve(["{{ arg.on }}"], on=True), {"mode": "true"})
+
+    def test_references_in_a_raw_block_are_left_as_written(self):
+        for text in ("{{ arg.typo }}", "{{ self.inputs.x }}", "{{ tt.timestamp }}"):
+            with self.subTest(text=text):
+                filled_in = self._resolve([f"{{% raw %}}{text}{{% endraw %}}"])
+                self.assertEqual(filled_in, {"mode": text})
+
+    def test_built_in_variables_are_filled_in(self):
+        for name, expected in (
+            ("project_root", str(Path("/project").resolve())),
+            ("recipe_dir", str(Path("/project").resolve())),
+            ("task_name", "main"),
+            ("user_home", str(Path.home())),
+        ):
+            with self.subTest(name=name):
+                filled_in = self._resolve([f"{{{{ tt.{name} }}}}"])
+                self.assertEqual(filled_in, {"mode": expected})
+
+    def test_built_in_variables_not_known_in_time_are_refused(self):
+        for name, why in (
+            ("working_dir", "not known until the task runs"),
+            ("timestamp", "could get a different time"),
+            ("timestamp_unix", "could get a different time"),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                    ValueError, rf"tt\.{name} }}}} cannot be used here: .*{why}"
+                ):
+                    self._resolve([f"{{{{ tt.{name} }}}}"])
+
+    def test_a_missing_built_in_variable_is_reported_with_those_that_exist(self):
+        with self.assertRaisesRegex(
+            ValueError, r"'typo' is not defined. Available: .*project_root"
+        ):
+            self._resolve(["{{ tt.typo }}"])
+
+    def test_a_missing_argument_is_reported_with_those_that_exist(self):
+        with self.assertRaisesRegex(
+            ValueError, r"'typo' is not defined. Available: a, b$"
+        ):
+            self._resolve(["{{ arg.typo }}"], b=1, a=1, secret="s")
 
 
 if __name__ == "__main__":
