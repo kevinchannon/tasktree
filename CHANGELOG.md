@@ -92,6 +92,12 @@ says what changes for someone using `tt`.
 
 ### Working directories
 
+- **A runner's `working_dir` now works on the host.** It was accepted and then
+  ignored, except in containers. It is relative to the project, and a task's own
+  `working_dir` is relative to it. If a runner in one of your recipes or config
+  files sets `working_dir` and is not containerised, its tasks now run in that
+  folder, and their `inputs` and `outputs` are looked for there. To keep them
+  where they were, remove the runner's `working_dir`.
 - **A task whose `working_dir` holds a template notices changes to its files.**
   They were looked for in a folder with the template's own text as its name, so
   a task with only inputs was skipped when they changed, and one with outputs

@@ -5,6 +5,7 @@ import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from typer.testing import CliRunner
 
@@ -31,6 +32,69 @@ class TestWorkingDirectory(unittest.TestCase):
         """
         self.runner = CliRunner()
         self.env = {"NO_COLOR": "1"}
+
+    def _run(self, *args: str) -> str:
+        result = self.runner.invoke(app, list(args), env=self.env)
+        output = strip_ansi_codes(result.stdout)
+        self.assertEqual(result.exit_code, 0, output)
+        return output
+
+    def test_a_host_runners_folder_is_used_to_run_and_to_check_files(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir).resolve()
+            folder = root / "sub" / "src"
+            folder.mkdir(parents=True)
+            (folder / "in.txt").write_text("one")
+            (root / "tasktree.yaml").write_text(
+                "runners: { r: { working_dir: sub } }\n"
+                "tasks:\n"
+                "  build:\n"
+                "    runner: r\n"
+                "    working_dir: src\n"
+                "    inputs: [in.txt]\n"
+                "    outputs: [where.txt]\n"
+                "    cmd: echo {{ tt.working_dir }}> where.txt\n"
+                "  use:\n"
+                "    deps: [build]\n"
+                "    outputs: [used.txt]\n"
+                "    cmd: echo used> used.txt\n"
+            )
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                self._run("use")
+                self.assertTrue((folder / "where.txt").exists())
+                self.assertNotIn("Running: build", self._run("use"))
+
+                (folder / "in.txt").write_text("two")
+                os.utime(folder / "in.txt", (2_000_000_000, 2_000_000_000))
+                output = self._run("use")
+                self.assertIn("Running: build", output)
+                # It uses the output of a task that is in another folder
+                self.assertIn("Running: use", output)
+            finally:
+                os.chdir(original_cwd)
+
+    def test_the_built_in_variable_includes_the_runners_folder(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir).resolve()
+            (root / "sub").mkdir()
+            (root / "tasktree.yaml").write_text(
+                "runners: { default: r, r: { working_dir: sub } }\n"
+                "tasks: { main: { cmd: 'echo \"{{ tt.working_dir }}\"' } }\n"
+            )
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                with patch(
+                    "tasktree.executor.Executor._run_command_as_script"
+                ) as run:
+                    self._run("main")
+                cmd, working_dir, *_ = run.call_args.args
+                self.assertEqual(working_dir, root / "sub")
+                self.assertIn(str(root / "sub"), cmd)
+            finally:
+                os.chdir(original_cwd)
 
     def test_task_executes_in_working_dir(self):
         """

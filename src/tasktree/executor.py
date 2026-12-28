@@ -1083,7 +1083,7 @@ class Executor:
 
         self_maps = self._rendered_self_maps(task, args_dict)
         task_working_dir = self._rendered_working_dir(task, args_dict, task_start_time)
-        working_dir = self.recipe.project_root / task_working_dir
+        working_dir = self._host_working_dir(task, args_dict, task_start_time)
 
         # Collect all built-in variables (including tt.working_dir now that it's resolved)
         builtin_vars = self._collect_builtin_variables(
@@ -1494,10 +1494,30 @@ class Executor:
             raise ExecutionError(str(e)) from e
 
     def _host_working_dir(
-        self, task: Task, args_dict: dict[str, Any] | None = None
+        self,
+        task: Task,
+        args_dict: dict[str, Any] | None = None,
+        start_time: datetime | None = None,
     ) -> Path:
         """The folder on the host that a task runs in, and its patterns are under."""
-        return self.recipe.project_root / self._rendered_working_dir(task, args_dict)
+        return (
+            self.recipe.project_root
+            / self._host_runner_folder(task)
+            / self._rendered_working_dir(task, args_dict, start_time)
+        )
+
+    def _host_runner_folder(self, task: Task) -> str:
+        """
+        The working_dir of a task's runner, or empty if it has none or if it is a
+        folder in a container.
+        """
+        runner = self.resolve_environment(task).runner
+        if runner is None or isinstance(runner, ContainerisedRunner):
+            return ""
+        return self._render_runner_field(
+            runner.working_dir,
+            self._collect_early_builtin_variables(task, datetime.now(timezone.utc)),
+        )
 
     def _rendered_working_dir(
         self,
