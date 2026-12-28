@@ -17,8 +17,10 @@ from typing import Any
 
 from jinja2 import StrictUndefined
 
+from tasktree.rendering import Namespace
 
-class _OutputsNamespace(dict):
+
+class _OutputsNamespace(Namespace):
     """
     The ``outputs`` map for one dependency task.
 
@@ -38,7 +40,7 @@ class _OutputsNamespace(dict):
         )
 
 
-class _DepNamespace(dict):
+class _DepNamespace(Namespace):
     """
     The ``dep`` namespace.
 
@@ -56,7 +58,7 @@ class _DepNamespace(dict):
         )
 
 
-class _VarNamespace(dict):
+class _VarNamespace(Namespace):
     """
     The ``var`` namespace.
 
@@ -92,7 +94,7 @@ class _VarNamespace(dict):
         )
 
 
-class _EnvNamespace(dict):
+class _EnvNamespace(Namespace):
     """
     The ``env`` namespace.
 
@@ -207,7 +209,21 @@ def _missing(kind: str, name: str, available: Iterable[str]) -> StrictUndefined:
     return StrictUndefined(hint=f"{kind} '{name}' is not defined. Available: {names}")
 
 
-class _ArgNamespace(dict):
+class _TaskNamespace(Namespace):
+    """
+    What a template can refer to in one task: ``self``, or ``dep.<task>``.
+    """
+
+    def __init__(self, reference: str, fields: Mapping[str, Any]):
+        super().__init__(fields)
+        self._reference = reference
+
+    def __missing__(self, key: str) -> Any:
+        available = [f"{self._reference}.{field}" for field in self]
+        return _missing("Reference", f"{self._reference}.{key}", available)
+
+
+class _ArgNamespace(Namespace):
     """
     The ``arg`` namespace.
 
@@ -235,7 +251,7 @@ class _ArgNamespace(dict):
         return _missing("Argument", key, self)
 
 
-class _BuiltinNamespace(dict):
+class _BuiltinNamespace(Namespace):
     """
     The ``tt`` namespace.
 
@@ -407,19 +423,24 @@ def build_task_config(
 
     dep_namespace = _DepNamespace(
         {
-            task_name: {"outputs": _OutputsNamespace(task_name, outputs)}
+            task_name: _TaskNamespace(
+                f"dep.{task_name}", {"outputs": _OutputsNamespace(task_name, outputs)}
+            )
             for task_name, outputs in (dep_outputs or {}).items()
         }
     )
 
-    self_namespace = {
-        "inputs": _FieldNamespace(
-            task_name, "inputs", inputs_named or {}, inputs_indexed or []
-        ),
-        "outputs": _FieldNamespace(
-            task_name, "outputs", outputs_named or {}, outputs_indexed or []
-        ),
-    }
+    self_namespace = _TaskNamespace(
+        "self",
+        {
+            "inputs": _FieldNamespace(
+                task_name, "inputs", inputs_named or {}, inputs_indexed or []
+            ),
+            "outputs": _FieldNamespace(
+                task_name, "outputs", outputs_named or {}, outputs_indexed or []
+            ),
+        },
+    )
 
     return {
         "var": _VarNamespace(variables or {}),

@@ -226,6 +226,65 @@ class TestMissingArguments(unittest.TestCase):
             self._render("{{ arg.token | default('y') }}")
 
 
+class TestNamesLikePythonMethods(unittest.TestCase):
+    """A name is looked up as a name, even if ``dict`` has a method called that."""
+
+    METHODS = [name for name in dir(dict) if not name.startswith("_")]
+
+    def test_every_namespace_finds_its_own_names(self):
+        values = {name: f"my {name}" for name in self.METHODS}
+        config = build_task_config(
+            variables=values | {f"lib.{name}": f"lib {name}" for name in values},
+            args=values,
+            env=values,
+            builtins=values,
+            dep_outputs={name: values for name in values},
+            inputs_named=values,
+            outputs_named=values,
+        )
+        for name in self.METHODS:
+            for reference, expected in (
+                (f"var.{name}", f"my {name}"),
+                (f"var.lib.{name}", f"lib {name}"),
+                (f"arg.{name}", f"my {name}"),
+                (f"env.{name}", f"my {name}"),
+                (f"tt.{name}", f"my {name}"),
+                (f"dep.{name}.outputs.{name}", f"my {name}"),
+                (f"self.inputs.{name}", f"my {name}"),
+                (f"self.outputs.{name}", f"my {name}"),
+            ):
+                with self.subTest(reference=reference):
+                    text = f"{{{{ {reference} }}}}"
+                    self.assertEqual(render(text, config), expected)
+
+    def test_one_that_does_not_exist_is_missing_like_any_other(self):
+        config = build_task_config()
+        for namespace in ("var", "arg", "env", "tt"):
+            with self.subTest(namespace=namespace):
+                with self.assertRaisesRegex(ValueError, "'items' is not (defined|set)"):
+                    render(f"{{{{ {namespace}.items }}}}", config)
+        self.assertEqual(render("{{ arg.items | default('y') }}", config), "y")
+
+    def test_a_task_has_only_inputs_and_outputs(self):
+        config = build_task_config(dep_outputs={"build": {"app": "a.out"}})
+        for name in ("items", "typo"):
+            for task, available in (
+                ("self", "self.inputs, self.outputs"),
+                ("dep.build", "dep.build.outputs"),
+            ):
+                with self.subTest(reference=f"{task}.{name}"):
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        f"'{task}.{name}' is not defined. Available: {available}$",
+                    ):
+                        render(f"{{{{ {task}.{name} }}}}", config)
+
+    def test_methods_of_a_value_can_still_be_used(self):
+        config = build_task_config(args={"name": "ab"}, variables={"lib.name": "cd"})
+        text = "{{ arg.name.upper() }}{{ var.lib.name.upper() }}"
+        self.assertEqual(render(text, config), "ABCD")
+
+
 class TestVariablesFromImports(unittest.TestCase):
     """Imported variables keep the dotted name that merging gives them."""
 

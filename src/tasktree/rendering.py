@@ -38,6 +38,24 @@ def _finalize(value: Any) -> Any:
     return value
 
 
+class Namespace(dict):
+    """
+    Names that a recipe's author chose, for a template to refer to.
+
+    Jinja tries an object's Python attributes before its keys, so with a plain
+    ``dict`` an argument called ``items`` would be filled in with a description
+    of the ``dict.items`` method. The names in one of these are only ever
+    looked up as keys. A subclass says what a missing one means.
+    """
+
+
+class _Environment(SandboxedEnvironment):
+    def getattr(self, obj: Any, attribute: str) -> Any:
+        if isinstance(obj, Namespace):
+            return obj[attribute]
+        return super().getattr(obj, attribute)
+
+
 def _build_environment() -> SandboxedEnvironment:
     """
     Create the Jinja2 environment used for all task rendering.
@@ -56,7 +74,7 @@ def _build_environment() -> SandboxedEnvironment:
     text can make it allocate, and an imported recipe is as able to do that
     as the root one.
     """
-    return SandboxedEnvironment(
+    return _Environment(
         undefined=StrictUndefined,
         finalize=_finalize,
         autoescape=False,
