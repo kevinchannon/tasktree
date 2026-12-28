@@ -92,6 +92,13 @@ says what changes for someone using `tt`.
 
 ### Working directories
 
+- **A runner's `working_dir` now works on the host.** It was accepted and then
+  ignored, except in containers. It is relative to the project, and a task's own
+  `working_dir` is relative to it. If a runner in one of your recipes or config
+  files sets `working_dir` and is not containerised, its tasks now run in that
+  folder, and their `inputs` and `outputs` are looked for there. To keep them
+  where they were, remove the runner's `working_dir`. The
+  [user guide](src/tasktree/README.md#execution-runners) now describes it.
 - **A task whose `working_dir` holds a template notices changes to its files.**
   They were looked for in a folder with the template's own text as its name, so
   a task with only inputs was skipped when they changed, and one with outputs
@@ -105,6 +112,10 @@ says what changes for someone using `tt`.
 
 ### Mistakes in recipes
 
+- **A mistake in a config file is reported once.** The warning was repeated many
+  times in each run.
+- **A working directory that does not exist is named as the problem.** The
+  message was "Command not found", or was about a temporary script.
 - **A dependency on a task that does not exist is reported in one line**, with
   the task that names it. It printed a Python traceback.
 - **A dependency loop is reported in one line**, showing the loop. It printed a

@@ -308,7 +308,7 @@ tasks:
     deps: [other-task]                     # Task dependencies
     inputs: [src/**/*.go]                  # Explicit input files (glob patterns)
     outputs: [dist/binary]                 # Output files (glob patterns)
-    working_dir: subproject/               # Execution directory (default: project root)
+    working_dir: subproject/               # Execution directory (default: the runner's, or the project root)
     runner: bash-strict                    # Execution runner (optional)
     private: false                         # Hide from --list output (default: false)
     task_output: all                       # Control task output: all, out, err, on-err, none (default: all)
@@ -626,6 +626,27 @@ A task re-runs when a value that its runner or interpreter uses changes. Nothing
 
 The paths that a runner is built from (`dockerfile`, `context` and `flake`) are checked before any task runs, so a task cannot create them for a later one.
 
+**Working directory.** A runner's `working_dir` is the folder that its tasks run in, relative to the project root. A task's own `working_dir` is relative to the runner's:
+
+```yaml
+runners:
+  frontend:
+    working_dir: web
+
+tasks:
+  install:
+    runner: frontend         # Runs in web/
+    inputs: [package.json]   # web/package.json
+    cmd: npm install
+
+  test:
+    runner: frontend
+    working_dir: tests       # Runs in web/tests/
+    cmd: npm test
+```
+
+An absolute path in the task replaces the runner's folder. The folder must already exist. A runner in a [configuration file](#configuration-files) can have a `working_dir` too, and it is relative to the root of whichever project uses it. For a containerised runner, it is a [folder in the container](#containerised-runners-docker) instead.
+
 **Interpreter + implied runner.** If a task sets its own `interpreter` and its runner is only *implied* (the recipe's `default` runner or the session default — not `runner:` on the task, not `--runner` on the CLI), a containerised implied runner is bypassed: the task runs on the host with that interpreter. If the task names a `runner` explicitly as well, the task's interpreter overrides the runner's configured interpreter and the task still runs in that runner.
 
 TaskTree writes the task `cmd` to a temporary script file and executes `interpreter_cmd + [script_path]`. No shebang is needed — the interpreter is specified explicitly. This works for any language on any platform.
@@ -691,6 +712,7 @@ tasks:
 | `ports` | `-p host:container` port mappings. |
 | `env_vars` | Environment variables injected into the container with `-e`. |
 | `run_as_root` | If `true`, skip user mapping and run as root in the container (see below). Defaults to `false`. |
+| `working_dir` | Folder in the container to run tasks in. See "Working directory in the container" below. |
 | `image` | An existing image to run, instead of `dockerfile`. See below. |
 | `platform` | `os/arch` of the image, such as `linux/amd64`. |
 
@@ -724,6 +746,8 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 **When a changed image re-runs tasks.** Any change to a runner's image re-runs the tasks that use it, whether to its files or to settings such as `ENV` or `USER`. TaskTree compares the image's ID, which Docker can also change when it rebuilds without its cache. So clearing the build cache, or passing `--no-cache` in a runner's build `args`, can re-run tasks when nothing else has changed.
 
 **Automatic project-root mount.** Unless a `volumes` entry already covers it, TaskTree automatically mounts the project root into the container at its own resolved path (e.g. `/home/me/project:/home/me/project`), so relative paths in commands, inputs, and outputs behave the same on the host and in the container.
+
+**Working directory in the container.** Without a `working_dir` on the runner, a task runs in the same folder of the project as it would on the host. With one, such as `working_dir: /work`, it runs there, and a task's own `working_dir` is added to the end: `src` means `/work/src`. Unlike on the host, an absolute path does not replace the runner's folder: `/src` means `/work/src` too. The task's `inputs` and `outputs` are looked for in that folder of the container.
 
 **User mapping and container identity.** By default (`run_as_root: false`), TaskTree runs the container with `--user <host-uid>:<host-gid>` so that files created in mounted volumes end up owned by the host user rather than root. This is a *numeric* UID:GID mapping — Docker does not require that UID to exist in the image's `passwd` database for file ownership to work.
 
@@ -2282,7 +2306,7 @@ tasks:
 ### Important Notes
 
 - **Timestamp consistency**: The same timestamp is used throughout a single task execution (all references to `{{ tt.timestamp }}` and `{{ tt.timestamp_unix }}` within one task will have identical values)
-- **Working directory**: `{{ tt.working_dir }}` reflects the task's `working_dir` setting, or the project root if not specified
+- **Working directory**: `{{ tt.working_dir }}` is the folder that the task runs in, from its own `working_dir` and [its runner's](#execution-runners), or the project root if neither is set. For a containerised runner it is a folder on the host, and leaves out the runner's `working_dir`
 - **Recipe vs Project**: `{{ tt.recipe_dir }}` points to where the recipe file is located, while `{{ tt.project_root }}` points to where the `.tasktree-state` file is (usually the same, but can differ)
 - **Username fallback**: If `os.getlogin()` fails, `{{ tt.user_name }}` falls back to `$USER` or `$USERNAME` environment variables, or `"unknown"` if neither is set
 - **`{{ tt.uid }}` / `{{ tt.gid }}` are POSIX only**: `os.getuid()`/`os.getgid()` don't exist on Windows, so these variables are not defined there — referencing them fails rather than rendering an empty value, unless you [give a default](#when-a-name-does-not-exist). In a runner field that surfaces as the usual "built-in variable not defined" error; in a task `cmd` it surfaces as the template engine's undefined-variable error for the task. They exist primarily to pass the host UID/GID as Docker build args; see [Containerised Runners (Docker)](#containerised-runners-docker)
