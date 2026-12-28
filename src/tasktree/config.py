@@ -291,10 +291,6 @@ def parse_config_file(path: Path) -> Optional[Runner]:
         except ValueError as e:
             raise ConfigError(f"Error in config file '{path}': {e}") from e
 
-    if "dockerfile" in runner_config:
-        # Not the default that a recipe's runner gets: see issue #306
-        runner_config = {"context": ".", **runner_config}
-
     # Note: Path validation (checking if dockerfile/context exist) is deferred to
     # execution time, as per the spec: "Validation occurs at task execution time"
     # This allows configs to reference files that may not exist on all machines

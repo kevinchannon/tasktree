@@ -25,6 +25,9 @@ says what changes for someone using `tt`.
   under the old tags are left for you to remove.
 - **A change to an image's settings now re-runs its tasks**, such as an `ENV`
   line in a Dockerfile. Only changes to its files used to count.
+- **A Docker runner in a config file now gets the documented default
+  `context`**, which is the folder holding the Dockerfile. It was the project
+  root. If a build relies on that, add `context: .` to the config file.
 - **Each containerised task re-runs once** after upgrading, because the image
   is now recorded in a different way.
 

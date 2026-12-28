@@ -796,7 +796,7 @@ Default runner settings can be configured outside of task files using configurat
 ```yaml
 runners:
   default:
-    shell:
+    interpreter:
       cmd: bash
       preamble: |
         set -euo pipefail
@@ -806,7 +806,7 @@ runners:
 ```yaml
 runners:
   default:
-    shell:
+    interpreter:
       cmd: zsh
       preamble: |
         # User-specific shell initialization
@@ -817,7 +817,7 @@ runners:
 ```yaml
 runners:
   default:
-    shell:
+    interpreter:
       cmd: bash
       preamble: |
         # System-wide shell configuration
@@ -846,7 +846,7 @@ runners:
 $ sudo tee /etc/tasktree/config.yml > /dev/null << 'EOF'
 runners:
   default:
-    shell:
+    interpreter:
       cmd: bash
       preamble: set -euo pipefail
 EOF
@@ -856,7 +856,7 @@ $ mkdir -p ~/.config/tasktree
 $ cat > ~/.config/tasktree/config.yml << 'EOF'
 runners:
   default:
-    shell:
+    interpreter:
       cmd: zsh
 EOF
 
@@ -1371,8 +1371,8 @@ Self-references follow the DRY (Don't Repeat Yourself) principle:
 # Without self-references - repetitive
 tasks:
   build:
-    inputs: [src/app-{{ var.version }}.c]
-    outputs: [build/app-{{ var.version }}.o]
+    inputs: ["src/app-{{ var.version }}.c"]
+    outputs: ["build/app-{{ var.version }}.o"]
     cmd: gcc src/app-{{ var.version }}.c -o build/app-{{ var.version }}.o
 ```
 ```yaml
@@ -2376,11 +2376,11 @@ Only runners referenced by pinned tasks are imported from the file. This prevent
 # build.yaml
 runners:
   native:
-    shell:
-      cmd: [/bin/bash, -c]
+    interpreter:
+      cmd: /bin/bash
   cross-compile:
-    shell:
-      cmd: [/bin/bash, -c]
+    interpreter:
+      cmd: /bin/bash
 
 tasks:
   compile:
@@ -2830,7 +2830,7 @@ tasks:
   package:
     desc: Create distribution archive
     deps: [compile]
-    outputs: [dist/app-{{ arg.version }}.tar.gz]
+    outputs: ["dist/app-{{ arg.version }}.tar.gz"]
     args: [version]
     cmd: |
       mkdir -p dist

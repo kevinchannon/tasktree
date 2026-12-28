@@ -259,8 +259,9 @@ def main(
 
         runners:
           default:
-            shell: zsh
-            preamble: set -euo pipefail
+            interpreter:
+              cmd: zsh
+              preamble: set -euo pipefail
 
     Examples:
 
