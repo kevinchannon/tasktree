@@ -1,0 +1,78 @@
+"""Unit tests for checking the values that a dependency is given."""
+
+import unittest
+from pathlib import Path
+
+from tasktree.graph import resolve_dependency_invocation
+from tasktree.parser import Recipe, Task
+
+
+def args_given(dep_spec, arg: dict, parent_args: dict | None = None) -> dict | None:
+    """The arguments that 'build', which takes one called 'v', is run with."""
+    recipe = Recipe(
+        tasks={
+            "build": Task(name="build", cmd="true", args=[{"v": arg}]),
+            "top": Task(name="top", cmd="true", args=["m"], deps=[dep_spec]),
+        },
+        project_root=Path("/test"),
+        recipe_path=Path("/test/tasktree.yaml"),
+    )
+    return resolve_dependency_invocation(
+        dep_spec, "top", parent_args or {}, set(), recipe
+    ).args
+
+
+class TestChoices(unittest.TestCase):
+    MODES = {"choices": ["release", "debug"]}
+
+    def test_a_value_among_the_choices_is_passed_on(self):
+        for dep_spec in ({"build": ["debug"]}, {"build": {"v": "debug"}}):
+            with self.subTest(dep_spec=dep_spec):
+                self.assertEqual(args_given(dep_spec, self.MODES), {"v": "debug"})
+
+    def test_a_value_outside_the_choices_is_refused(self):
+        for dep_spec in (
+            {"build": ["nope"]},
+            {"build": {"v": "nope"}},
+            {"build": ["{{ arg.m }}"]},
+            {"build": {"v": "{{ arg.m }}"}},
+        ):
+            with self.subTest(dep_spec=dep_spec):
+                with self.assertRaises(ValueError) as cm:
+                    args_given(dep_spec, self.MODES, {"m": "nope"})
+                self.assertEqual(
+                    str(cm.exception),
+                    "Task 'top': invalid value for argument 'v' of dependency "
+                    "'build': 'nope'\nValid choices: 'release', 'debug'",
+                )
+
+    def test_a_default_that_looks_like_a_template_is_checked(self):
+        """
+        It is not compared when the specification is parsed, because what it
+        stands for might not be known by then.
+        """
+        with self.assertRaises(ValueError) as cm:
+            args_given("build", {"default": "{{ .Names }}", **self.MODES})
+        self.assertIn("'{{ .Names }}'", str(cm.exception))
+
+    def test_a_value_is_compared_as_the_type_of_the_argument(self):
+        for value, arg, passed_on in (
+            (1, {"choices": ["1", "2"]}, 1),
+            ("1", {"choices": [1, 2]}, 1),
+            (1, {"choices": [1.0, 2.5]}, 1),
+        ):
+            with self.subTest(value=value, arg=arg):
+                self.assertEqual(
+                    args_given({"build": [value]}, arg), {"v": passed_on}
+                )
+
+    def test_a_number_outside_the_choices_is_refused(self):
+        for value in (7, "7"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as cm:
+                    args_given({"build": [value]}, {"choices": [1, 2]})
+                self.assertIn("Valid choices: 1, 2", str(cm.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

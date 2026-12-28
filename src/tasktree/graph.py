@@ -9,6 +9,7 @@ from typing import Any
 
 from tasktree.hasher import hash_args
 from tasktree.parser import (
+    ArgSpec,
     Recipe,
     Task,
     DependencyInvocation,
@@ -20,6 +21,7 @@ from tasktree.raw_merge import dep_task_names
 from tasktree.rendering import map_strings, render
 from tasktree.substitution import substitute_arguments
 from tasktree.task_config import build_dependency_arg_config
+from tasktree.types import get_click_type
 
 
 def _get_exported_arg_names(task: Task) -> set[str]:
@@ -103,9 +105,27 @@ def resolve_dependency_invocation(
     ... )
     DependencyInvocation("build", {"mode": "production"})
     """
+    filled_in = _fill_in_dependency_args(
+        dep_spec, parent_task_name, parent_args, parent_exported_args, recipe
+    )
+    invocation = parse_dependency_spec(filled_in, recipe)
+    _check_dependency_args(invocation, parent_task_name, recipe)
+    return invocation
+
+
+def _fill_in_dependency_args(
+    dep_spec: str | dict[str, Any],
+    parent_task_name: str,
+    parent_args: dict[str, Any],
+    parent_exported_args: set[str],
+    recipe: Recipe,
+) -> str | dict[str, Any]:
+    """
+    The dependency specification with the templates in its arguments filled in.
+    """
     # Anything of another shape is for parse_dependency_spec to accept or refuse
     if not isinstance(dep_spec, dict) or len(dep_spec) != 1:
-        return parse_dependency_spec(dep_spec, recipe)
+        return dep_spec
 
     context = build_dependency_arg_config(
         variables=recipe.evaluated_variables,
@@ -122,7 +142,44 @@ def resolve_dependency_invocation(
         return _render_dependency_arg(value, parent_task_name, context)
 
     task_name, arg_spec = next(iter(dep_spec.items()))
-    return parse_dependency_spec({task_name: map_strings(arg_spec, fill)}, recipe)
+    return {task_name: map_strings(arg_spec, fill)}
+
+
+def _check_dependency_args(
+    invocation: DependencyInvocation, parent_task_name: str, recipe: Recipe
+) -> None:
+    """
+    Check that a dependency is given values that its arguments allow.
+
+    Not part of parse_dependency_spec, because --tree uses that on arguments
+    whose templates are not filled in.
+    """
+    task = recipe.get_task(invocation.task_name)
+    if task is None or not invocation.args:
+        return
+
+    for spec in map(parse_arg_spec, task.args):
+        if spec.name in invocation.args and not _is_a_choice(
+            invocation.args[spec.name], spec
+        ):
+            raise ValueError(
+                f"Task '{parent_task_name}': invalid value for argument "
+                f"'{spec.name}' of dependency '{invocation.task_name}': "
+                f"{invocation.args[spec.name]!r}\n"
+                f"Valid choices: {', '.join(map(repr, spec.choices))}"
+            )
+
+
+def _is_a_choice(value: Any, spec: ArgSpec) -> bool:
+    """
+    Whether the argument allows the value, as far as its choices go.
+
+    A value can be of another type than the argument, such as a number written
+    without quotes for a str argument.
+    """
+    if spec.choices is None:
+        return True
+    return get_click_type(spec.arg_type).convert(value, None, None) in spec.choices
 
 
 def _render_dependency_arg(
