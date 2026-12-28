@@ -1154,6 +1154,9 @@ class Executor:
             # devShell environment, it provides no isolation.
             extra_env = None
             if env and isinstance(env, NixRunner):
+                env = env.with_paths_filled_in(
+                    lambda text: self._render_runner_field(text, builtin_vars)
+                )
                 devshell_env = self.nix_manager.realise_env(env, process_runner)
                 extra_env = nix_module.merge_devshell_path(
                     devshell_env, os.environ.get("PATH")
@@ -1396,10 +1399,8 @@ class Executor:
         if isinstance(env, DockerImageRunner):
             image_source = {"image": subst(env.image)}
         else:
-            image_source = {
-                "dockerfile": subst(env.dockerfile) if env.dockerfile else "",
-                "context": subst(env.context) if env.context else "",
-            }
+            filled = env.with_paths_filled_in(subst)
+            image_source = {"dockerfile": filled.dockerfile, "context": filled.context}
 
         # Create new environment with substituted values
         return replace(

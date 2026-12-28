@@ -26,10 +26,14 @@ class TestNixRunnerE2E(unittest.TestCase):
         self.project = Path(tmp.name)
         shutil.copytree(FIXTURE_FLAKE_DIR, self.project / "flake")
         (self.project / "tasktree.yaml").write_text("""
+variables:
+  dir: flake
+
 runners:
   nix:
     type: nix
-    flake: path:./flake
+    flake: path:./{{ var.dir }}
+    devshell: "{{ env.NOPE | default('default') }}"
 
 tasks:
   probe:
