@@ -580,10 +580,8 @@ class TestResolveSelfReferences(unittest.TestCase):
 
 class TestDependencyOutputsAreRendered(unittest.TestCase):
     """
-    A dependency's output path is data by the time it lands in another
-    task's text, and that text is itself about to be rendered -- so the
-    path has to go in rendered, or it is rendered a second time (schema
-    pipeline slice 10d).
+    A dependency's output path is data to the task that names it, so it is
+    rendered as the dependency's own, and kept for the renderer to put in.
     """
 
     def _recipe(self, producer_outputs, consumer_cmd, producer_args=None):
@@ -615,7 +613,10 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
             recipe, [("build", None), ("package", None)], render_pattern=render
         )
 
-        self.assertEqual(tasks["package"].cmd, "ship out/rendered/app")
+        self.assertEqual(
+            tasks["package"].dependency_outputs, {"build": {"bundle": "out/rendered/app"}}
+        )
+        self.assertEqual(tasks["package"].cmd, "ship {{ dep.build.outputs.bundle }}")
         self.assertEqual(seen, [("out/{{ var.dir }}/app", "build")])
 
     def test_it_renders_against_the_dependencys_own_arguments(self):
@@ -661,10 +662,8 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
 
     def test_a_named_input_is_rendered_like_an_anonymous_one(self):
         """
-        Every place a dependency's output path lands has to go through the
-        renderer, or the path is rendered later in the *consumer's* context
-        with the consumer's arguments -- which is the mistake render_output
-        exists to prevent. The named branch was the one that missed it.
+        Every field has to be searched for the outputs it names, whatever
+        shape it has.
         """
         recipe, tasks = self._consumer_recipe(
             {"inputs": [{"src": "{{ dep.build.outputs.bundle }}"}]}
@@ -676,7 +675,9 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
             render_pattern=lambda pattern, task, args: "out/rendered/app",
         )
 
-        self.assertEqual(tasks["package"].inputs, [{"src": "out/rendered/app"}])
+        self.assertEqual(
+            tasks["package"].dependency_outputs, {"build": {"bundle": "out/rendered/app"}}
+        )
 
     def test_an_anonymous_input_is_rendered(self):
         recipe, tasks = self._consumer_recipe(
@@ -689,7 +690,9 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
             render_pattern=lambda pattern, task, args: "out/rendered/app",
         )
 
-        self.assertEqual(tasks["package"].inputs, ["out/rendered/app"])
+        self.assertEqual(
+            tasks["package"].dependency_outputs, {"build": {"bundle": "out/rendered/app"}}
+        )
 
     def test_an_argument_default_is_rendered(self):
         """The other site that was passing the path along unrendered."""
@@ -707,11 +710,8 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
             tasks["package"].args[0]["target"]["default"], "out/rendered/app"
         )
 
-    def test_an_unrenderable_path_is_used_as_it_stands(self):
-        """
-        One bad path must not fail the whole execution order; the field
-        that uses it reports it instead.
-        """
+    def test_a_path_that_cannot_be_rendered_is_reported(self):
+        """Nothing renders it later, so the task would be given the template."""
         recipe, tasks = self._recipe(
             [{"bundle": "out/{{ arg.gone }}/app"}],
             "ship {{ dep.build.outputs.bundle }}",
@@ -720,11 +720,10 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
         def render(pattern, task, args):
             raise ValueError("undefined")
 
-        resolve_dependency_output_references(
-            recipe, [("build", None), ("package", None)], render_pattern=render
-        )
-
-        self.assertEqual(tasks["package"].cmd, "ship out/{{ arg.gone }}/app")
+        with self.assertRaisesRegex(ValueError, "arg.gone.*task 'build'.*undefined"):
+            resolve_dependency_output_references(
+                recipe, [("build", None), ("package", None)], render_pattern=render
+            )
 
 
 class TestResolveDependencyInvocation(unittest.TestCase):

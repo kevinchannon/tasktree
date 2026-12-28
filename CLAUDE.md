@@ -69,7 +69,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/executor.py`** (~2,260 lines): Task execution logic, incremental execution engine, state tracking, built-in variables, subprocess management, and the rendering of task fields and patterns at the point each is used
 - **`src/tasktree/graph.py`** (~730 lines): Dependency resolution using graphlib.TopologicalSorter, parameterized dependencies, cycle detection, implicit inputs inherited from dependencies
 - **`src/tasktree/raw_merge.py`** (~680 lines): Import merging on plain dicts — namespacing, `run_in` blanket overrides, pinned-runner rewrites, variable-reference rewriting, reachability and pruning — all before any object is built, so the schema has a tree to validate
-- **`src/tasktree/substitution.py`** (~330 lines): The remaining regex substituters: dependency outputs, self-references, and variables used in other variables. Task, runner and interpreter fields, and the arguments passed to dependencies, render through `rendering.py` instead
+- **`src/tasktree/substitution.py`** (~330 lines): Finds and checks the output that a `dep.*` reference names, and the remaining regex substituters, which fill in dependency outputs and self-references in argument defaults. Everything else renders through `rendering.py`
 - **`src/tasktree/docker.py`** (~490 lines): Docker image building and container execution, user mapping, volume mounts, build args
 - **`src/tasktree/process_runner.py`** (~410 lines): Subprocess execution and task output modes
 - **`src/tasktree/config.py`** (~300 lines): Machine-level configuration loading — a second entry point for runner construction, which validates its runner against the recipe schema's runner definition
@@ -122,7 +122,10 @@ and the order carries the guarantees:
    expensive `eval:` or a sensitive `read:` only happens when it is needed.
    `--list`, `--show` and `--tree` only print, so they evaluate just the
    variables behind what they print (`Recipe.evaluate_for_display`), and one
-   they cannot evaluate is printed as written, in red.
+   they cannot evaluate is printed as written, in red. Only the recipe's own
+   text is a template: file contents, `eval:` output and environment values are
+   data. A variable that uses more than other variables is kept as a template
+   (`Recipe.variable_templates`) for step 7.
 6. **Build** the `Task` and runner objects from the validated tree, and render
    the fields that cannot wait for a point of use: a task's `desc`, printed by
    `--list` with nothing running, and its argument specs, settled before the
@@ -136,8 +139,9 @@ and the order carries the guarantees:
 Two consequences worth knowing. A pattern left unrendered would be matched
 literally and match nothing, which reads as "no inputs changed" rather than as
 an error — so patterns render where they are used, not earlier. And a path
-injected into another field (a dependency's output, a self-reference) goes in
-*rendered*, because the text receiving it is itself about to be rendered.
+used in another field (a dependency's output, a self-reference), like a variable
+kept as a template, is rendered by itself and goes in as data. Never paste one
+into text that is about to be rendered: that would expand it a second time.
 
 ### Key Dependencies
 

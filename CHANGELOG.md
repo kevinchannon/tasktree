@@ -64,8 +64,27 @@ says what changes for someone using `tt`.
 
 ### Variables
 
-- **A variable defined with `eval:` can use other variables** in its command. If
-  the task did not use them itself, they were reported as not defined.
+- **The command of an `eval:` variable is filled in before it runs.** It can use
+  `{{ var.* }}`, `{{ env.* }}` and the `{{ tt.* }}` that do not depend on a
+  task, such as `cat {{ var.path }}`. The shell was given the braces as they
+  were written, so this worked only for a command that printed them. Using
+  `{{ arg.* }}`, `{{ tt.task_name }}` or anything else that belongs to a task is
+  now an error, because no task is running yet. Any other braces, such as a Go
+  template, are left for the command.
+- **Filters and other expressions work on variables used in variables**, such as
+  `"{{ var.name | upper }}"`. They were left as they were written.
+- **A variable that uses `env.*`, `tt.*`, `arg.*`, `self.*` or `dep.*` works
+  wherever those do**, such as in a runner, in the arguments passed to a
+  dependency and with a filter. Before, some places used its text as written.
+- **Filters work on the outputs of dependencies**, as in
+  `{{ dep.build.outputs.app | upper }}`.
+- **A task that uses such a variable, or the output of a dependency, runs once
+  more** after upgrading.
+- **Text from outside a recipe is no longer a template (breaking).** The contents
+  of a `read:` file, the output of an `eval:` command and the value of an
+  environment variable are used exactly as they are. `{{ env.SECRET }}` in a file
+  was replaced with the value of `SECRET`. If you relied on this, put the
+  reference in the recipe, next to the variable: `"{{ var.text }}-{{ var.name }}"`.
 - **A `read:` path in an imported recipe is relative to that recipe.** It was
   relative to the main recipe, so a recipe in another folder could not read its
   own files. If you wrote such a path to suit the main recipe, change it to be

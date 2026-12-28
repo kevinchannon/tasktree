@@ -9,8 +9,9 @@ Jinja2 errors are intercepted and translated into actionable, Tasktree-flavoured
 messages. Users should never see a raw Jinja2 traceback.
 """
 
+import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from jinja2 import (
@@ -122,6 +123,28 @@ def _translate_reserved(text: str) -> str:
     return sub_in_code(_DEP_OUTPUT, r'dep["\1"].outputs.\2', text)
 
 
+def _quote_unusual_variable_names(text: str, variables: Mapping[str, Any]) -> str:
+    """
+    Rewrite ``var.my-name`` as ``var["my-name"]`` for the variables there are.
+
+    A recipe can give a variable any name without a dot, but to Jinja that is
+    ``var.my`` minus ``name``. Only the names of real variables are rewritten,
+    so it is still a subtraction if there is no variable called ``my-name``.
+    """
+    unusual = [
+        name
+        for name in variables
+        if not all(part.isidentifier() for part in name.split("."))
+    ]
+    if not unusual:
+        return text
+    longest_first = "|".join(map(re.escape, sorted(unusual, key=len, reverse=True)))
+    pattern = re.compile(rf"(?<![\w.])var\s*\.\s*({longest_first})(?![\w-])")
+    return sub_in_code(
+        pattern, lambda match: f"var[{json.dumps(match[1], ensure_ascii=False)}]", text
+    )
+
+
 def _alias_reserved(context: dict[str, Any]) -> dict[str, Any]:
     """Expose the ``self`` namespace under the non-reserved alias."""
     if "self" not in context:
@@ -151,6 +174,7 @@ def render(text: str, context: dict[str, Any], task_name: str | None = None) -> 
     where = f" in task '{task_name}'" if task_name else ""
 
     text = _translate_reserved(text)
+    text = _quote_unusual_variable_names(text, context.get("var") or {})
     context = _alias_reserved(context)
 
     try:
@@ -187,6 +211,8 @@ def map_strings(value: Any, fill: Callable[[str], str]) -> Any:
 
 
 _EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+_ONLY_A_VARIABLE = re.compile(r"\{\{\s*var\s*\.[^\s}|()]+\s*\}\}")
+_STATEMENT = re.compile(r"\{%[-+]?\s*(?:if|for|set|raw|with|filter|macro|call)\b")
 
 
 def render_variables(text: str, variables: Mapping[str, Any]) -> str:
@@ -215,6 +241,47 @@ def render_variables(text: str, variables: Mapping[str, Any]) -> str:
             # Displaying a task must not fail on what running it would report
             return expression
 
+    return sub_expressions(_EXPRESSION, fill, text)
+
+
+def render_references(
+    text: str, context: dict[str, Any], pending: Collection[str] = ()
+) -> str:
+    """
+    Fill in the expressions that refer to something in the context.
+
+    An expression that also needs something else is left as written, for
+    whatever can fill it in. So are braces that refer to nothing: they belong to
+    the command that the text is for, as in ``docker ps --format '{{.Names}}'``.
+
+    Args:
+    text: Template text
+    context: Mapping of namespace name to values, as for ``render``
+    pending: Variables that are not filled in yet. What is held for one can be
+    put in place of it, but not worked with, as a filter would.
+
+    Returns:
+    The text with those expressions replaced by their values
+
+    Raises:
+    ValueError: If one of them cannot be filled in
+    """
+
+    def needs(part: str) -> set[str]:
+        refs = collect_template_refs(part)
+        needed = {prefix for prefix, names in refs.items() if names}
+        return needed | {"pending"} if refs["var"] & {*pending} else needed
+
+    def fill(match: re.Match) -> str:
+        expression = match.group(0)
+        if _ONLY_A_VARIABLE.fullmatch(expression):
+            return render(expression, context)
+        needed = needs(expression)
+        return render(expression, context) if needed and needed <= {*context} else expression
+
+    # What a statement does depends on the text around it
+    if _STATEMENT.search(text):
+        return render(text, context) if needs(text) <= {*context} else text
     return sub_expressions(_EXPRESSION, fill, text)
 
 

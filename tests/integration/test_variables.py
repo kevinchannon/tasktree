@@ -446,9 +446,9 @@ class TestVariablesIntegration(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
-    def test_file_read_with_variable_expansion(self):
+    def test_a_reference_in_a_file_is_not_expanded(self):
         """
-        Test file contains variable references.
+        Test a file's contents are used exactly as they are.
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
@@ -457,7 +457,7 @@ class TestVariablesIntegration(unittest.TestCase):
             config_file = project_root / "config.txt"
             config_file.write_text("server-{{ var.environment }}")
 
-            copy_fixture_files("file_read_with_variable_expansion", project_root)
+            copy_fixture_files("file_read_with_reference_in_it", project_root)
 
             original_cwd = os.getcwd()
             try:
@@ -467,10 +467,9 @@ class TestVariablesIntegration(unittest.TestCase):
                 result = self.runner.invoke(app, ["test"], env=self.env)
                 self.assertEqual(result.exit_code, 0)
 
-                # Verify variable expansion happened
                 output_file = project_root / "result.txt"
                 content = output_file.read_text().strip()
-                self.assertEqual(content, "server-prod")
+                self.assertEqual(content, "server-{{ var.environment }}")
 
             finally:
                 os.chdir(original_cwd)
@@ -756,8 +755,8 @@ class TestReadVariablesAreDecodedAsUtf8(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
-    def test_a_reference_inside_such_a_file_is_still_found(self):
-        """The discovery scan is the path that lacked the encoding."""
+    def test_such_a_file_is_used_as_it_is(self):
+        """What looks like a reference in it is only text."""
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             original_cwd = os.getcwd()
@@ -780,7 +779,7 @@ class TestReadVariablesAreDecodedAsUtf8(unittest.TestCase):
 
                 self.assertEqual(result.exit_code, 0, result.stdout)
                 self.assertIn(
-                    "wholly", (root / "out.txt").read_text(encoding="utf-8")
+                    "{{ var.who }}", (root / "out.txt").read_text(encoding="utf-8")
                 )
             finally:
                 os.chdir(original_cwd)

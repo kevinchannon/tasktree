@@ -796,21 +796,21 @@ class Executor:
         if only:
             force = True
 
-        # Resolve execution order
+        # The target can name its dependencies' outputs even if they don't run
+        full_order = resolve_execution_order(self.recipe, task_name, args_dict)
         if only:
             # Only execute the target task, skip dependencies
             execution_order = [(task_name, args_dict)]
             self.logger.debug(f"Skipping dependencies (--only mode)")
         else:
             # Execute task and all dependencies
-            execution_order = resolve_execution_order(self.recipe, task_name, args_dict)
+            execution_order = full_order
             task_names = [name for name, _ in execution_order]
             self.logger.debug(f"Execution order: {' -> '.join(task_names)}")
 
-        # Resolve dependency output references in topological order
-        # This substitutes {{ dep.*.outputs.* }} templates before execution
+        # Work out the paths behind {{ dep.*.outputs.* }}, in topological order
         resolve_dependency_output_references(
-            self.recipe, execution_order, render_pattern=self.render_pattern
+            self.recipe, full_order, render_pattern=self.render_pattern
         )
 
         # Resolve self-references in topological order
@@ -1527,8 +1527,7 @@ class Executor:
             self._rendered_self_maps(task, args_dict),
         )
 
-    @staticmethod
-    def _validate_no_working_dir_circular_ref(text: str) -> None:
+    def _validate_no_working_dir_circular_ref(self, text: str) -> None:
         """
         Validate that working_dir field does not contain {{ tt.working_dir }}.
 
@@ -1540,12 +1539,7 @@ class Executor:
         Raises:
         ExecutionError: If {{ tt.working_dir }} placeholder is found
         """
-        import re
-
-        # Pattern to match {{ tt.working_dir }} specifically
-        pattern = re.compile(r"\{\{\s*tt\s*\.\s*working_dir\s*}}")
-
-        if pattern.search(text):
+        if "working_dir" in self.recipe.references(text)["tt"]:
             raise ExecutionError(
                 "Cannot use {{ tt.working_dir }} in the 'working_dir' field.\n\n"
                 "This creates a circular dependency (working_dir cannot reference itself).\n"
@@ -1564,9 +1558,8 @@ class Executor:
         """
         Render a task field against the namespaces available to it.
 
-        Dependency outputs (dep.*) are resolved in an earlier phase, so what
-        remains at execution time is built-ins, arguments, the environment,
-        variables, and -- for fields given self_maps -- the task's own
+        Those are built-ins, arguments, the environment, variables, the outputs
+        of dependencies, and -- for fields given self_maps -- the task's own
         inputs and outputs.
 
         Args:
@@ -1592,6 +1585,8 @@ class Executor:
 
         config = build_task_config(
             variables=self.recipe.evaluated_variables,
+            variable_templates=self.recipe.variable_templates,
+            dep_outputs=self._dependency_outputs(task_name),
             args=regular_args,
             exported_args=exported_args,
             builtins=builtin_vars,
@@ -1599,6 +1594,11 @@ class Executor:
             **(self_maps or {}),
         )
         return render(text, config, task_name=task_name)
+
+    def _dependency_outputs(self, task_name: str) -> dict[str, dict[str, str]]:
+        """The outputs of dependencies that a task refers to, by dependency."""
+        task = self.recipe.get_task(task_name)
+        return task.dependency_outputs if task else {}
 
     def _rendered_self_maps(
         self, task: Task, args_dict: dict[str, Any] | None = None
@@ -1640,7 +1640,9 @@ class Executor:
                 resolved_so_far,
             )
 
-        return render_own_patterns(task.name, task.inputs, task.outputs, render)
+        return render_own_patterns(
+            task.name, task.inputs, task.outputs, render, self.recipe.references
+        )
 
     @staticmethod
     def _split_task_args(
@@ -1739,13 +1741,11 @@ class Executor:
 
     def _pattern_args(self, task: Task) -> set[str]:
         """The arguments the task's own patterns name."""
-        from tasktree.template_refs import collect_template_refs
-
         named: set[str] = set()
         for pattern in self._own_pattern_texts(task):
             named |= {
                 reference.split(".")[0]
-                for reference in collect_template_refs(pattern)["arg"]
+                for reference in self.recipe.references(pattern)["arg"]
             }
         return named
 
@@ -1902,7 +1902,9 @@ class Executor:
         from tasktree.task_config import build_runner_config
 
         context = build_runner_config(
-            variables=self.recipe.evaluated_variables, builtins=builtin_vars
+            variables=self.recipe.evaluated_variables,
+            builtins=builtin_vars,
+            variable_templates=self.recipe.variable_templates,
         )
         return render(text, context)
 
@@ -2387,7 +2389,12 @@ class Executor:
             self._interpreter_identity(resolved.interpreter),
             referenced_values=self.recipe.referenced_values(
                 task.name, resolved.runner_name, resolved.interpreter
-            ),
+            )
+            | {
+                f"dep.{dep_name}.outputs.{output_name}": path
+                for dep_name, outputs in task.dependency_outputs.items()
+                for output_name, path in outputs.items()
+            },
         )
 
     def _input_files_to_modified_times(

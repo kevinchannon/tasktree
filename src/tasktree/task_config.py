@@ -12,12 +12,13 @@ tested independently of resolution and rendering.
 """
 
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import partial
 from typing import Any
 
 from jinja2 import StrictUndefined
 
-from tasktree.rendering import Namespace
+from tasktree.rendering import Namespace, render
 
 
 class _OutputsNamespace(Namespace):
@@ -76,25 +77,60 @@ class _VarNamespace(Namespace):
     A name is only ever looked up in full. An imported file and the root one
     can each define ``greeting``, so within ``var.build`` the bare name would
     find the wrong one.
+
+    A variable whose own text needs more than other variables is held as a
+    template. It is filled in when it is used, with what the user of it has, and
+    the result goes in as data.
     """
 
-    def __init__(self, variables: Mapping[str, Any], prefix: str = ""):
+    def __init__(
+        self,
+        variables: Mapping[str, Any],
+        prefix: str = "",
+        fill_ins: Mapping[str, Callable[[], str]] | None = None,
+    ):
         super().__init__(variables)
         self._prefix = prefix
+        self._fill_ins = fill_ins or {}
 
     def __contains__(self, key: object) -> bool:
         return dict.__contains__(self, f"{self._prefix}{key}")
 
     def __getitem__(self, key: str) -> Any:
         qualified = f"{self._prefix}{key}"
+        if qualified in self._fill_ins:
+            return self._fill_ins[qualified]()
         if dict.__contains__(self, qualified):
             return dict.__getitem__(self, qualified)
         if any(name.startswith(f"{qualified}.") for name in self):
-            return _VarNamespace(self, prefix=f"{qualified}.")
+            return _VarNamespace(self, f"{qualified}.", self._fill_ins)
         raise ValueError(
             f"Variable '{qualified}' is not defined. "
             f"Variables must be defined before use."
         )
+
+
+def _with_variables(
+    context: dict[str, Any],
+    variables: Mapping[str, Any] | None,
+    templates: Mapping[str, str] | None,
+) -> dict[str, Any]:
+    """
+    Add the ``var`` namespace to the other namespaces that a field can use.
+
+    Args:
+    context: The other namespaces, which the templates can use too
+    variables: Evaluated variables
+    templates: The text of the variables that are filled in when they are used
+    """
+    complete = dict(context)
+    fill_ins = {
+        name: partial(render, text, complete)
+        for name, text in (templates or {}).items()
+    }
+    # Added to the same dict, so that a template can use other variables too
+    complete["var"] = _VarNamespace(variables or {}, fill_ins=fill_ins)
+    return complete
 
 
 class _EnvNamespace(Namespace):
@@ -286,6 +322,7 @@ def build_runner_config(
     variables: Mapping[str, str] | None = None,
     builtins: Mapping[str, str] | None = None,
     env: Mapping[str, str] | None = None,
+    variable_templates: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """
     Assemble the rendering context for runner and interpreter fields.
@@ -305,11 +342,14 @@ def build_runner_config(
     A context dict with ``var``, ``env`` and ``tt`` keys suitable for passing to
     ``rendering.render``.
     """
-    return {
-        "var": _VarNamespace(variables or {}),
-        "env": _EnvNamespace(env if env is not None else os.environ),
-        "tt": _BuiltinNamespace(builtins or {}),
-    }
+    return _with_variables(
+        {
+            "env": _EnvNamespace(env if env is not None else os.environ),
+            "tt": _BuiltinNamespace(builtins or {}),
+        },
+        variables,
+        variable_templates,
+    )
 
 
 class _UnavailableNamespace:
@@ -342,6 +382,54 @@ _BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
 }
 
 
+def build_variable_config(variables: Mapping[str, str]) -> dict[str, Any]:
+    """
+    Assemble the context for a variable's own text: the variables before it.
+
+    What it uses besides them is filled in by whatever uses the variable.
+    """
+    return {"var": _VarNamespace(variables)}
+
+
+_NO_TASK_YET = "variables are worked out before any task runs"
+
+
+def build_eval_config(
+    variables: Mapping[str, str],
+    builtins: Mapping[str, str],
+    variable_templates: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """
+    Assemble the context for the command of an ``eval:`` variable.
+
+    It runs before any task does, so only what does not depend on one can be
+    used. The rest is here to say why it cannot.
+
+    Args:
+    variables: The variables evaluated so far (the ``var`` namespace)
+    builtins: The built-in variables known by then (the ``tt`` namespace)
+
+    Returns:
+    A context dict with a key for each namespace, suitable for passing to
+    ``rendering.render``.
+    """
+    usable = {
+        "env": _EnvNamespace(os.environ),
+        "tt": _BuiltinNamespace(
+            builtins,
+            dict.fromkeys(
+                ("task_name", "working_dir", "timestamp", "timestamp_unix"),
+                _NO_TASK_YET,
+            ),
+        ),
+    }
+    unavailable = {
+        prefix: _UnavailableNamespace(prefix, _NO_TASK_YET, ["var", *usable])
+        for prefix in ("arg", "self", "dep")
+    }
+    return _with_variables(usable | unavailable, variables, variable_templates)
+
+
 def build_dependency_arg_config(
     *,
     variables: Mapping[str, str],
@@ -349,6 +437,7 @@ def build_dependency_arg_config(
     exported_args: set[str],
     builtins: Mapping[str, str],
     env: Mapping[str, str] | None = None,
+    variable_templates: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """
     Assemble the context for the arguments a task passes to its dependencies.
@@ -370,21 +459,22 @@ def build_dependency_arg_config(
     """
     regular_args = {k: v for k, v in args.items() if k not in exported_args}
     usable = {
-        "var": _VarNamespace(variables),
         "arg": _ArgNamespace(regular_args, exported_args),
         "env": _EnvNamespace(env if env is not None else os.environ),
         "tt": _BuiltinNamespace(builtins, _BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS),
     }
-    return usable | {
+    names = ["var", *usable]
+    unavailable = {
         "self": _UnavailableNamespace(
-            "self", "a task's own inputs and outputs are filled in later", [*usable]
+            "self", "a task's own inputs and outputs are filled in later", names
         ),
         "dep": _UnavailableNamespace(
             "dep",
             "the outputs of dependencies are not known until the dependencies are",
-            [*usable],
+            names,
         ),
     }
+    return _with_variables(usable | unavailable, variables, variable_templates)
 
 
 def build_task_config(
@@ -400,6 +490,7 @@ def build_task_config(
     inputs_indexed: Sequence[str] | None = None,
     outputs_named: Mapping[str, str] | None = None,
     outputs_indexed: Sequence[str] | None = None,
+    variable_templates: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """
     Assemble the rendering context for a single task.
@@ -419,6 +510,8 @@ def build_task_config(
     inputs_indexed: All inputs in YAML order (``self.inputs.<index>``)
     outputs_named: Named outputs of the current task (``self.outputs.<name>``)
     outputs_indexed: All outputs in YAML order (``self.outputs.<index>``)
+    variable_templates: The text of the variables that are filled in when they
+    are used, because they need more than other variables
 
     Returns:
     A context dict with ``var``, ``arg``, ``env``, ``tt``, ``dep`` and ``self``
@@ -447,11 +540,14 @@ def build_task_config(
         },
     )
 
-    return {
-        "var": _VarNamespace(variables or {}),
-        "arg": _ArgNamespace(args or {}, exported_args or set()),
-        "env": env_snapshot,
-        "tt": _BuiltinNamespace(builtins or {}),
-        "dep": dep_namespace,
-        "self": self_namespace,
-    }
+    return _with_variables(
+        {
+            "arg": _ArgNamespace(args or {}, exported_args or set()),
+            "env": env_snapshot,
+            "tt": _BuiltinNamespace(builtins or {}),
+            "dep": dep_namespace,
+            "self": self_namespace,
+        },
+        variables,
+        variable_templates,
+    )
