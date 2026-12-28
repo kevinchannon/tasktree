@@ -173,7 +173,7 @@ class TestEvalCommands(FilledInCommandTestCase):
         (self.root / "file.txt").write_text("text")
         for expected, command in (
             ("text", f"{PRINT_FILE} {{{{ var.name }}}}"),
-            ("text", f'{PRINT_FILE} "{{{{ tt.recipe_dir }}}}/{{{{ var.name }}}}"'),
+            ("text", f'{PRINT_FILE} "{{{{ tt.recipe_dir }}}}{os.sep}{{{{ var.name }}}}"'),
             ("FILE.TXT", "echo {{ var.name | upper }}"),
             ("from-the-environment", "echo {{ env.TT_TEST_E }}"),
         ):
@@ -182,6 +182,15 @@ class TestEvalCommands(FilledInCommandTestCase):
                     self._filled_in({"name": "file.txt", "last": {"eval": command}}),
                     expected,
                 )
+
+    def test_a_command_is_filled_in_for_a_command_that_only_prints(self):
+        self._write("tasktree.yaml", {
+            "variables": {"a": "one", "last": {"eval": "echo {{ var.a }}-two"}},
+            "tasks": {"main": {"desc": "{{ var.last }}", "cmd": "x"}},
+        })
+        recipe = parse_recipe(self.root / "tasktree.yaml", for_display=True)
+        recipe.evaluate_for_display(["main"], ["desc"])
+        self.assertEqual(recipe.tasks["main"].desc, "one-two")
 
     def test_braces_that_are_for_the_command_are_left(self):
         self.assertEqual(
@@ -195,7 +204,9 @@ class TestEvalCommands(FilledInCommandTestCase):
             "tt.working_dir", "tt.timestamp",
         ):
             with self.subTest(reference=reference):
-                with self.assertRaisesRegex(ValueError, "before any task runs"):
+                with self.assertRaisesRegex(
+                    ValueError, "(?s)'last'.*before any task runs"
+                ):
                     self._filled_in({"last": {"eval": f"echo {{{{ {reference} }}}}"}})
 
 
@@ -239,6 +250,13 @@ class TestTextFromOutsideTheRecipe(FilledInCommandTestCase):
                 "a": "one", "last": {"env": "TT_TEST_NOT_SET", "default": default},
             }),
             "one-main",
+        )
+        self.assertEqual(
+            self._filled_in({
+                "empty": {"env": "TT_TEST_NOT_SET", "default": ""},
+                "last": "[{{ var.empty }}]",
+            }),
+            "[]",
         )
 
 

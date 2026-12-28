@@ -1309,9 +1309,9 @@ def _resolve_variable_value(
     ValueError: If the variable uses itself or validation fails
     """
     if _is_eval_reference(raw_value):
-        command = raw_value["eval"]
-        _check_does_not_use_itself(name, command)
-        command = render_references(command, build_eval_config(resolved, builtins or {}))
+        command = _fill_in(
+            name, raw_value["eval"], build_eval_config(resolved, builtins or {})
+        )
         return _resolve_eval_variable(name, command, file_path, recipe_data)
 
     if _is_file_read_reference(raw_value):
@@ -1323,13 +1323,15 @@ def _resolve_variable_value(
     if _is_env_variable_reference(raw_value):
         if not _uses_default(raw_value):
             return _resolve_env_variable(name, raw_value["env"])
-        return _fill_in_variables(name, raw_value["default"], resolved)
+        return _fill_in(
+            name, raw_value["default"], build_variable_config(resolved)
+        )
 
     validator = get_click_type(_infer_variable_type(raw_value))
     value = validator.convert(raw_value, None, None)
     # Lowercase for booleans, to match YAML and shell conventions
     text = str(value).lower() if isinstance(value, bool) else str(value)
-    return _fill_in_variables(name, text, resolved)
+    return _fill_in(name, text, build_variable_config(resolved))
 
 
 def _uses_default(env_reference: dict[str, Any]) -> bool:
@@ -1345,10 +1347,13 @@ def _check_does_not_use_itself(name: str, text: str) -> None:
         raise ValueError(f"Circular reference detected in variables: {name} -> {name}")
 
 
-def _fill_in_variables(name: str, text: str, resolved: dict[str, str]) -> str:
-    """Fill in the variables that a variable's own text uses."""
+def _fill_in(name: str, text: str, context: dict[str, Any]) -> str:
+    """Fill in a variable's own text, as far as the context allows."""
     _check_does_not_use_itself(name, text)
-    return render_references(text, build_variable_config(resolved))
+    try:
+        return render_references(text, context)
+    except ValueError as e:
+        raise ValueError(f"Variable '{name}' cannot be worked out: {e}") from e
 
 
 def _text_using_variables(raw_value: Any) -> str:
