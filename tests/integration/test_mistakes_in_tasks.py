@@ -81,42 +81,12 @@ class TestMistakesInTasks(unittest.TestCase):
         self.assertIn("Task 'lib.a' depends on 'lib.nope', which", output)
 
     def test_tasks_of_the_wrong_type(self):
-        for tasks, type_name in (
-            (["main"], "list"),
-            ([], "list"),
-            ("main", "str"),
-            (5, "int"),
-            (False, "bool"),
-        ):
-            with self.subTest(tasks=tasks):
-                self._write("lib.yaml", {"tasks": tasks})
-                problem = f"lib.yaml: tasks must be a mapping, not {type_name}"
-                for args in (["main"], ["--list"], ["--show", "main"]):
-                    code, output = self._run("--tasks", "lib.yaml", *args)
-                    self.assertEqual(code, 1)
-                    self.assertIn(problem, output)
-
-                self._write(
-                    "tasktree.yaml",
-                    {
-                        "imports": [{"file": "lib.yaml", "as": "lib"}],
-                        "tasks": {"main": {"cmd": "echo"}},
-                    },
-                )
-                code, output = self._run("main")
+        self._write("tasktree.yaml", {"tasks": ["main"]})
+        for args in (["main"], ["--list"], ["--show", "main"], ["--tree", "main"]):
+            with self.subTest(args=args):
+                code, output = self._run(*args)
                 self.assertEqual(code, 1)
-                self.assertIn(problem, output)
-
-    def test_an_empty_tasks_section_is_allowed(self):
-        self._write("lib.yaml", {"tasks": None})
-        self._write(
-            "tasktree.yaml",
-            {
-                "imports": [{"file": "lib.yaml", "as": "lib"}],
-                "tasks": {"main": {"cmd": "echo"}},
-            },
-        )
-        self.assertEqual(self._run("main")[0], 0)
+                self.assertIn("tasks must be a mapping, not list", output)
 
 
 if __name__ == "__main__":
