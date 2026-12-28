@@ -45,7 +45,6 @@ says what changes for someone using `tt`.
   It was filled in with a description of a Python method.
 - **The methods of a Python dictionary cannot be called on a namespace**, as in
   `{{ env.get('HOME') }}`. Use `{{ env.HOME | default('/root') }}` instead.
-
 - **Filters and conditionals now work on `var.*` in runners**, as in
   `{{ var.mode | upper }}`. Only `{{ var.mode }}`, written exactly like that,
   was filled in.
@@ -54,6 +53,11 @@ says what changes for someone using `tt`.
 - **A misspelled `var.*` name in a runner is reported when the task runs**, as
   in a command, so the task's dependencies run first.
 - **A task whose runner uses `var.*` re-runs once** after upgrading.
+- **Templates now work in a runner's `dockerfile`, `context`, `flake` and
+  `devshell`.** A path with a template in it was never found. Mistakes in these
+  fields are still reported before any task runs.
+- **`--list`, `--show` and `--tree` no longer fail when a Dockerfile or a flake
+  is missing.** They only print, so they do not need it.
 
 ### Input and output patterns
 
