@@ -67,6 +67,64 @@ def substitute_arguments(text: str, args: dict[str, Any]) -> str:
     return PLACEHOLDER_PATTERN.sub(replace_match, text)
 
 
+def dependency_output_path(
+    dep_task_name: str,
+    output_name: str,
+    current_task_name: str,
+    current_task_deps: list[str],
+    resolved_tasks: dict[str, Any],
+    render_output: Callable[[str, Any], str] | None = None,
+) -> str:
+    """
+    The path that ``{{ dep.<task>.outputs.<name> }}`` stands for.
+
+    Args:
+    dep_task_name: The task it names
+    output_name: The output it names
+    current_task_name: The task it is written in (for error messages)
+    current_task_deps: The dependencies of the task it is written in
+    resolved_tasks: The tasks before that one, by name
+    render_output: Renders the dependency's output path, given the path and the
+    dependency's Task. Without it the path is used as it stands.
+
+    Raises:
+    ValueError: If the task doesn't exist, isn't a dependency, or doesn't have
+    the named output
+    """
+    if dep_task_name not in resolved_tasks:
+        raise ValueError(
+            f"Task '{current_task_name}' references output from unknown task '{dep_task_name}'.\n"
+            f"Check the task name in {{{{ dep.{dep_task_name}.outputs.{output_name} }}}}"
+        )
+
+    if dep_task_name not in current_task_deps:
+        raise ValueError(
+            f"Task '{current_task_name}' references output from '{dep_task_name}' "
+            f"but does not list it as a dependency.\n"
+            f"Add '{dep_task_name}' to the deps list:\n"
+            f"  deps: [{', '.join(current_task_deps + [dep_task_name])}]"
+        )
+
+    dep_task = resolved_tasks[dep_task_name]
+
+    if output_name not in dep_task._output_map:
+        available = list(dep_task._output_map.keys())
+        available_msg = (
+            ", ".join(available)
+            if available
+            else "(none - all outputs are anonymous)"
+        )
+        raise ValueError(
+            f"Task '{current_task_name}' references output '{output_name}' "
+            f"from task '{dep_task_name}', but '{dep_task_name}' has no output named '{output_name}'.\n"
+            f"Available named outputs in '{dep_task_name}': {available_msg}\n"
+            f"Hint: Define named outputs like: outputs: [{{ {output_name}: 'path/to/file' }}]"
+        )
+
+    path = dep_task._output_map[output_name]
+    return render_output(path, dep_task) if render_output else path
+
+
 def substitute_dependency_outputs(
     text: str,
     current_task_name: str,
@@ -75,85 +133,28 @@ def substitute_dependency_outputs(
     render_output: Callable[[str, Any], str] | None = None,
 ) -> str:
     """
-    Substitute {{ dep.<task>.outputs.<name> }} placeholders with dependency output paths.
+    Substitute {{ dep.<task>.outputs.<name> }} placeholders in an argument default.
 
-    This function resolves references to named outputs from dependency tasks.
-    It validates that:
-    - The referenced task exists in the resolved_tasks dict
-    - The current task lists the referenced task as a dependency
-    - The referenced output name exists in the dependency task
+    The other arguments are those of dependency_output_path, which finds each
+    path and raises ValueError for one that cannot be found.
 
     Args:
     text: Text containing {{ dep.*.outputs.* }} placeholders
-    current_task_name: Name of task being resolved (for error messages)
-    current_task_deps: List of dependency task names for the current task
-    resolved_tasks: Dictionary mapping task names to Task objects (already resolved)
-    render_output: Renders the dependency's output path before it is put in
-    place, given the path and the dependency's Task. The path is data by the
-    time it lands in another task's text, so it has to go in rendered: text
-    that is itself about to be rendered would otherwise render it a second
-    time. Without it the path is used as it stands.
 
     Returns:
     Text with all {{ dep.*.outputs.* }} placeholders replaced with output paths
-
-    Raises:
-    ValueError: If referenced task doesn't exist, isn't a dependency,
-    or doesn't have the named output
-
-    Example:
-    >>> # Assuming build task has output { bundle: "dist/app.js" }
-    >>> substitute_dependency_outputs(
-    ...     "Deploy {{ dep.build.outputs.bundle }}",
-    ...     "deploy",
-    ...     ["build"],
-    ...     {"build": build_task}
-    ... )
-    'Deploy dist/app.js'
     """
-
-    def replacer(match: re.Match) -> str:
-        dep_task_name = match.group(1)
-        output_name = match.group(2)
-
-        # Check if dependency task exists in resolved tasks
-        if dep_task_name not in resolved_tasks:
-            raise ValueError(
-                f"Task '{current_task_name}' references output from unknown task '{dep_task_name}'.\n"
-                f"Check the task name in {{{{ dep.{dep_task_name}.outputs.{output_name} }}}}"
-            )
-
-        # Check if current task depends on referenced task
-        if dep_task_name not in current_task_deps:
-            raise ValueError(
-                f"Task '{current_task_name}' references output from '{dep_task_name}' "
-                f"but does not list it as a dependency.\n"
-                f"Add '{dep_task_name}' to the deps list:\n"
-                f"  deps: [{', '.join(current_task_deps + [dep_task_name])}]"
-            )
-
-        # Get the dependency task
-        dep_task = resolved_tasks[dep_task_name]
-
-        # Look up the named output
-        if output_name not in dep_task._output_map:
-            available = list(dep_task._output_map.keys())
-            available_msg = (
-                ", ".join(available)
-                if available
-                else "(none - all outputs are anonymous)"
-            )
-            raise ValueError(
-                f"Task '{current_task_name}' references output '{output_name}' "
-                f"from task '{dep_task_name}', but '{dep_task_name}' has no output named '{output_name}'.\n"
-                f"Available named outputs in '{dep_task_name}': {available_msg}\n"
-                f"Hint: Define named outputs like: outputs: [{{ {output_name}: 'path/to/file' }}]"
-            )
-
-        path = dep_task._output_map[output_name]
-        return render_output(path, dep_task) if render_output else path
-
-    return DEP_OUTPUT_PATTERN.sub(replacer, text)
+    return DEP_OUTPUT_PATTERN.sub(
+        lambda match: dependency_output_path(
+            match[1],
+            match[2],
+            current_task_name,
+            current_task_deps,
+            resolved_tasks,
+            render_output,
+        ),
+        text,
+    )
 
 
 def substitute_self_references(

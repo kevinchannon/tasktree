@@ -3719,14 +3719,10 @@ class TestPatternRendering(unittest.TestCase):
             "build/release/app",
         )
 
-    def test_a_dependency_reference_should_already_be_resolved(self):
+    def test_a_dependency_output_that_was_not_worked_out_is_reported(self):
         """
-        Dependency references are resolved before patterns are rendered, by
-        resolve_dependency_output_references, which reads them against the
-        dependency's own invocation. One still here by rendering time is
-        not a pattern this phase can defer -- it means that pass did not
-        run or did not cover the field, so it is reported rather than
-        silently matching nothing.
+        resolve_dependency_output_references finds the paths before patterns
+        are rendered. Without one, the pattern would silently match nothing.
         """
         task = Task(
             name="process",

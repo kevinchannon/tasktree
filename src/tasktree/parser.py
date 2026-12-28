@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from collections.abc import Callable, KeysView
+from collections.abc import Callable, Collection, KeysView
 from typing import Any, Iterable, Optional
 
 import click
@@ -31,12 +31,14 @@ from tasktree.raw_merge import (
 )
 from tasktree.rendering import map_strings, render_references, render_variables
 from tasktree.task_config import build_eval_config, build_variable_config
-from tasktree.template_refs import TEMPLATE_PREFIXES, collect_template_refs
-from tasktree.template_spans import sub_expressions
+from tasktree.template_refs import (
+    TEMPLATE_PREFIXES,
+    collect_template_refs,
+    expand_variable_refs,
+)
 
 
 # Pattern for extracting variable names from references (single capture group)
-VAR_REFERENCE_EXTRACT_PATTERN = re.compile(r"\{\{\s*var\s*\.\s*([^\s}]+)\s*}}")
 
 
 def platform_default_interpreter() -> Interpreter:
@@ -255,6 +257,10 @@ class Task:
     private: bool = False  # If True, task is hidden from --list output
     pin_runner: bool = False  # If True, task's runner cannot be overridden
     task_output: TaskOutputTypes | None = None
+
+    # The outputs of its dependencies that the task refers to, filled in:
+    # dependency name -> output name -> path. Known once the order is.
+    dependency_outputs: dict[str, dict[str, str]] = field(default_factory=dict)
 
     # Internal fields for efficient output lookup (built in __post_init__)
     _output_map: dict[str, str] = field(
@@ -481,6 +487,9 @@ class Recipe:
     evaluated_variables: dict[str, str] = field(
         default_factory=dict
     )  # Evaluated variable values (cached after evaluation)
+    variable_templates: dict[str, str] = field(
+        default_factory=dict
+    )  # The text of the variables that are filled in where they are used
     _variables_evaluated: bool = False  # Track if variables have been evaluated
     _original_yaml_data: dict[str, Any] = field(
         default_factory=dict
@@ -543,8 +552,6 @@ class Recipe:
         omitting names that resolve to nothing (an unset environment
         variable is absent here, so setting it later changes the hash)
         """
-        from tasktree.template_refs import collect_template_refs, expand_variable_refs
-
         raw_task = (self._original_yaml_data.get("tasks") or {}).get(task_name)
         if raw_task is None:
             return {}
@@ -573,6 +580,14 @@ class Recipe:
             }
         )
         return values
+
+    def references(self, node: Any) -> dict[str, set[str]]:
+        """
+        What the templates in part of a task refer to, by prefix.
+
+        That includes what is referred to by the variables they use.
+        """
+        return expand_variable_refs(collect_template_refs(node), self.variable_templates)
 
     def get_task(self, name: str) -> Task | None:
         """
@@ -660,7 +675,7 @@ class Recipe:
 
         # Evaluate the selected variables using helper function
         host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
-        self.evaluated_variables = _evaluate_variable_subset(
+        self.evaluated_variables, self.variable_templates = _evaluate_variable_subset(
             self.raw_variables,
             variables_to_eval,
             self.recipe_path,
@@ -679,9 +694,7 @@ class Recipe:
         # printed by --list with nothing running, and an argument's value is
         # settled before the task starts.
 
-        templates = _variables_for_the_task_to_fill_in(
-            self.raw_variables, self.evaluated_variables
-        )
+        templates = _templates_that_need_no_task(self.variable_templates)
         for task_name, task in self.tasks.items():
             if task_name not in reachable_tasks:
                 continue
@@ -692,13 +705,14 @@ class Recipe:
             where = f"Task '{task_name}'"
 
             task.desc = _render_if_possible(
-                task.desc, self.evaluated_variables, static_builtins
+                task.desc, self.evaluated_variables, static_builtins, templates
             )
             task.args = [
-                render_arg_spec(arg, self.evaluated_variables, static_builtins, where)
+                render_arg_spec(
+                    arg, self.evaluated_variables, static_builtins, where, templates
+                )
                 for arg in task.args
             ]
-            _write_out_templated_variables(task, templates)
 
         self._check_runner_paths(runners_to_check, host_builtins)
 
@@ -722,7 +736,9 @@ class Recipe:
         from tasktree.task_config import build_runner_config
 
         context = build_runner_config(
-            variables=self.evaluated_variables, builtins=builtins
+            variables=self.evaluated_variables,
+            builtins=builtins,
+            variable_templates=self.variable_templates,
         )
         for name in names:
             runner = self.runners.get(name)
@@ -762,7 +778,7 @@ class Recipe:
         raw_tasks = self._original_yaml_data.get("tasks") or {}
         printed = [raw_tasks[name].get(f) for name in names for f in fields]
         host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
-        self.evaluated_variables = _evaluate_variable_subset(
+        self.evaluated_variables, self.variable_templates = _evaluate_variable_subset(
             self.raw_variables,
             collect_template_refs(printed)["var"],
             self.recipe_path,
@@ -776,6 +792,7 @@ class Recipe:
                 self.tasks[name],
                 self.evaluated_variables,
                 {**host_builtins, "task_name": name},
+                _templates_that_need_no_task(self.variable_templates),
             )
 
     def _collect_variable_name_errors(
@@ -1286,6 +1303,7 @@ def _resolve_variable_value(
     file_path: Path,
     recipe_data: dict | None = None,
     builtins: dict[str, str] | None = None,
+    templates: dict[str, str] | None = None,
 ) -> str:
     """
     Work out the value of a single variable.
@@ -1301,16 +1319,21 @@ def _resolve_variable_value(
     file_path: Path to recipe file (for resolving relative file paths in { read: ... })
     recipe_data: Parsed YAML data (for accessing default_runner in { eval: ... })
     builtins: Built-in variable values that a command in { eval: ... } can use
+    templates: The text of the variables, of those before it, that are filled in
+    where they are used
 
     Returns:
-    Resolved string value
+    Resolved string value. For a variable that is itself filled in where it is
+    used, this is its text with as much filled in as can be.
 
     Raises:
     ValueError: If the variable uses itself or validation fails
     """
     if _is_eval_reference(raw_value):
         command = _fill_in(
-            name, raw_value["eval"], build_eval_config(resolved, builtins or {})
+            name,
+            raw_value["eval"],
+            build_eval_config(resolved, builtins or {}, templates),
         )
         return _resolve_eval_variable(name, command, file_path, recipe_data)
 
@@ -1324,14 +1347,14 @@ def _resolve_variable_value(
         if not _uses_default(raw_value):
             return _resolve_env_variable(name, raw_value["env"])
         return _fill_in(
-            name, raw_value["default"], build_variable_config(resolved)
+            name, raw_value["default"], build_variable_config(resolved), templates or {}
         )
 
     validator = get_click_type(_infer_variable_type(raw_value))
     value = validator.convert(raw_value, None, None)
     # Lowercase for booleans, to match YAML and shell conventions
     text = str(value).lower() if isinstance(value, bool) else str(value)
-    return _fill_in(name, text, build_variable_config(resolved))
+    return _fill_in(name, text, build_variable_config(resolved), templates or {})
 
 
 def _uses_default(env_reference: dict[str, Any]) -> bool:
@@ -1347,11 +1370,13 @@ def _check_does_not_use_itself(name: str, text: str) -> None:
         raise ValueError(f"Circular reference detected in variables: {name} -> {name}")
 
 
-def _fill_in(name: str, text: str, context: dict[str, Any]) -> str:
+def _fill_in(
+    name: str, text: str, context: dict[str, Any], pending: Collection[str] = ()
+) -> str:
     """Fill in a variable's own text, as far as the context allows."""
     _check_does_not_use_itself(name, text)
     try:
-        return render_references(text, context)
+        return render_references(text, context, pending)
     except ValueError as e:
         raise ValueError(f"Variable '{name}' cannot be worked out: {e}") from e
 
@@ -1417,58 +1442,30 @@ def _text_that_becomes_the_value(raw_value: Any) -> str:
     return raw_value if isinstance(raw_value, str) else ""
 
 
-def _with_variables_written_out(text: str, templates: dict[str, str]) -> str:
-    """The text with each reference to one of these replaced by its template."""
-    return sub_expressions(
-        VAR_REFERENCE_EXTRACT_PATTERN,
-        lambda match: templates.get(match[1], match[0]),
-        text,
-    )
+def _needs_more_than_variables(text: str, templates: dict[str, str]) -> bool:
+    """Whether text can only be filled in where the variable it is for is used."""
+    refs = expand_variable_refs(collect_template_refs(text), templates)
+    return any(names for prefix, names in refs.items() if prefix != "var")
 
 
-def _variables_for_the_task_to_fill_in(
-    raw_variables: dict[str, Any], evaluated: Iterable[str]
-) -> dict[str, str]:
-    """
-    The templates of the variables that use more than other variables.
+def _templates_that_need_no_task(templates: dict[str, str]) -> dict[str, str]:
+    """The variables that can be filled in without knowing how a task is run."""
 
-    They are taken from the recipe's text, not from evaluated values, and still
-    refer to the variables that are plain data. So those are filled in along
-    with the rest, and what they hold is never taken for part of a template.
-    """
-    templates: dict[str, str] = {}
-    for name, raw_value in raw_variables.items():
-        if name not in evaluated:
-            continue
-        text = _with_variables_written_out(
-            _text_that_becomes_the_value(raw_value), templates
+    def needs_no_task(text: str) -> bool:
+        refs = expand_variable_refs(collect_template_refs(text), templates)
+        used = {prefix for prefix, names in refs.items() if names}
+        return (
+            used <= _STATIC_RENDERABLE_PREFIXES and refs["tt"] <= _STATIC_ALLOWED_TT_NAMES
         )
-        refs = collect_template_refs(text)
-        if any(names for prefix, names in refs.items() if prefix != "var"):
-            templates[name] = text
-    return templates
 
-
-def _write_out_templated_variables(task: Task, templates: dict[str, str]) -> None:
-    """
-    Put the variables whose value is itself a template into a task's fields.
-
-    ``"{{ tt.project_root }}/dist"`` means what it would mean written in the
-    field, but the renderer inserts a value as it is. Written out first, it is
-    rendered, and has its self and dep references resolved, along with the
-    text around it. Any other value stays data, braces and all.
-    """
-
-    def written_out(text: str) -> str:
-        return _with_variables_written_out(text, templates)
-
-    for field_name in ("cmd", "working_dir", "inputs", "outputs"):
-        setattr(task, field_name, map_strings(getattr(task, field_name), written_out))
-    task.__post_init__()  # the named-path maps are built from inputs and outputs
+    return {name: text for name, text in templates.items() if needs_no_task(text)}
 
 
 def _render_if_possible(
-    value: Any, variables: dict[str, str], builtins: dict[str, str]
+    value: Any,
+    variables: dict[str, str],
+    builtins: dict[str, str],
+    templates: dict[str, str],
 ) -> Any:
     """
     Render a field that is only printed, as far as it can be.
@@ -1479,7 +1476,7 @@ def _render_if_possible(
     if not isinstance(value, str):
         return value
     try:
-        rendered = render_static_value(value, variables, builtins)
+        rendered = render_static_value(value, variables, builtins, templates=templates)
     except Exception:
         rendered = value
     # Left whole because of one part: still fill in the variables
@@ -1487,12 +1484,16 @@ def _render_if_possible(
 
 
 def _render_for_display(
-    task: Task, variables: dict[str, str], builtins: dict[str, str]
+    task: Task,
+    variables: dict[str, str],
+    builtins: dict[str, str],
+    templates: dict[str, str],
 ) -> None:
     """Render a task's description and argument specs, as far as they can be."""
-    task.desc = _render_if_possible(task.desc, variables, builtins)
+    task.desc = _render_if_possible(task.desc, variables, builtins, templates)
     task.args = map_strings(
-        task.args, lambda value: _render_if_possible(value, variables, builtins)
+        task.args,
+        lambda value: _render_if_possible(value, variables, builtins, templates),
     )
 
 
@@ -1503,7 +1504,7 @@ def _evaluate_variable_subset(
     data: dict,
     tolerate_failures: bool = False,
     builtins: dict[str, str] | None = None,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], dict[str, str]]:
     """
     Evaluate only specified variables from raw specs (for lazy evaluation).
 
@@ -1523,7 +1524,8 @@ def _evaluate_variable_subset(
     builtins: Built-in variable values that eval commands can use
 
     Returns:
-    Dictionary of evaluated variable values (for specified variables and their dependencies)
+    The values of the specified variables and their dependencies, and the text
+    of those that are filled in where they are used
 
     Raises:
     ValueError: For validation errors, or a use of itself or of an undefined variable
@@ -1531,13 +1533,14 @@ def _evaluate_variable_subset(
     Example:
     >>> raw_vars = {"a": "{{ var.b }}", "b": "value", "c": "unused"}
     >>> _evaluate_variable_subset(raw_vars, {"a"}, path, data)
-    {"a": "value", "b": "value"}  # "a" and its dependency "b", but not "c"
+    ({"a": "value", "b": "value"}, {})  # "a" and its dependency "b", but not "c"
     """
 
     # Expand variable set to include transitive dependencies
     variables_to_eval = _expand_variable_dependencies(variable_names, raw_variables)
 
-    resolved = {}  # name -> resolved string value
+    resolved: dict[str, str] = {}
+    templates: dict[str, str] = {}
 
     # Evaluate variables in order (to handle references between variables)
     for var_name, raw_value in raw_variables.items():
@@ -1550,12 +1553,16 @@ def _evaluate_variable_subset(
                     file_path,
                     data,
                     builtins,
+                    templates,
                 )
+                text = _text_that_becomes_the_value(raw_value)
+                if _needs_more_than_variables(text, templates):
+                    templates[var_name] = text
             except Exception:
                 if not tolerate_failures:
                     raise
 
-    return resolved
+    return resolved, templates
 
 
 def _parse_inline_interpreter(value: str | dict[str, Any], context: str) -> Interpreter:
@@ -1775,7 +1782,6 @@ def check_runner_template_refs(subtree: Any, where: str) -> None:
     ValueError: If the definition references a per-task namespace (arg, dep,
     self) or a tt builtin that is not host-global
     """
-    from tasktree.template_refs import collect_template_refs
 
     refs = collect_template_refs(subtree)
     offenders = [
@@ -2456,6 +2462,7 @@ def render_static_value(
     variables: dict[str, str],
     builtins: dict[str, str] | None = None,
     where: str = "",
+    templates: dict[str, str] | None = None,
 ) -> Any:
     """
     Render one value of a field that cannot depend on the invocation.
@@ -2481,6 +2488,7 @@ def render_static_value(
     builtins: Built-in variable values available here, as
               host_builtin_variables returns them plus tt.task_name
     where: Names the field in errors, e.g. "Task 'build'"
+    templates: The text of the variables that are filled in here
 
     Returns:
     The rendered value, or the value unchanged if it is not a string or
@@ -2519,7 +2527,12 @@ def render_static_value(
     from tasktree.rendering import render
     from tasktree.task_config import build_task_config
 
-    return render(value, build_task_config(variables=variables, builtins=builtins))
+    return render(
+        value,
+        build_task_config(
+            variables=variables, builtins=builtins, variable_templates=templates
+        ),
+    )
 
 
 class _UnrenderedDefault(str):
@@ -2535,13 +2548,14 @@ def _render_default(
     variables: dict[str, str],
     builtins: dict[str, str] | None,
     where: str,
+    templates: dict[str, str] | None,
 ) -> Any:
     """
     Render a default, leaving the failure for whoever takes it: a caller that
     supplies the argument never does.
     """
     try:
-        return render_static_value(value, variables, builtins, where)
+        return render_static_value(value, variables, builtins, where, templates)
     except Exception as e:
         unrendered = _UnrenderedDefault(value)
         unrendered.error = str(e)
@@ -2553,6 +2567,7 @@ def render_arg_spec(
     variables: dict[str, str],
     builtins: dict[str, str] | None = None,
     where: str = "",
+    templates: dict[str, str] | None = None,
 ) -> Any:
     """
     Render the templates in one argument spec.
@@ -2562,13 +2577,14 @@ def render_arg_spec(
     variables: Evaluated recipe variables
     builtins: Built-in variable values available here
     where: Names the task in errors, e.g. "Task 'build'"
+    templates: The text of the variables that are filled in here
 
     Returns:
     The spec with its string values rendered, as a new object; shapes that
     hold no templates are returned as they are
     """
     if isinstance(arg_spec, str):
-        return render_static_value(arg_spec, variables, builtins, where)
+        return render_static_value(arg_spec, variables, builtins, where, templates)
     if not isinstance(arg_spec, dict):
         return arg_spec
 
@@ -2578,19 +2594,19 @@ def render_arg_spec(
             rendered[arg_name] = {
                 key: (
                     [
-                        render_static_value(item, variables, builtins, where)
+                        render_static_value(item, variables, builtins, where, templates)
                         for item in value
                     ]
                     if isinstance(value, list)
                     else (
                         _render_default if key == "default" else render_static_value
-                    )(value, variables, builtins, where)
+                    )(value, variables, builtins, where, templates)
                 )
                 for key, value in details.items()
             }
         else:
             rendered[arg_name] = render_static_value(
-                details, variables, builtins, where
+                details, variables, builtins, where, templates
             )
     return rendered
 

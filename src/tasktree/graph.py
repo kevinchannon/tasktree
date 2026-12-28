@@ -3,6 +3,7 @@ Dependency resolution using topological sorting.
 """
 
 import graphlib
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -108,6 +109,7 @@ def resolve_dependency_invocation(
 
     context = build_dependency_arg_config(
         variables=recipe.evaluated_variables,
+        variable_templates=recipe.variable_templates,
         args=parent_args,
         exported_args=parent_exported_args,
         builtins={
@@ -319,165 +321,100 @@ def resolve_dependency_output_references(
     render_pattern: Callable[[str, Task, dict[str, Any]], str] | None = None,
 ) -> None:
     """
-    Resolve {{ dep.<task>.outputs.<name> }} references in topological order.
+    Work out the paths behind each task's {{ dep.<task>.outputs.<name> }}.
 
-    This function walks through tasks in dependency order (dependencies first) and
-    resolves any references to dependency outputs in task fields. Templates are
-    resolved in place, modifying the Task objects in the recipe.
+    They are kept with the task, for the renderer to put in as data. Tasks are
+    taken in dependency order, since one's outputs can name another's. This is
+    also where a reference that cannot work is reported, before anything runs.
+
+    An argument's default is the exception. It is needed as a value before its
+    task is rendered, so the paths are put into its text here.
 
     Args:
     recipe: Recipe containing task definitions
     ordered_tasks: List of (task_name, args) tuples in topological order
     render_pattern: Renders a dependency's output path against that
-    dependency's own invocation before it is put in place. Supplied by the
-    executor, which owns rendering; without it paths are used as they stand.
+    dependency's own invocation. Supplied by the executor, which owns
+    rendering; without it paths are used as they stand.
 
     Raises:
-    ValueError: If template references cannot be resolved (missing task,
-    missing output, task not in dependencies, etc.)
-
-    Example:
-    Given tasks in topological order: [('build', {}), ('deploy', {})]
-    If deploy.cmd contains "{{ dep.build.outputs.bundle }}", it will be
-    resolved to the actual output path from the build task.
+    ValueError: If a reference cannot be resolved (missing task, missing
+    output, task not in dependencies, a path that cannot be filled in, etc.)
     """
-    from tasktree.substitution import substitute_dependency_outputs
+    from tasktree.substitution import (
+        dependency_output_path,
+        substitute_dependency_outputs,
+    )
 
-    # Track which tasks have been resolved (for validation), and the
-    # arguments each was invoked with, which is the context its own output
-    # paths render against.
-    resolved_tasks = {}
+    resolved_tasks: dict[str, Task] = {}
     resolved_args: dict[str, dict[str, Any]] = {}
 
     def render_output(path: str, dep_task: Task) -> str:
         if render_pattern is None:
             return path
-        # A path naming something unresolvable is left as it stands rather
-        # than failing the whole order; the field that uses it reports it.
         try:
             return render_pattern(path, dep_task, resolved_args.get(dep_task.name))
-        except (ValueError, KeyError):
-            return path
+        except ValueError as e:
+            raise ValueError(
+                f"Cannot work out the output '{path}' of task '{dep_task.name}': {e}"
+            ) from e
 
     for task_name, task_args in ordered_tasks:
         task = recipe.tasks.get(task_name)
         if task is None:
-            continue  # Skip if task doesn't exist (shouldn't happen)
+            continue
 
-        # Get list of dependency task names for this task
-        dep_task_names = []
-        for dep_spec in task.deps:
-            # Handle both string and dict dependency specs
-            if isinstance(dep_spec, str):
-                dep_task_names.append(dep_spec)
-            elif isinstance(dep_spec, dict):
-                # Dict spec: {"task_name": [args]}
-                dep_task_names.append(list(dep_spec.keys())[0])
+        dep_task_names = [
+            dep_spec if isinstance(dep_spec, str) else next(iter(dep_spec))
+            for dep_spec in task.deps
+        ]
 
-        # Resolve output references in command
-        if task.cmd:
-            task.cmd = substitute_dependency_outputs(
-                task.cmd,
+        outputs: dict[str, dict[str, str]] = {}
+        fields = [task.cmd, task.working_dir, task.inputs, task.outputs]
+        for dep_name, output_name in _dependency_outputs_used(recipe, fields):
+            outputs.setdefault(dep_name, {})[output_name] = dependency_output_path(
+                dep_name,
+                output_name,
                 task_name,
                 dep_task_names,
                 resolved_tasks,
                 render_output,
             )
+        task.dependency_outputs = outputs
 
-        # Resolve output references in working_dir
-        if task.working_dir:
-            task.working_dir = substitute_dependency_outputs(
-                task.working_dir,
-                task_name,
-                dep_task_names,
-                resolved_tasks,
-                render_output,
-            )
-
-        # Resolve output references in inputs. A dependency's output is a
-        # perfectly ordinary thing to declare as an input -- it gives the
-        # path a name to use as {{ self.inputs.<name> }} -- and the pattern
-        # is matched against the filesystem, so it has to name a real path
-        # by the time the freshness check runs.
-        resolved_inputs = []
-        for input_item in task.inputs:
-            if isinstance(input_item, str):
-                resolved_inputs.append(
-                    substitute_dependency_outputs(
-                        input_item,
-                        task_name,
-                        dep_task_names,
-                        resolved_tasks,
-                        render_output,
-                    )
+        for details in _argument_details(task):
+            if isinstance(details.get("default"), str):
+                details["default"] = substitute_dependency_outputs(
+                    details["default"],
+                    task_name,
+                    dep_task_names,
+                    resolved_tasks,
+                    render_output,
                 )
-            elif isinstance(input_item, dict):
-                # Named input: resolve the path value
-                resolved_inputs.append(
-                    {
-                        name: substitute_dependency_outputs(
-                            path,
-                            task_name,
-                            dep_task_names,
-                            resolved_tasks,
-                            render_output,
-                        )
-                        for name, path in input_item.items()
-                    }
-                )
-            else:
-                resolved_inputs.append(input_item)
-        task.inputs = resolved_inputs
 
-        # Resolve output references in outputs
-        resolved_outputs = []
-        for output in task.outputs:
-            if isinstance(output, str):
-                resolved_outputs.append(
-                    substitute_dependency_outputs(
-                        output,
-                        task_name,
-                        dep_task_names,
-                        resolved_tasks,
-                        render_output,
-                    )
-                )
-            elif isinstance(output, dict):
-                # Named output: resolve the path value
-                resolved_dict = {}
-                for name, path in output.items():
-                    resolved_dict[name] = substitute_dependency_outputs(
-                        path,
-                        task_name,
-                        dep_task_names,
-                        resolved_tasks,
-                        render_output,
-                    )
-                resolved_outputs.append(resolved_dict)
-        task.outputs = resolved_outputs
-
-        # Rebuild output maps after resolution
-        task.__post_init__()
-
-        # Resolve output references in argument defaults
-        if task.args:
-            for arg_spec in task.args:
-                if isinstance(arg_spec, dict):
-                    # Get arg name and details
-                    for arg_name, arg_details in arg_spec.items():
-                        if isinstance(arg_details, dict) and "default" in arg_details:
-                            if isinstance(arg_details["default"], str):
-                                arg_details["default"] = substitute_dependency_outputs(
-                                    arg_details["default"],
-                                    task_name,
-                                    dep_task_names,
-                                    resolved_tasks,
-                                    render_output,
-                                )
-
-        # Mark this task as resolved for future references
         resolved_tasks[task_name] = task
         resolved_args[task_name] = task_args or {}
+
+
+_DEPENDENCY_OUTPUT = re.compile(r"(.+)\.outputs\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _dependency_outputs_used(recipe: Recipe, node: Any) -> list[tuple[str, str]]:
+    """The (task name, output name) pairs that part of a task refers to."""
+    references = sorted(recipe.references(node)["dep"])
+    matches = (_DEPENDENCY_OUTPUT.match(reference) for reference in references)
+    return [(match[1], match[2]) for match in matches if match]
+
+
+def _argument_details(task: Task) -> list[dict[str, Any]]:
+    """The definitions of a task's arguments, of those that are more than a name."""
+    return [
+        details
+        for arg_spec in task.args or ()
+        if isinstance(arg_spec, dict)
+        for details in arg_spec.values()
+        if isinstance(details, dict)
+    ]
 
 
 def resolve_self_references(

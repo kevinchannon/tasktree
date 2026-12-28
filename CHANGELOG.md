@@ -73,6 +73,13 @@ says what changes for someone using `tt`.
   template, are left for the command.
 - **Filters and other expressions work on variables used in variables**, such as
   `"{{ var.name | upper }}"`. They were left as they were written.
+- **A variable that uses `env.*`, `tt.*`, `arg.*`, `self.*` or `dep.*` works
+  wherever those do**, such as in a runner, in the arguments passed to a
+  dependency and with a filter. Before, some places used its text as written.
+- **Filters work on the outputs of dependencies**, as in
+  `{{ dep.build.outputs.app | upper }}`.
+- **A task that uses such a variable, or the output of a dependency, runs once
+  more** after upgrading.
 - **Text from outside a recipe is no longer a template (breaking).** The contents
   of a `read:` file, the output of an `eval:` command and the value of an
   environment variable are used exactly as they are. `{{ env.SECRET }}` in a file

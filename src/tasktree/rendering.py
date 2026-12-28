@@ -11,7 +11,7 @@ messages. Users should never see a raw Jinja2 traceback.
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from jinja2 import (
@@ -129,7 +129,7 @@ def _quote_unusual_variable_names(text: str, variables: Mapping[str, Any]) -> st
 
     A recipe can give a variable any name without a dot, but to Jinja that is
     ``var.my`` minus ``name``. Only the names of real variables are rewritten,
-    so a subtraction still works.
+    so it is still a subtraction if there is no variable called ``my-name``.
     """
     unusual = [
         name
@@ -211,6 +211,7 @@ def map_strings(value: Any, fill: Callable[[str], str]) -> Any:
 
 
 _EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+_ONLY_A_VARIABLE = re.compile(r"\{\{\s*var\s*\.[^\s}|()]+\s*\}\}")
 _STATEMENT = re.compile(r"\{%[-+]?\s*(?:if|for|set|raw)\b")
 
 
@@ -243,7 +244,9 @@ def render_variables(text: str, variables: Mapping[str, Any]) -> str:
     return sub_expressions(_EXPRESSION, fill, text)
 
 
-def render_references(text: str, context: dict[str, Any]) -> str:
+def render_references(
+    text: str, context: dict[str, Any], pending: Collection[str] = ()
+) -> str:
     """
     Fill in the expressions that refer to something in the context.
 
@@ -254,6 +257,8 @@ def render_references(text: str, context: dict[str, Any]) -> str:
     Args:
     text: Template text
     context: Mapping of namespace name to values, as for ``render``
+    pending: Variables that are not filled in yet. What is held for one can be
+    put in place of it, but not worked with, as a filter would.
 
     Returns:
     The text with those expressions replaced by their values
@@ -263,10 +268,14 @@ def render_references(text: str, context: dict[str, Any]) -> str:
     """
 
     def needs(part: str) -> set[str]:
-        return {prefix for prefix, names in collect_template_refs(part).items() if names}
+        refs = collect_template_refs(part)
+        needed = {prefix for prefix, names in refs.items() if names}
+        return needed | {"pending"} if refs["var"] & {*pending} else needed
 
     def fill(match: re.Match) -> str:
         expression = match.group(0)
+        if _ONLY_A_VARIABLE.fullmatch(expression):
+            return render(expression, context)
         needed = needs(expression)
         return render(expression, context) if needed and needed <= {*context} else expression
 

@@ -80,7 +80,11 @@ def _slots_of(field: str, patterns: list) -> list[_Slot]:
     return slots
 
 
-def _dependencies(slot: _Slot, by_alias: dict[str, _Slot]) -> set[_Slot]:
+def _dependencies(
+    slot: _Slot,
+    by_alias: dict[str, _Slot],
+    references: Callable[[str], dict[str, set[str]]],
+) -> set[_Slot]:
     """
     The slots this one names.
 
@@ -92,7 +96,7 @@ def _dependencies(slot: _Slot, by_alias: dict[str, _Slot]) -> set[_Slot]:
         return set()
     return {
         by_alias[reference]
-        for reference in collect_template_refs(slot.text)["self"]
+        for reference in references(slot.text)["self"]
         if reference in by_alias
     }
 
@@ -111,6 +115,7 @@ def render_own_patterns(
     inputs: list,
     outputs: list,
     render: Callable[[str, dict[str, Any]], str],
+    references: Callable[[str], dict[str, set[str]]] = collect_template_refs,
 ) -> dict[str, Any]:
     """
     Render a task's own patterns, each after the ones it names.
@@ -123,6 +128,7 @@ def render_own_patterns(
             built so far. Patterns resolved earlier in the order are
             already in that namespace; later ones are not, which is what
             makes the order matter.
+    references: Finds what a pattern refers to, by prefix
 
     Returns:
     The keyword arguments build_task_config takes for the self namespace:
@@ -139,7 +145,7 @@ def render_own_patterns(
         for alias in slot.aliases():
             by_alias[alias] = slot
 
-    sorter = TopologicalSorter({slot: _dependencies(slot, by_alias) for slot in slots})
+    sorter = TopologicalSorter({slot: _dependencies(slot, by_alias, references) for slot in slots})
     try:
         order = list(sorter.static_order())
     except CycleError as e:

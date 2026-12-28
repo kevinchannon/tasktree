@@ -15,7 +15,7 @@ from unittest.mock import patch
 import yaml
 
 from helpers.logging import logger_stub
-from tasktree.executor import Executor
+from tasktree.executor import ExecutionError, Executor
 from tasktree.parser import parse_recipe
 from tasktree.process_runner import TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager
@@ -258,6 +258,86 @@ class TestTextFromOutsideTheRecipe(FilledInCommandTestCase):
             }),
             "[]",
         )
+
+    def test_in_the_path_of_a_dependencys_output(self):
+        self._write("tasktree.yaml", {
+            "variables": {
+                "text": {"read": "file.txt"},
+                "through": "{{ dep.build.outputs.o }}",
+            },
+            "tasks": {
+                "build": {"outputs": [{"o": "{{ var.text }}"}], "cmd": "x"},
+                "main": {
+                    "deps": ["build"],
+                    "args": ["who"],
+                    "cmd": "{{ dep.build.outputs.o }} {{ var.through }}",
+                },
+            },
+        })
+        self.assertEqual(self._command_run("main"), f"{self.OUTSIDE} {self.OUTSIDE}")
+
+
+class TestVariablesFilledInWhereTheyAreUsed(FilledInCommandTestCase):
+    def test_an_expression_works_on_the_filled_in_value(self):
+        for expected, last in (
+            ("MAIN-ADA", "{{ var.task | upper }}"),
+            ("yes", "{% if var.task == 'main-ada' %}yes{% endif %}"),
+            ("[main-ada]", "[{{ var.task }}]"),
+        ):
+            with self.subTest(last=last):
+                self.assertEqual(
+                    self._filled_in(
+                        {"task": "{{ tt.task_name }}-{{ arg.who }}", "last": last}
+                    ),
+                    expected,
+                )
+
+    def test_an_eval_command_uses_one(self):
+        self.assertEqual(
+            self._filled_in({
+                "e": "{{ env.TT_TEST_E }}", "last": {"eval": "echo {{ var.e | upper }}"},
+            }),
+            "FROM-THE-ENVIRONMENT",
+        )
+        with self.assertRaisesRegex(ValueError, "before any task runs"):
+            self._filled_in({
+                "task": "{{ tt.task_name }}", "last": {"eval": "echo {{ var.task }}"},
+            })
+
+    def test_in_a_tasks_other_fields(self):
+        """Also a path that names another, and an expression on an output."""
+        self._write("tasktree.yaml", {
+            "variables": {
+                "e": "{{ env.TT_TEST_E }}",
+                "own": "{{ self.inputs.first }}",
+                "made": "{{ dep.build.outputs.o }}",
+            },
+            "tasks": {
+                "build": {
+                    "args": ["name"],
+                    "outputs": [{"o": "{{ arg.name }}.txt"}],
+                    "cmd": "x",
+                },
+                "main": {
+                    "deps": [{"build": ["{{ var.e }}"]}],
+                    "args": ["who"],
+                    "inputs": [{"second": "{{ var.own }}.bak"}, {"first": "{{ var.made }}"}],
+                    "cmd": "{{ self.inputs.second }} {{ dep.build.outputs.o | upper }}",
+                },
+            },
+        })
+        self.assertEqual(
+            self._command_run("main"),
+            "from-the-environment.txt.bak FROM-THE-ENVIRONMENT.TXT",
+        )
+
+    def test_the_working_dir_cannot_use_itself_through_one(self):
+        self._write("tasktree.yaml", {
+            "variables": {"here": "{{ tt.working_dir }}/x"},
+            "tasks": {"main": {"working_dir": "{{ var.here }}", "cmd": "x"}},
+        })
+        with self.assertRaisesRegex(ExecutionError, "circular"):
+            self._command_run("main")
 
 
 class TestVariablesThatUseThemselves(FilledInCommandTestCase):
