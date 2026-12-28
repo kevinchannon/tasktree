@@ -237,9 +237,24 @@ class _BuiltinNamespace(dict):
 
     Which names it holds depends on the platform as well as on the field:
     there is no ``tt.uid`` on Windows.
+
+    One that exists, but not for this field, can be given with the reason.
+    Using it is raised, as for an exported argument.
     """
 
+    def __init__(
+        self,
+        values: Mapping[str, str],
+        unavailable: Mapping[str, str] | None = None,
+    ):
+        super().__init__(values)
+        self._unavailable = dict(unavailable or {})
+
     def __missing__(self, key: str) -> Any:
+        if key in self._unavailable:
+            raise ValueError(
+                f"{{{{ tt.{key} }}}} cannot be used here: {self._unavailable[key]}."
+            )
         return _missing("Built-in variable", key, self)
 
 
@@ -272,6 +287,36 @@ def build_runner_config(
     }
 
 
+class _UnavailableNamespace:
+    """
+    A namespace that exists, but not for the field being rendered.
+
+    Its use is raised, rather than left undefined, so that it is explained.
+    """
+
+    def __init__(self, prefix: str, reason: str, instead: Sequence[str]):
+        self._prefix = prefix
+        self._reason = reason
+        self._instead = " or ".join(f"{{{{ {name}.* }}}}" for name in instead)
+
+    def __getitem__(self, key: Any) -> Any:
+        raise ValueError(
+            f"{{{{ {self._prefix}.* }}}} cannot be used here: {self._reason}.\n"
+            f"Use {self._instead} instead."
+        )
+
+
+_TIME_VARIES = (
+    "dependencies are worked out several times in a run, "
+    "and each could get a different time"
+)
+_BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
+    "working_dir": "it is not known until the task runs",
+    "timestamp": _TIME_VARIES,
+    "timestamp_unix": _TIME_VARIES,
+}
+
+
 def build_dependency_arg_config(
     *,
     variables: Mapping[str, str],
@@ -284,7 +329,7 @@ def build_dependency_arg_config(
     Assemble the context for the arguments a task passes to its dependencies.
 
     These are filled in while working out which tasks to run, so only what is
-    known by then is here.
+    known by then can be used. The rest is here to say why it cannot.
 
     Args:
     variables: Evaluated recipe variables (the ``var`` namespace)
@@ -295,15 +340,25 @@ def build_dependency_arg_config(
     of ``os.environ``
 
     Returns:
-    A context dict with ``var``, ``arg``, ``env`` and ``tt`` keys suitable for
-    passing to ``rendering.render``.
+    A context dict with a key for each namespace, suitable for passing to
+    ``rendering.render``.
     """
     regular_args = {k: v for k, v in args.items() if k not in exported_args}
-    return {
+    usable = {
         "var": _VarNamespace(variables),
         "arg": _ArgNamespace(regular_args, exported_args),
         "env": _EnvNamespace(env if env is not None else os.environ),
-        "tt": _BuiltinNamespace(builtins),
+        "tt": _BuiltinNamespace(builtins, _BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS),
+    }
+    return usable | {
+        "self": _UnavailableNamespace(
+            "self", "a task's own inputs and outputs are filled in later", [*usable]
+        ),
+        "dep": _UnavailableNamespace(
+            "dep",
+            "the outputs of dependencies are not known until the dependencies are",
+            [*usable],
+        ),
     }
 
 
