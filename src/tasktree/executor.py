@@ -1586,9 +1586,7 @@ class Executor:
         config = build_task_config(
             variables=self.recipe.evaluated_variables,
             variable_templates=self.recipe.variable_templates,
-            dep_outputs=self.recipe.tasks[task_name].dependency_outputs
-            if task_name in self.recipe.tasks
-            else None,
+            dep_outputs=self._dependency_outputs(task_name),
             args=regular_args,
             exported_args=exported_args,
             builtins=builtin_vars,
@@ -1596,6 +1594,11 @@ class Executor:
             **(self_maps or {}),
         )
         return render(text, config, task_name=task_name)
+
+    def _dependency_outputs(self, task_name: str) -> dict[str, dict[str, str]]:
+        """The outputs of dependencies that a task refers to, by dependency."""
+        task = self.recipe.get_task(task_name)
+        return task.dependency_outputs if task else {}
 
     def _rendered_self_maps(
         self, task: Task, args_dict: dict[str, Any] | None = None

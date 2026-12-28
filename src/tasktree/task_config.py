@@ -128,6 +128,7 @@ def _with_variables(
         name: partial(render, text, complete)
         for name, text in (templates or {}).items()
     }
+    # Added to the same dict, so that a template can use other variables too
     complete["var"] = _VarNamespace(variables or {}, fill_ins=fill_ins)
     return complete
 

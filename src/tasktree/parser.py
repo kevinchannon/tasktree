@@ -38,8 +38,6 @@ from tasktree.template_refs import (
 )
 
 
-# Pattern for extracting variable names from references (single capture group)
-
 
 def platform_default_interpreter() -> Interpreter:
     """The interpreter used when no runner or interpreter is configured.

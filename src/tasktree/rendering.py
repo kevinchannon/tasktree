@@ -212,7 +212,7 @@ def map_strings(value: Any, fill: Callable[[str], str]) -> Any:
 
 _EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 _ONLY_A_VARIABLE = re.compile(r"\{\{\s*var\s*\.[^\s}|()]+\s*\}\}")
-_STATEMENT = re.compile(r"\{%[-+]?\s*(?:if|for|set|raw)\b")
+_STATEMENT = re.compile(r"\{%[-+]?\s*(?:if|for|set|raw|with|filter|macro|call)\b")
 
 
 def render_variables(text: str, variables: Mapping[str, Any]) -> str:

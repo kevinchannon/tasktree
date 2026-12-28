@@ -145,7 +145,9 @@ def render_own_patterns(
         for alias in slot.aliases():
             by_alias[alias] = slot
 
-    sorter = TopologicalSorter({slot: _dependencies(slot, by_alias, references) for slot in slots})
+    sorter = TopologicalSorter(
+        {slot: _dependencies(slot, by_alias, references) for slot in slots}
+    )
     try:
         order = list(sorter.static_order())
     except CycleError as e:

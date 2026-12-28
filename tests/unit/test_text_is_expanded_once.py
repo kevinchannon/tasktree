@@ -16,7 +16,7 @@ import yaml
 
 from helpers.logging import logger_stub
 from tasktree.executor import ExecutionError, Executor
-from tasktree.parser import parse_recipe
+from tasktree.parser import Recipe, Task, parse_recipe
 from tasktree.process_runner import TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager
 
@@ -110,6 +110,8 @@ class TestExpressionsInVariables(FilledInCommandTestCase):
             ("ONE", "{{ var.a | upper }}"),
             ("one-two", "{{ var.a ~ '-two' }}"),
             ("yes", "{% if var.a == 'one' %}yes{% else %}no{% endif %}"),
+            ("ONE", "{% filter upper %}{{ var.a }}{% endfilter %}"),
+            ("one!", "{% with x = var.a %}{{ x }}!{% endwith %}"),
             ("{{ var.a }}", "{% raw %}{{ var.a }}{% endraw %}"),
             ("{{.Names}} ONE", "{{.Names}} {{ var.a | upper }}"),
             ("{% other %} one", "{% other %} {{ var.a }}"),
@@ -330,6 +332,22 @@ class TestVariablesFilledInWhereTheyAreUsed(FilledInCommandTestCase):
             self._command_run("main"),
             "from-the-environment.txt.bak FROM-THE-ENVIRONMENT.TXT",
         )
+
+    def test_a_task_is_hashed_with_the_outputs_it_uses(self):
+        task = Task(name="main", cmd="{{ dep.build.outputs.o }}")
+        recipe = Recipe(
+            tasks={"main": task},
+            project_root=self.root,
+            recipe_path=self.root / "tasktree.yaml",
+        )
+        executor = Executor(
+            recipe, StateManager(self.root, logger_stub), logger_stub, make_process_runner
+        )
+        hashes = set()
+        for path in ("a.txt", "b.txt"):
+            task.dependency_outputs = {"build": {"o": path}}
+            hashes.add(executor.task_hash(task))
+        self.assertEqual(len(hashes), 2)
 
     def test_the_working_dir_cannot_use_itself_through_one(self):
         self._write("tasktree.yaml", {
