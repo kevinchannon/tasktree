@@ -2054,6 +2054,8 @@ def nix_runner_from_config(
     ValueError: If the flake is a remote flakeref. One that starts with a
     template is only known to be remote once it is filled in.
     """
+    # No local or remote flakeref starts with a brace, so this can only be a
+    # template or a mistake, and either is dealt with once it is filled in.
     if not config["flake"].startswith("{"):
         try:
             _reject_remote_flakeref(config["flake"])

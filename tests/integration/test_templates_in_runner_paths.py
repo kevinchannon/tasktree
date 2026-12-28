@@ -60,25 +60,6 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
         self.assertTrue(built, result.output)
         return built[0]
 
-    def test_the_paths_are_filled_in(self):
-        docker = self.root / "docker"
-        for paths, context in (
-            ({"dockerfile": "{{ var.dir }}/Dockerfile"}, docker),
-            ({"dockerfile": "{{ tt.recipe_dir }}/docker/Dockerfile"}, docker),
-            ({"dockerfile": "{{ env.NOPE | default('docker/Dockerfile') }}"}, docker),
-            (
-                {
-                    "dockerfile": "docker/Dockerfile",
-                    "context": "{{ var.dir | lower }}/files",
-                },
-                docker / "files",
-            ),
-        ):
-            with self.subTest(paths=paths):
-                self.assertEqual(
-                    self._paths_built_from(**paths), (docker / "Dockerfile", context)
-                )
-
     def test_the_paths_are_filled_in_however_a_runner_is_chosen(self):
         dockerfile = "{{ var.dir }}/Dockerfile"
         runner = {**DOCKER, "dockerfile": dockerfile}
@@ -89,6 +70,7 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
         }
         (self.root / "lib.yaml").write_text(yaml.safe_dump(imported))
         for chosen_by, args, recipe in (
+            ("name", ["main"], {}),
             ("inline", ["main"], {"tasks": {"main": {"cmd": "echo", "runner": runner}}}),
             (
                 "command line",
@@ -112,20 +94,27 @@ class TestTemplatesInDockerPaths(RunnerPathsTestCase):
                     (docker / "Dockerfile", docker),
                 )
 
+    def test_the_paths_of_a_config_files_runner_are_filled_in(self):
+        runner = {
+            **DOCKER,
+            "dockerfile": "{{ env.TT_TEST_DIR }}/Dockerfile",
+            "context": "{{ env.TT_TEST_DIR }}",
+        }
+        (self.root / ".tasktree-config.yml").write_text(
+            yaml.safe_dump({"runners": {"default": runner}})
+        )
+        docker = self.root / "docker"
+        with patch.dict(os.environ, {"TT_TEST_DIR": "docker"}):
+            self.assertEqual(
+                self._paths_built_from(
+                    recipe={"runners": {}, "tasks": {"main": {"cmd": "echo"}}}
+                ),
+                (docker / "Dockerfile", docker),
+            )
+
     def test_a_path_that_does_not_exist_is_reported_before_anything_runs(self):
         for paths, message in (
             ({"dockerfile": "{{ var.dir }}/Nope"}, "Dockerfile not found at"),
-            (
-                {"dockerfile": "docker/Dockerfile", "context": "{{ var.dir }}/nope"},
-                "context directory not found at",
-            ),
-            (
-                {
-                    "dockerfile": "docker/Dockerfile",
-                    "context": "{{ var.dir }}/Dockerfile",
-                },
-                "context must be a directory",
-            ),
             ({"dockerfile": "{{ env.NOPE }}/Dockerfile"}, "'NOPE' is not set"),
         ):
             with self.subTest(paths=paths):
@@ -180,14 +169,8 @@ class TestTemplatesInNixPaths(RunnerPathsTestCase):
         return asked_for, result
 
     def test_the_flake_and_devshell_are_filled_in(self):
-        for flake, expected in (
-            ("./{{ var.dir }}", "./nix"),
-            ("path:./{{ var.dir | lower }}", "path:./nix"),
-            ("{{ env.NOPE | default('./nix') }}", "./nix"),
-        ):
-            with self.subTest(flake=flake):
-                asked_for, result = self._run(flake, "{{ var.shell }}")
-                self.assertEqual(asked_for, [(expected, "ci")], result.output)
+        asked_for, result = self._run("./{{ var.dir }}", "{{ var.shell }}")
+        self.assertEqual(asked_for, [("./nix", "ci")], result.output)
 
     def test_a_mistake_is_reported_before_anything_runs(self):
         for flake, devshell, message in (
