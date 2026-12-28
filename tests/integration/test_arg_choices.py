@@ -310,6 +310,7 @@ class TestTemplatesInChoices(unittest.TestCase):
             for default, choices in (
                 ("release", '["{{ var.tag | lower }}", debug]'),
                 ('"{{ var.tag | lower }}"', "[release, debug]"),
+                ('"release{# the usual one #}"', "[release, debug]"),
             ):
                 with self.subTest(task=task, default=default):
                     result, output, built = self.run_tt(

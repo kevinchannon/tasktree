@@ -399,12 +399,25 @@ class TestParseArgSpecChoices(unittest.TestCase):
             ("release", ["{{ var.tag | lower }}", "debug"]),
             ("release", ["debug", "{% if var.x %}release{% endif %}"]),
             ("{{ var.tag }}", ["release", "debug"]),
+            ("{% if var.x %}release{% endif %}", ["release", "debug"]),
+            ("release{# the usual one #}", ["release", "debug"]),
             ("{{ var.tag }}", ["{{ var.tag | lower }}", "debug"]),
         ):
             with self.subTest(default=default, choices=choices):
                 spec = parse_arg_spec({"env": {"default": default, "choices": choices}})
                 self.assertEqual(spec.default, default)
                 self.assertEqual(spec.choices, choices)
+
+    def test_a_template_in_a_number_argument_is_reported_as_the_wrong_type(self):
+        for config in (
+            {"default": "{{ var.n }}", "choices": [1, 2]},
+            {"default": 2, "choices": ["{{ var.n }}", "{{ var.m }}"]},
+        ):
+            with self.subTest(config=config):
+                with self.assertRaises(ValueError) as cm:
+                    parse_arg_spec({"count": {"type": "int", **config}})
+                self.assertIn("type 'int'", str(cm.exception))
+                self.assertIn("has type 'str'", str(cm.exception))
 
     def test_braces_that_are_not_a_template_do_not_stop_the_comparison(self):
         """

@@ -2692,7 +2692,9 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
 
 def _holds_a_template(values: Iterable[Any]) -> bool:
     """Whether any of the values has a template in it."""
-    return any(opening in str(value) for value in values for opening in ("{{", "{%"))
+    return any(
+        opening in str(value) for value in values for opening in ("{{", "{%", "{#")
+    )
 
 
 def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
