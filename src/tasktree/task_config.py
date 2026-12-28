@@ -342,6 +342,43 @@ _BUILTINS_UNAVAILABLE_IN_DEPENDENCY_ARGS = {
 }
 
 
+_NO_TASK_YET = "variables are worked out before any task runs"
+
+
+def build_eval_config(
+    variables: Mapping[str, str], builtins: Mapping[str, str]
+) -> dict[str, Any]:
+    """
+    Assemble the context for the command of an ``eval:`` variable.
+
+    It runs before any task does, so only what does not depend on one can be
+    used. The rest is here to say why it cannot.
+
+    Args:
+    variables: The variables evaluated so far (the ``var`` namespace)
+    builtins: The built-in variables known by then (the ``tt`` namespace)
+
+    Returns:
+    A context dict with a key for each namespace, suitable for passing to
+    ``rendering.render``.
+    """
+    usable = {
+        "var": _VarNamespace(variables),
+        "env": _EnvNamespace(os.environ),
+        "tt": _BuiltinNamespace(
+            builtins,
+            dict.fromkeys(
+                ("task_name", "working_dir", "timestamp", "timestamp_unix"),
+                _NO_TASK_YET,
+            ),
+        ),
+    }
+    return usable | {
+        prefix: _UnavailableNamespace(prefix, _NO_TASK_YET, [*usable])
+        for prefix in ("arg", "self", "dep")
+    }
+
+
 def build_dependency_arg_config(
     *,
     variables: Mapping[str, str],

@@ -64,8 +64,13 @@ says what changes for someone using `tt`.
 
 ### Variables
 
-- **A variable defined with `eval:` can use other variables** in its command. If
-  the task did not use them itself, they were reported as not defined.
+- **The command of an `eval:` variable is filled in before it runs.** It can use
+  `{{ var.* }}`, `{{ env.* }}` and the `{{ tt.* }}` that do not depend on a
+  task, such as `cat {{ var.path }}`. The shell was given the braces as they
+  were written, so this worked only for a command that printed them. Using
+  `{{ arg.* }}`, `{{ tt.task_name }}` or anything else that belongs to a task is
+  now an error, because no task is running yet. Any other braces, such as a Go
+  template, are left for the command.
 - **A `read:` path in an imported recipe is relative to that recipe.** It was
   relative to the main recipe, so a recipe in another folder could not read its
   own files. If you wrote such a path to suit the main recipe, change it to be

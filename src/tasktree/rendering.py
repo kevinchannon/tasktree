@@ -218,6 +218,32 @@ def render_variables(text: str, variables: Mapping[str, Any]) -> str:
     return sub_expressions(_EXPRESSION, fill, text)
 
 
+def render_references(text: str, context: dict[str, Any]) -> str:
+    """
+    Fill in the expressions that refer to something of Tasktree's.
+
+    Any other braces are left as written. They belong to the command that the
+    text is for, such as ``docker ps --format '{{.Names}}'``.
+
+    Args:
+    text: Template text
+    context: Mapping of namespace name to values, as for ``render``
+
+    Returns:
+    The text with those expressions replaced by their values
+
+    Raises:
+    ValueError: If one of them cannot be filled in
+    """
+
+    def fill(match: re.Match) -> str:
+        expression = match.group(0)
+        refers = any(collect_template_refs(expression).values())
+        return render(expression, context) if refers else expression
+
+    return sub_expressions(_EXPRESSION, fill, text)
+
+
 def _clean_message(message: str) -> str:
     """Strip Jinja2 implementation details from an error message."""
     # StrictUndefined messages look like: "'foo' is undefined" or

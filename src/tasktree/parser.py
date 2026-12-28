@@ -29,7 +29,8 @@ from tasktree.raw_merge import (
     prune_unreferenced_interpreters,
     prune_unreferenced_runners,
 )
-from tasktree.rendering import map_strings, render_variables
+from tasktree.rendering import map_strings, render_references, render_variables
+from tasktree.task_config import build_eval_config
 from tasktree.template_refs import TEMPLATE_PREFIXES, collect_template_refs
 from tasktree.template_spans import sub_expressions
 
@@ -658,11 +659,13 @@ class Recipe:
         self._check_reachable_name_errors(reachable_tasks, variables_to_eval)
 
         # Evaluate the selected variables using helper function
+        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
         self.evaluated_variables = _evaluate_variable_subset(
             self.raw_variables,
             variables_to_eval,
             self.recipe_path,
             self._original_yaml_data,
+            builtins=host_builtins,
         )
 
         # Also update the deprecated 'variables' field for backward compatibility
@@ -675,7 +678,6 @@ class Recipe:
         # cannot wait for a point of use are rendered here -- a description is
         # printed by --list with nothing running, and an argument's value is
         # settled before the task starts.
-        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
 
         for task_name, task in self.tasks.items():
             if task_name not in reachable_tasks:
@@ -756,15 +758,16 @@ class Recipe:
         names = [name for name in task_names if name in self.tasks]
         raw_tasks = self._original_yaml_data.get("tasks") or {}
         printed = [raw_tasks[name].get(f) for name in names for f in fields]
+        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
         self.evaluated_variables = _evaluate_variable_subset(
             self.raw_variables,
             collect_template_refs(printed)["var"],
             self.recipe_path,
             self._original_yaml_data,
             tolerate_failures=True,
+            builtins=host_builtins,
         )
 
-        host_builtins = host_builtin_variables(self.project_root, self.recipe_path)
         for name in names:
             _render_for_display(
                 self.tasks[name],
@@ -1283,6 +1286,7 @@ def _resolve_variable_value(
     resolution_stack: list[str],
     file_path: Path,
     recipe_data: dict | None = None,
+    builtins: dict[str, str] | None = None,
 ) -> str:
     """
     Resolve a single variable value with circular reference detection.
@@ -1294,6 +1298,7 @@ def _resolve_variable_value(
     resolution_stack: Stack of variables currently being resolved (for circular detection)
     file_path: Path to recipe file (for resolving relative file paths in { read: ... })
     recipe_data: Parsed YAML data (for accessing default_runner in { eval: ... })
+    builtins: Built-in variable values that a command in { eval: ... } can use
 
     Returns:
     Resolved string value
@@ -1311,7 +1316,9 @@ def _resolve_variable_value(
     try:
         # Check if this is an eval reference
         if _is_eval_reference(raw_value):
-            command = raw_value["eval"]
+            command = render_references(
+                raw_value["eval"], build_eval_config(resolved, builtins or {})
+            )
 
             # Execute command and capture output
             string_value = _resolve_eval_variable(name, command, file_path, recipe_data)
@@ -1496,7 +1503,7 @@ def _expand_variable_dependencies(
 
     while to_process:
         text = _text_using_variables(raw_variables.get(to_process.pop()))
-        found = set(VAR_REFERENCE_EXTRACT_PATTERN.findall(text)) - expanded
+        found = collect_template_refs(text)["var"] - expanded
         expanded |= found
         to_process.extend(found)
 
@@ -1569,6 +1576,7 @@ def _evaluate_variable_subset(
     file_path: Path,
     data: dict,
     tolerate_failures: bool = False,
+    builtins: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """
     Evaluate only specified variables from raw specs (for lazy evaluation).
@@ -1586,6 +1594,7 @@ def _evaluate_variable_subset(
     data: Full YAML data (for context in _resolve_variable_value)
     tolerate_failures: Leave out a variable that cannot be evaluated, rather
     than raising
+    builtins: Built-in variable values that eval commands can use
 
     Returns:
     Dictionary of evaluated variable values (for specified variables and their dependencies)
@@ -1610,7 +1619,13 @@ def _evaluate_variable_subset(
         if var_name in variables_to_eval:
             try:
                 resolved[var_name] = _resolve_variable_value(
-                    var_name, raw_value, resolved, resolution_stack, file_path, data
+                    var_name,
+                    raw_value,
+                    resolved,
+                    resolution_stack,
+                    file_path,
+                    data,
+                    builtins,
                 )
             except Exception:
                 if not tolerate_failures:

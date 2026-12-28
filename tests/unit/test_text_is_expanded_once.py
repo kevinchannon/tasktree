@@ -20,6 +20,8 @@ from tasktree.parser import parse_recipe
 from tasktree.process_runner import TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager
 
+PRINT_FILE = "type" if os.name == "nt" else "cat"
+
 
 class FilledInCommandTestCase(unittest.TestCase):
     def setUp(self):
@@ -100,6 +102,37 @@ class TestVariablesUsedByVariables(FilledInCommandTestCase):
             "variables": {"a": "another"},
         })
         self.assertEqual(self._command_run("lib.main"), "one-lib.main-end")
+
+
+class TestEvalCommands(FilledInCommandTestCase):
+    def test_a_command_is_filled_in_before_it_runs(self):
+        (self.root / "file.txt").write_text("text")
+        for expected, command in (
+            ("text", f"{PRINT_FILE} {{{{ var.name }}}}"),
+            ("text", f'{PRINT_FILE} "{{{{ tt.recipe_dir }}}}/{{{{ var.name }}}}"'),
+            ("FILE.TXT", "echo {{ var.name | upper }}"),
+            ("from-the-environment", "echo {{ env.TT_TEST_E }}"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    self._filled_in({"name": "file.txt", "last": {"eval": command}}),
+                    expected,
+                )
+
+    def test_braces_that_are_for_the_command_are_left(self):
+        self.assertEqual(
+            self._filled_in({"a": "one", "last": {"eval": "echo {{.Names}} {{ var.a }}"}}),
+            "{{.Names}} one",
+        )
+
+    def test_what_belongs_to_a_task_cannot_be_used(self):
+        for reference in (
+            "arg.who", "self.inputs.i", "dep.other.outputs.o", "tt.task_name",
+            "tt.working_dir", "tt.timestamp",
+        ):
+            with self.subTest(reference=reference):
+                with self.assertRaisesRegex(ValueError, "before any task runs"):
+                    self._filled_in({"last": {"eval": f"echo {{{{ {reference} }}}}"}})
 
 
 if __name__ == "__main__":
