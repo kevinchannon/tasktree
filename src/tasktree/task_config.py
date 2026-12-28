@@ -92,12 +92,12 @@ class _EnvNamespace(dict):
     """
     The ``env`` namespace.
 
-    Raises an actionable error when a template references an environment variable
-    that is not set, matching the wording users rely on.
+    Those that are set are not listed for one that is not, as there are many
+    and their names can be private.
     """
 
     def __missing__(self, key: str) -> Any:
-        raise ValueError(f"Environment variable '{key}' is not set")
+        return StrictUndefined(hint=f"Environment variable '{key}' is not set")
 
 
 class _FieldNamespace:

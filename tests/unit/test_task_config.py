@@ -190,7 +190,6 @@ class TestExportedArgs(unittest.TestCase):
         self.assertIn("exported", message)
 
 
-
 class TestMissingArguments(unittest.TestCase):
     """Jinja decides whether a missing argument matters; the message is ours."""
 
@@ -225,6 +224,30 @@ class TestMissingArguments(unittest.TestCase):
     def test_default_does_not_hide_that_an_argument_is_exported(self):
         with self.assertRaisesRegex(ValueError, "exported"):
             self._render("{{ arg.token | default('y') }}")
+
+
+class TestMissingEnvironmentVariables(unittest.TestCase):
+    """The same rule as for arguments."""
+
+    def test_an_unset_one_is_named_without_listing_the_others(self):
+        config = build_task_config(env={"OTHER": "x"})
+        with self.assertRaises(ValueError) as ctx:
+            render("{{ env.NOPE }}", config)
+        self.assertEqual(
+            str(ctx.exception),
+            "Undefined variable: Environment variable 'NOPE' is not set",
+        )
+
+    def test_a_template_can_allow_for_an_unset_one(self):
+        config = build_task_config(env={"SET": "x", "EMPTY": ""})
+        for text, expected in (
+            ("{{ env.NOPE | default('y') }}", "y"),
+            ("{{ env.SET | default('y') }}", "x"),
+            ("{{ env.EMPTY | default('y') }}", ""),
+            ("{% if env.NOPE is defined %}yes{% else %}no{% endif %}", "no"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(render(text, config), expected)
 
 
 class TestMissingBuiltinVariables(unittest.TestCase):

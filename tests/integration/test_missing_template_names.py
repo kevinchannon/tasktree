@@ -59,6 +59,14 @@ class TestMissingTemplateNames(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertTrue((self.root / "fallback.txt").exists())
 
+    def test_a_task_can_allow_for_an_unset_environment_variable(self):
+        result = self._run_main(
+            "cmd: echo done > \"{{ env.TT_TEST_UNSET | default('fallback') }}.txt\""
+        )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertTrue((self.root / "fallback.txt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
