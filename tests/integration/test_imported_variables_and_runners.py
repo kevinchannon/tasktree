@@ -252,3 +252,49 @@ class TestImportedInterpreterUseReferences(unittest.TestCase):
     def test_a_task_level_interpreter_can_use_an_imported_one(self):
         result, output = self.run_imported_task("sub.tasklevel")
         self.assertEqual(result.exit_code, 0, output)
+
+
+class TestVariablesWithTheSameName(unittest.TestCase):
+    """Each file's tasks use that file's variable, whatever others are called."""
+
+    LIB = """
+variables: { name: %s }
+tasks:
+  make: { outputs: ["{{ var.name }}.out"], cmd: "echo x > {{ var.name }}.out" }
+  pass_on: { deps: [{ write: ["{{ var.name }}"] }], cmd: echo }
+  write: { args: [to], cmd: "echo x > {{ arg.to }}.arg" }
+"""
+
+    def test_each_file_uses_its_own(self):
+        tmpdir = TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        root = Path(tmpdir.name)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(root)
+        (root / "inner.yaml").write_text(self.LIB % "from-inner")
+        (root / "outer.yaml").write_text(
+            "imports: [{ file: inner.yaml, as: inner }]\n" + self.LIB % "from-outer"
+        )
+        (root / "tasktree.yaml").write_text(
+            "imports: [{ file: outer.yaml, as: outer }]\n"
+            + self.LIB % "from-root"
+            + "  all:\n    cmd: echo\n    deps:\n"
+            + "".join(
+                f"      - {ns}{task}\n"
+                for ns in ("", "outer.", "outer.inner.")
+                for task in ("make", "pass_on")
+            )
+        )
+
+        result = CliRunner().invoke(app, ["all"], env={"NO_COLOR": "1"})
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        made = sorted(p.name for p in root.iterdir() if p.suffix in (".out", ".arg"))
+        self.assertEqual(
+            made,
+            [
+                f"from-{name}.{suffix}"
+                for name in ("inner", "outer", "root")
+                for suffix in ("arg", "out")
+            ],
+        )
