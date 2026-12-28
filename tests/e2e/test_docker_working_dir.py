@@ -31,7 +31,7 @@ class TestDockerWorkingDir(unittest.TestCase):
     def test_a_folder_that_only_the_container_has(self):
         (self.project / "tasktree.yaml").write_text("""
 runners:
-  tmp: { type: containerised, engine: docker, image: "alpine:3.19", working_dir: /tmp }
+  tmp: { type: containerised, engine: docker, image: "alpine:latest", working_dir: /tmp }
 tasks:
   main:
     runner: tmp
@@ -46,7 +46,7 @@ tasks:
         (self.project / "tasktree.yaml").write_text("""
 runners:
   default: alpine
-  alpine: { type: containerised, engine: docker, image: "alpine:3.19" }
+  alpine: { type: containerised, engine: docker, image: "alpine:latest" }
 tasks:
   first:
     working_dir: sub
