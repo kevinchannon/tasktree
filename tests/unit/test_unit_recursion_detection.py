@@ -177,7 +177,7 @@ class TestDirectRecursion(unittest.TestCase):
         # Verify error message
         error_msg = str(cm.exception)
         self.assertIn("Recursion detected", error_msg)
-        self.assertIn("self-caller → self-caller", error_msg)
+        self.assertIn("self-caller -> self-caller", error_msg)
         self.assertIn("infinite loop", error_msg)
 
 
@@ -229,7 +229,7 @@ class TestIndirectRecursion(unittest.TestCase):
 
         error_msg = str(cm.exception)
         self.assertIn("Recursion detected", error_msg)
-        self.assertIn("task-a → task-b → task-a", error_msg)
+        self.assertIn("task-a -> task-b -> task-a", error_msg)
 
     def test_indirect_recursion_3_tasks(self):
         """Test that 3-task cycle (A → B → C → A) is detected."""
@@ -260,7 +260,7 @@ class TestIndirectRecursion(unittest.TestCase):
 
         error_msg = str(cm.exception)
         self.assertIn("Recursion detected", error_msg)
-        self.assertIn("task-a → task-b → task-c → task-a", error_msg)
+        self.assertIn("task-a -> task-b -> task-c -> task-a", error_msg)
 
 
 class TestDeepChainNoCycle(unittest.TestCase):
@@ -354,7 +354,7 @@ class TestErrorMessageFormatting(unittest.TestCase):
 
         error_msg = str(cm.exception)
         # Should show cycle starting from where it was first seen
-        self.assertIn("build → build", error_msg)
+        self.assertIn("build -> build", error_msg)
 
     def test_error_message_shows_task_name(self):
         """Test that error message highlights the problematic task."""
@@ -453,7 +453,7 @@ class TestSameTaskDifferentArgs(unittest.TestCase):
 
             error_msg = str(cm.exception)
             self.assertIn("Recursion detected", error_msg)
-            self.assertIn("build → build", error_msg)
+            self.assertIn("build -> build", error_msg)
 
 
 class TestComplexBranchingTopology(unittest.TestCase):
@@ -562,7 +562,7 @@ class TestComplexBranchingTopology(unittest.TestCase):
         error_msg = str(cm.exception)
         self.assertIn("Recursion detected", error_msg)
         # The cycle should show: task-e → task-h → task-i → task-j → task-k → task-e
-        self.assertIn("task-e → task-h → task-i → task-j → task-k → task-e", error_msg)
+        self.assertIn("task-e -> task-h -> task-i -> task-j -> task-k -> task-e", error_msg)
         self.assertIn("Task 'task-e'", error_msg)
         self.assertIn("infinite loop", error_msg)
 
@@ -609,7 +609,7 @@ class TestFullyQualifiedTaskNames(unittest.TestCase):
                 executor._run_task(task, {}, self.process_runner)
 
         error_msg = str(cm.exception)
-        self.assertIn("local-task → local-task", error_msg)
+        self.assertIn("local-task -> local-task", error_msg)
 
     def test_fqn_with_import_prefix(self):
         """Test that imported task names include prefix."""
@@ -631,7 +631,7 @@ class TestFullyQualifiedTaskNames(unittest.TestCase):
                 executor._run_task(task, {}, self.process_runner)
 
         error_msg = str(cm.exception)
-        self.assertIn("other.build → other.build", error_msg)
+        self.assertIn("other.build -> other.build", error_msg)
 
 
 if __name__ == "__main__":

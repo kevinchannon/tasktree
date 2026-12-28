@@ -68,6 +68,9 @@ says what changes for someone using `tt`.
   the task that names it. It printed a Python traceback.
 - **A dependency loop is reported in one line**, showing the loop. It printed a
   Python traceback too.
+- **Circular imports, and tasks that call themselves, are reported on every
+  terminal.** Where the output's encoding had no `→`, as is common on Windows
+  when output is redirected, the message was replaced by a Python traceback.
 - **A `tasks:` section that is not a mapping is explained**, with the file that
   it is in. `tasks: []` is now an error like any other list, where it counted as
   having no tasks. A `tasks:` with nothing after it is still allowed.

@@ -125,7 +125,7 @@ def _merge_file(
     # written, which is how the author will recognise it.
     resolved = file_path.resolve()
     if any(entry.resolve() == resolved for entry in import_stack):
-        chain = " → ".join(str(f.name) for f in import_stack + [file_path])
+        chain = " -> ".join(str(f.name) for f in import_stack + [file_path])
         raise CircularImportError(f"Circular import detected: {chain}")
 
     data = _load_yaml(file_path)

@@ -158,7 +158,7 @@ class TestImportErrors(RawMergeTestCase):
         with self.assertRaises(CircularImportError) as cm:
             merge_recipe(recipe)
         self.assertEqual(
-            str(cm.exception), "Circular import detected: tt.yaml → tt.yaml"
+            str(cm.exception), "Circular import detected: tt.yaml -> tt.yaml"
         )
 
     def test_a_cycle_spelled_with_dots_is_still_a_cycle(self):
@@ -216,7 +216,7 @@ class TestImportErrors(RawMergeTestCase):
             merge_recipe(recipe)
         self.assertEqual(
             str(cm.exception),
-            "Circular import detected: tt.yaml → other.yaml → tt.yaml",
+            "Circular import detected: tt.yaml -> other.yaml -> tt.yaml",
         )
 
     def test_diamond_import_is_not_circular(self):
