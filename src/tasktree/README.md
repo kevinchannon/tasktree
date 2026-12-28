@@ -747,7 +747,7 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 
 **Automatic project-root mount.** Unless a `volumes` entry already covers it, TaskTree automatically mounts the project root into the container at its own resolved path (e.g. `/home/me/project:/home/me/project`), so relative paths in commands, inputs, and outputs behave the same on the host and in the container.
 
-**Working directory in the container.** Without a `working_dir` on the runner, a task runs in the same folder of the project as it would on the host. With one, such as `working_dir: /work`, it runs there, and a task's own `working_dir` is added to the end: `src` means `/work/src`, and so does `/src`. The task's `inputs` and `outputs` are looked for in that folder of the container.
+**Working directory in the container.** Without a `working_dir` on the runner, a task runs in the same folder of the project as it would on the host. With one, such as `working_dir: /work`, it runs there, and a task's own `working_dir` is added to the end: `src` means `/work/src`. Unlike on the host, an absolute path does not replace the runner's folder: `/src` means `/work/src` too. The task's `inputs` and `outputs` are looked for in that folder of the container.
 
 **User mapping and container identity.** By default (`run_as_root: false`), TaskTree runs the container with `--user <host-uid>:<host-gid>` so that files created in mounted volumes end up owned by the host user rather than root. This is a *numeric* UID:GID mapping — Docker does not require that UID to exist in the image's `passwd` database for file ownership to work.
 
