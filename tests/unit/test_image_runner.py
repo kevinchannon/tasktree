@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+import yaml
 from helpers.logging import logger_stub
 from helpers.rendering import runner_field_when_used
 
@@ -92,6 +93,35 @@ class TestImageRunnerHash(unittest.TestCase):
 
 
 class TestImageRunnerTemplates(unittest.TestCase):
+    def _task_hash(self, field: str, value: object, tag: str, other: str) -> str:
+        """The hash of a task whose runner has the field, given two variables."""
+        recipe = {
+            "variables": {"tag": tag, "other": other},
+            "runners": {"box": {**DOCKER, "image": "alpine", field: value}},
+            "tasks": {"t": {"runner": "box", "cmd": "echo"}},
+        }
+        with TemporaryDirectory() as tmpdir:
+            recipe_path = Path(tmpdir) / "tasktree.yaml"
+            recipe_path.write_text(yaml.safe_dump(recipe))
+            parsed = parse_recipe(recipe_path, root_task="t")
+            executor = Executor(
+                parsed, StateManager(Path(tmpdir)), logger_stub, make_process_runner
+            )
+            return executor.task_hash(parsed.tasks["t"])
+
+    def test_only_a_variable_that_the_runner_uses_changes_the_tasks_hash(self):
+        for field, value in (
+            ("image", "python:{{ var.tag }}"),
+            ("volumes", ["/{{ var.tag }}:/data"]),
+            ("env_vars", {"TAG": "{% if var.tag == 'a' %}x{% endif %}"}),
+        ):
+            with self.subTest(field=field):
+                before = self._task_hash(field, value, tag="a", other="a")
+                unrelated = self._task_hash(field, value, tag="a", other="b")
+                changed = self._task_hash(field, value, tag="b", other="a")
+                self.assertEqual(before, unrelated)
+                self.assertNotEqual(before, changed)
+
     def test_variables_are_filled_in(self):
         with TemporaryDirectory() as tmpdir:
             recipe_path = Path(tmpdir) / "tasktree.yaml"

@@ -112,6 +112,17 @@ class TestVariablesInRunnerFields(unittest.TestCase):
         )
         self.assertEqual(value, "from-lib")
 
+    def test_a_variable_that_does_not_exist_is_explained(self):
+        recipe = {
+            "runners": {"r": {"interpreter": self._interpreter("{{ var.typo }}")}},
+            "tasks": {"main": {"runner": "r", "cmd": WRITE_VALUE}},
+        }
+        (self.root / "tasktree.yaml").write_text(yaml.safe_dump(recipe))
+        result = CliRunner().invoke(app, ["main"], env={"NO_COLOR": "1"})
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn("Variable 'typo' is not defined", result.output)
+        self.assertFalse((self.root / "out.txt").exists())
+
     def test_the_variables_of_an_unused_interpreter_are_not_evaluated(self):
         value = self._value_seen_by(
             {"interpreter": "py"},
