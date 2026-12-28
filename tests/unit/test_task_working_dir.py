@@ -42,7 +42,17 @@ class TestTaskWorkingDir(unittest.TestCase):
 
     def test_a_timestamp_is_the_same_as_in_the_command(self):
         stamp = "{{ tt.timestamp_unix }}"
-        executor = self._executor(Task(name="main", cmd=stamp, working_dir=stamp))
+        for runners_folder, tasks_folder in (("", stamp), (stamp, "")):
+            with self.subTest(runners_folder=runners_folder, tasks_folder=tasks_folder):
+                executor = self._executor(
+                    Task(name="main", cmd=stamp, working_dir=tasks_folder, runner="r")
+                )
+                executor.recipe.runners["r"] = HostRunner(
+                    name="r", working_dir=runners_folder
+                )
+                self._check_command_names_the_folder(executor)
+
+    def _check_command_names_the_folder(self, executor: Executor) -> None:
         with (
             patch("tasktree.executor.datetime", _FastClock),
             patch.object(executor, "_check_is_a_folder"),

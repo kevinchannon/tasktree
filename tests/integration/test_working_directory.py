@@ -5,7 +5,6 @@ import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 from typer.testing import CliRunner
 
@@ -63,7 +62,8 @@ class TestWorkingDirectory(unittest.TestCase):
             try:
                 os.chdir(root)
                 self._run("use")
-                self.assertTrue((folder / "where.txt").exists())
+                printed = (folder / "where.txt").read_text().strip()
+                self.assertEqual(Path(printed).resolve(), folder)
                 self.assertNotIn("Running: build", self._run("use"))
 
                 (folder / "in.txt").write_text("two")
@@ -75,26 +75,42 @@ class TestWorkingDirectory(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
-    def test_the_built_in_variable_includes_the_runners_folder(self):
+    def test_a_config_files_runner_has_a_folder_in_the_project(self):
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
             (root / "sub").mkdir()
+            (root / ".tasktree-config.yml").write_text(
+                "runners: { default: { working_dir: sub } }\n"
+            )
             (root / "tasktree.yaml").write_text(
-                "runners: { default: r, r: { working_dir: sub } }\n"
-                "tasks: { main: { cmd: 'echo \"{{ tt.working_dir }}\"' } }\n"
+                "tasks: { main: { cmd: echo hello> out.txt } }\n"
             )
             original_cwd = os.getcwd()
             try:
                 os.chdir(root)
-                with patch(
-                    "tasktree.executor.Executor._run_command_as_script"
-                ) as run:
-                    self._run("main")
-                cmd, working_dir, *_ = run.call_args.args
-                self.assertEqual(working_dir, root / "sub")
-                self.assertIn(str(root / "sub"), cmd)
+                self._run("main")
             finally:
                 os.chdir(original_cwd)
+            self.assertTrue((root / "sub" / "out.txt").exists())
+
+    def test_a_mistake_in_a_config_file_is_reported_once(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir).resolve()
+            (root / ".tasktree-config.yml").write_text(
+                "runners: { default: { nonsense: 1 } }\n"
+            )
+            (root / "tasktree.yaml").write_text(
+                "tasks:\n"
+                "  first: { cmd: echo one }\n"
+                "  main: { deps: [first], cmd: echo two }\n"
+            )
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                output = self._run("main")
+            finally:
+                os.chdir(original_cwd)
+            self.assertEqual(output.count("Failed to load project config"), 1)
 
     def test_task_executes_in_working_dir(self):
         """

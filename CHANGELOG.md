@@ -112,6 +112,8 @@ says what changes for someone using `tt`.
 
 ### Mistakes in recipes
 
+- **A mistake in a config file is reported once.** The warning was repeated many
+  times in each run.
 - **A working directory that does not exist is named as the problem.** The
   message was "Command not found", or was about a temporary script.
 - **A dependency on a task that does not exist is reported in one line**, with

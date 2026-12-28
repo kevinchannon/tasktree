@@ -12,6 +12,7 @@ import sys
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Container, Iterable
 
@@ -391,6 +392,11 @@ class Executor:
                 self.logger.warn(f"Failed to load {config_level} config: {e}")
         return None
 
+    @cached_property
+    def _session_default_runner(self) -> Runner:
+        """Kept, as loading a config file with a mistake in it prints a warning."""
+        return self.get_session_default_runner()
+
     def get_session_default_runner(self, start_dir: Path = None) -> Runner:
         """
         Get the session default runner based on configuration hierarchy.
@@ -505,14 +511,6 @@ class Executor:
                 f"Pinned tasks must explicitly declare their runner."
             )
 
-        session_default: Runner | None = None
-
-        def session() -> Runner:
-            nonlocal session_default
-            if session_default is None:
-                session_default = self.get_session_default_runner()
-            return session_default
-
         runner_explicit = True
         if self.recipe.global_runner_override:
             runner_name = self.recipe.global_runner_override
@@ -526,7 +524,7 @@ class Executor:
                 runner_name = self.recipe.default_runner
                 runner = self.recipe.get_runner(runner_name)
             else:
-                runner = session()
+                runner = self._session_default_runner
                 runner_name = runner.name
 
         host_bypassed = False
@@ -535,7 +533,7 @@ class Executor:
             and not runner_explicit
             and isinstance(runner, ContainerisedRunner)
         ):
-            runner = session()
+            runner = self._session_default_runner
             runner_name = runner.name
             host_bypassed = True
 
@@ -562,7 +560,10 @@ class Executor:
             # conventionally assume a bash-like environment).
             interpreter = nix_default_interpreter()
         else:
-            interpreter = session().interpreter or platform_default_interpreter()
+            interpreter = (
+                self._session_default_runner.interpreter
+                or platform_default_interpreter()
+            )
 
         return ResolvedEnvironment(
             runner_name=runner_name,
@@ -1515,11 +1516,11 @@ class Executor:
         """The folder on the host that a task runs in, and its patterns are under."""
         return (
             self.recipe.project_root
-            / self._host_runner_folder(task)
+            / self._host_runner_folder(task, start_time)
             / self._rendered_working_dir(task, args_dict, start_time)
         )
 
-    def _host_runner_folder(self, task: Task) -> str:
+    def _host_runner_folder(self, task: Task, start_time: datetime | None) -> str:
         """
         The working_dir of a task's runner, or empty if it has none or if it is a
         folder in a container.
@@ -1529,7 +1530,9 @@ class Executor:
             return ""
         return self._render_runner_field(
             runner.working_dir,
-            self._collect_early_builtin_variables(task, datetime.now(timezone.utc)),
+            self._collect_early_builtin_variables(
+                task, start_time or datetime.now(timezone.utc)
+            ),
         )
 
     def _rendered_working_dir(
