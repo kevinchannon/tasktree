@@ -85,8 +85,9 @@ imports:
 runners:
   default: bash-strict
   bash-strict:
-    shell: /bin/bash
-    args: ['-e', '-u', '-o', 'pipefail']
+    interpreter:
+      cmd: /bin/bash
+      preamble: set -euo pipefail
 
 tasks:
   build:
