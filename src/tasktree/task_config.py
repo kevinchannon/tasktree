@@ -12,8 +12,10 @@ tested independently of resolution and rendering.
 """
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+
+from jinja2 import StrictUndefined
 
 
 class _OutputsNamespace(dict):
@@ -189,6 +191,18 @@ def _as_value(value: Any) -> Any:
     return str(value)
 
 
+def _missing(kind: str, name: str, available: Iterable[str]) -> StrictUndefined:
+    """
+    Stand in for a name that a namespace does not hold.
+
+    Returned rather than raised, so that Jinja decides whether it matters: a
+    template may allow for it with ``default`` or ``is defined``. The message
+    is only seen if it does not.
+    """
+    names = ", ".join(sorted(available)) or "(none)"
+    return StrictUndefined(hint=f"{kind} '{name}' is not defined. Available: {names}")
+
+
 class _ArgNamespace(dict):
     """
     The ``arg`` namespace.
@@ -197,7 +211,9 @@ class _ArgNamespace(dict):
     plain dict for regular arguments -- but raises an actionable error when
     a template references an *exported* argument. Exported arguments are
     only available to commands as ``$NAME`` environment variables, never via
-    ``{{ arg.name }}`` substitution.
+    ``{{ arg.name }}`` substitution. That is raised, rather than left
+    undefined, so that a ``default`` cannot quietly replace a value the user
+    passed in.
     """
 
     def __init__(self, values: Mapping[str, Any], exported_names: set[str]):
@@ -212,7 +228,7 @@ class _ArgNamespace(dict):
                 f"Exported arguments are available to commands as environment "
                 f"variables: ${key}"
             )
-        raise KeyError(key)
+        return _missing("Argument", key, self)
 
 
 def build_runner_config(
