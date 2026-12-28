@@ -72,6 +72,15 @@ jobs:
         working-directory: example
         run: tt --version
 
+      # Each pipe reads all of the output: tt fails if its reader stops early
+      - name: Test tt --schema command
+        shell: bash
+        run: tt --schema | python -m json.tool > /dev/null
+
+      - name: Test tt --docs command
+        shell: bash
+        run: tt --docs | tail -n 6 | grep "NOTE FOR AI AGENTS"
+
       - name: Test tt --list command
         if: runner.os != 'Windows'
         working-directory: example
@@ -152,6 +161,18 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           tt --version
+        shell: bash
+
+      - name: Test tt --schema command
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          tt --schema | python3.12 -m json.tool > /dev/null
+        shell: bash
+
+      - name: Test tt --docs command
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          tt --docs | tail -n 6 | grep "NOTE FOR AI AGENTS"
         shell: bash
 
       - name: Test tt --list command
