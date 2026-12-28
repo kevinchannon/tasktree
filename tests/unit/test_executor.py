@@ -14,7 +14,17 @@ from helpers.logging import logger_stub
 from tasktree.executor import Executor
 from tasktree.freshness import CannotLookUpFiles
 from tasktree.interpreter import Interpreter
-from tasktree.parser import DockerRunner, HostRunner, NixRunner, Recipe, Runner, Task, parse_recipe
+from tasktree.parser import (
+    DockerArgs,
+    DockerImageRunner,
+    DockerRunner,
+    HostRunner,
+    NixRunner,
+    Recipe,
+    Runner,
+    Task,
+    parse_recipe,
+)
 from tasktree.process_runner import ProcessRunner, TaskOutputTypes, make_process_runner
 from tasktree.state import StateManager, TaskState
 
@@ -2380,6 +2390,48 @@ class TestExecutorProcessRunner(unittest.TestCase):
         finally:
             del os.environ["BUILD_DIR"]
             del os.environ["CUSTOM_SHELL"]
+
+    def test_variables_can_be_used_in_every_field_of_a_containerised_runner(self):
+        """
+        Each field is rendered with Jinja, so filters work in all of them.
+        """
+        text = "{{ var.name | upper }}"
+        runner = DockerImageRunner(
+            name="box",
+            image=text,
+            platform=text,
+            volumes=[text],
+            ports=[text],
+            env_vars={"KEY": text},
+            working_dir=text,
+            args=DockerArgs(build=[text], run=[text]),
+            interpreter=Interpreter(cmd=text, preamble=text),
+        )
+        recipe = Recipe(
+            tasks={},
+            project_root=Path("/project"),
+            recipe_path=Path("/project/tasktree.yaml"),
+            evaluated_variables={"name": "x"},
+        )
+
+        filled = Executor(
+            recipe, StateManager(Path("/project")), logger_stub, make_process_runner
+        )._substitute_builtin_in_runner(runner, {})
+
+        self.assertEqual(
+            filled,
+            DockerImageRunner(
+                name="box",
+                image="X",
+                platform="X",
+                volumes=["X"],
+                ports=["X"],
+                env_vars={"KEY": "X"},
+                working_dir="X",
+                args=DockerArgs(build=["X"], run=["X"]),
+                interpreter=Interpreter(cmd="X", preamble="X"),
+            ),
+        )
 
     def test_substitute_runner_fields_substitutes_volumes(self):
         """
