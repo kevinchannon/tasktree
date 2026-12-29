@@ -135,13 +135,37 @@ This is a toy example, but you can image how it plays out on a more complex proj
 
 ## Installation
 
-### From PyPI (Recommended)
+### With uv (Recommended)
+
+Install Task Tree with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```bash
+uv tool install tasktree
+```
+
+Task Tree needs Python 3.11 or later. To choose the version it uses, add `--python`:
+
+```bash
+uv tool install --python 3.12 tasktree
+```
+
+To upgrade to the latest release:
+
+```bash
+uv tool upgrade tasktree
+```
+
+If you installed Task Tree with `pipx` before, run `pipx uninstall tasktree` first. Otherwise `uv` may stop with `Executable already exists: tt`.
+
+### With pipx
+
+If you don't use `uv`, install with [pipx](https://pipx.pypa.io/) instead:
 
 ```bash
 pipx install tasktree
 ```
 
-If you have multiple Python interpreter versions installed, and the _default_ interpreter is a version <3.11, then you can use `pipx`'s `--python` option to specify an interpreter with a version >=3.11:
+If your _default_ Python interpreter is older than 3.11, use `--python` to specify a newer one:
 
 ```bash
 # If the target version is on the PATH
@@ -156,16 +180,18 @@ pipx install --python /path/to/python3.12 tasktree
 For the latest unreleased version from GitHub:
 
 ```bash
-pipx install git+https://github.com/kevinchannon/task-tree.git
+uv tool install git+https://github.com/kevinchannon/task-tree.git
 ```
 
 Or to install from a local clone:
 
 ```bash
 git clone https://github.com/kevinchannon/task-tree.git
-cd tasktree
-pipx install .
+cd task-tree
+uv tool install .
 ```
+
+With `pipx`, use `pipx install` in place of `uv tool install` in these commands.
 
 ## Quick Start
 

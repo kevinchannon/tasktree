@@ -195,7 +195,7 @@ tasks:
 
 ## Installation
 
-Tasktree includes `tt-lsp` as part of the main package. If you have tasktree installed via pipx, the LSP server is already available:
+Tasktree includes `tt-lsp` as part of the main package. If you have tasktree installed via `uv tool install` or `pipx`, the LSP server is already available:
 
 ```bash
 # Verify installation

@@ -316,7 +316,7 @@ New releases are created by pushing version tags to GitHub. The release workflow
 4. Verify the release:
    - GitHub: https://github.com/kevinchannon/task-tree/releases
    - PyPI: https://pypi.org/project/tasktree/
-   - Test: `pipx install --force tasktree`
+   - Test: `uv tool install --force tasktree` (or `pipx install --force tasktree`)
 
 ### Version Numbering
 
