@@ -74,6 +74,15 @@ class TestChoices(unittest.TestCase):
                 self.assertIn("Valid choices: 1, 2", str(cm.exception))
 
 
+class TestChoicesOfOtherTypes(unittest.TestCase):
+    def test_a_value_is_compared_as_the_type_and_passed_on_as_written(self):
+        arg = {"type": "email", "choices": ["someone@example.com"]}
+        self.assertEqual(
+            args_given({"build": ["Someone@Example.com"]}, arg),
+            {"v": "Someone@Example.com"},
+        )
+
+
 class TestMinAndMax(unittest.TestCase):
     PORTS = {"type": "int", "min": 1, "max": 10}
 

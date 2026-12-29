@@ -10,6 +10,7 @@ so the two cannot drift apart.
 """
 
 import copy
+import datetime
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -199,6 +200,10 @@ def _remediation_hint(error: "ValidationError") -> str:
     as a mapping is the common slip, nor show the list form. Hand-written
     checks used to carry advice like this, so it lives here as they retire.
     """
+    # YAML also has dates, and what was written is lost once it has read one
+    if isinstance(error.instance, datetime.date):
+        return "Put the date in quotes."
+
     path = list(error.absolute_path)
     # A task's args, and only those: a runner's 'args' is a mapping of build
     # arguments, so this advice would contradict the error it follows. An

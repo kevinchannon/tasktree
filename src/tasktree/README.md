@@ -930,6 +930,7 @@ args:
   - timeout: { min: 0.5, max: 30.0, default: 10.0 }  # Type inferred as float
   - environment: { choices: ["dev", "prod"] }     # Type inferred as str from choices
   - priority: { type: int, choices: [1, 2, 3], default: 2 }  # With choices and default
+  - since: { type: datetime, default: "2026-01-01" }  # Dates need quotes
 ```
 
 **Range constraints** (min/max):
@@ -957,8 +958,10 @@ args:
 
 **Choices features:**
 - Type is automatically inferred from the first choice value if not explicitly specified
-- All choices must have the same type
-- Default value (if provided) must be one of the valid choices. For `str` arguments, either can hold templates, which are filled in first
+- All choices must have the same type. With `type: float`, whole numbers are fine too
+- Default value (if provided) must be one of the valid choices. For arguments that are written as text, either can hold templates, which are filled in first
+- Values are compared as the argument's type, so `2026-01-01` matches the `datetime` choice `"2026-01-01T00:00:00"`, and the case of an `email` or a `hostname` does not matter. The task is given the value as it was typed
+- A `datetime` with a timezone matches the same moment in another timezone, but never one without a timezone, because that could be any of several moments
 - `choices` and `min`/`max` are mutually exclusive
 - Boolean types cannot have choices (already limited to true/false)
 - Validation happens after type conversion, producing clear error messages showing valid options

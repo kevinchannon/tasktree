@@ -292,7 +292,13 @@
                           "type": "array",
                           "description": "List of valid values for the argument (mutually exclusive with min/max)",
                           "minItems": 1,
-                          "items": {}
+                          "items": {
+                            "oneOf": [
+                              {"type": "string"},
+                              {"type": "number"},
+                              {"type": "boolean"}
+                            ]
+                          }
                         }
                       },
                       "additionalProperties": false

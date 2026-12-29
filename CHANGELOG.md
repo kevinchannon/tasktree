@@ -93,6 +93,18 @@ says what changes for someone using `tt`.
   own files. If you wrote such a path to suit the main recipe, change it to be
   relative to the file that it is in.
 
+### Arguments
+
+- **Arguments of type `path`, `datetime`, `email`, `hostname`, `ip`, `ipv4` and
+  `ipv6` can have a `default`.** Any default was refused, including the user
+  guide's own example, `{ type: path, default: "." }`.
+- **Those arguments can have `choices` too.** Values are compared as the
+  argument's type: `2026-01-01` matches `2026-01-01T00:00:00`, and the case of an
+  `email` or a `hostname` does not matter. The task is given the value as it was
+  typed.
+- **A `float` argument's `default`, `choices`, `min` and `max` can be whole
+  numbers**, as in `{ type: float, default: 1 }`.
+
 ### Arguments of dependencies
 
 - **Values passed to a dependency are checked against its `choices`, `min` and

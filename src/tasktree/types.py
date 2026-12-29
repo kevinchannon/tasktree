@@ -3,7 +3,8 @@
 import re
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address, ip_address
-from typing import Any, Optional
+from pathlib import PurePath
+from typing import Any, Callable, Iterable, Optional
 
 import click
 
@@ -148,6 +149,35 @@ TYPE_MAPPING = {
     "ipv4": IPv4Type(),
     "ipv6": IPv6Type(),
 }
+
+# What to compare values of a type as, for types whose values can mean the same
+# thing and be written differently. The types above convert to the text as it was
+# written, because that is what a task's command should be given.
+COMPARED_AS: dict[str, Callable[[str], Any]] = {
+    "path": PurePath,
+    "datetime": datetime.fromisoformat,
+    "hostname": str.lower,
+    "email": str.lower,
+    "ip": ip_address,
+    "ipv4": IPv4Address,
+    "ipv6": IPv6Address,
+}
+
+
+def is_among(type_name: str, value: Any, choices: Iterable[Any]) -> bool:
+    """
+    Whether a value means the same as one of the choices, as values of a type.
+    """
+    comparable = _comparable(type_name, value)
+    return any(comparable == _comparable(type_name, choice) for choice in choices)
+
+
+def _comparable(type_name: str, value: Any) -> Any:
+    try:
+        return COMPARED_AS[type_name](value) if type_name in COMPARED_AS else value
+    except ValueError:
+        # A choice can hold a template that is not filled in, which matches nothing
+        return value
 
 
 def get_click_type(
