@@ -137,6 +137,10 @@ what they depend on.
 
 ### Arguments
 
+- **The error for a missing argument shows its `choices`**, on the command line
+  and for a dependency. Only a wrong value used to show them.
+- **`tt --list` shows the `choices` of arguments**, as in
+  `environment:str {dev|staging|prod}`.
 - **Arguments of type `path`, `datetime`, `email`, `hostname`, `ip`, `ipv4` and
   `ipv6` can have a `default`.** Any default was refused, including the user
   guide's own example, `{ type: path, default: "." }`.
