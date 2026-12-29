@@ -444,7 +444,7 @@ Note that `{% raw %}` only protects the text *between* the tags — Task Tree pl
 
 #### Putting Jinja2 to work
 
-Having the full engine available means recipes can adapt values and shape commands without dropping into shell gymnastics. A few patterns that come up often:
+Having the full engine available means recipes can check and adapt the values that go into a command. The logic of the command itself is usually better written in its own language, as the [style notes](#style-notes) explain. A few patterns that come up often:
 
 **Normalising argument case.** Many tools are picky about the case of their inputs — an environment name needs to be lowercase in a URL but uppercase as an environment-variable prefix. Filter the argument instead of forcing the caller to get it exactly right:
 
@@ -492,17 +492,6 @@ tasks:
         default: false
     cmd: |
       pytest tests/ {% if arg.coverage %}--cov=src --cov-report=html{% endif %}
-```
-
-**Generating repetitive command sequences.** A `{% for %}` loop expands a list into many commands:
-
-```yaml
-tasks:
-  restart-all:
-    cmd: |
-      {% for svc in ["auth", "billing", "gateway"] %}
-      systemctl restart {{ svc }}.service
-      {% endfor %}
 ```
 
 ### Execution Runners
@@ -2886,6 +2875,66 @@ tasks:
 - The `on-err` mode buffers stderr in memory and only displays it if the task fails
 - Output suppression does not affect the task's execution - files are still created, commands still run
 - Task exit codes are always checked regardless of output mode
+
+## Style Notes
+
+These are recommendations, not rules that Task Tree enforces.
+
+### Templates for values, scripts for logic
+
+Templates can do a lot, but that does not mean that they should. As a rule of thumb:
+
+- **Use templates for the values that go into a script**: to fill them in, check them and tidy them up.
+- **Use the script's own language for everything after that**: its variables, conditions, loops and functions.
+
+People who read your recipe probably know Bash or Python better than they know Jinja2. A script with little templating in it is also easier to copy into a terminal, and an editor or a linter is more likely to understand it.
+
+For example, this works, but the reader has to separate two languages to see what it does:
+
+```yaml
+tasks:
+  restart:
+    args:
+      - environment: { choices: [dev, staging, prod] }
+      - dry_run: { type: bool, default: false }
+    cmd: |
+      {% for service in ["auth", "billing", "gateway"] %}
+      {% if arg.dry_run %}
+      echo "Would restart {{ service }} in {{ arg.environment }}"
+      {% else %}
+      ssh {{ arg.environment }}.example.com systemctl restart {{ service }}
+      {% endif %}
+      {% endfor %}
+```
+
+Prefer to put the values into variables at the top, and write the rest as an ordinary script:
+
+```yaml
+tasks:
+  restart:
+    args:
+      - environment: { choices: [dev, staging, prod] }
+      - dry_run: { type: bool, default: false }
+    cmd: |
+      environment="{{ arg.environment }}"
+      dry_run="{{ arg.dry_run | lower }}"
+
+      for service in auth billing gateway; do
+        if [ "$dry_run" = "true" ]; then
+          echo "Would restart $service in $environment"
+        else
+          ssh "$environment.example.com" systemctl restart "$service"
+        fi
+      done
+```
+
+A short command does not need this. `cargo build --profile {{ arg.profile }}` is fine as it is.
+
+### Let the argument do the checking
+
+Give an argument a `type`, `choices`, `min` or `max` instead of checking its value in the script. In the example above, `tt restart production` stops with a list of the valid choices before the command runs, so the script can rely on `environment` being one of them. See [Parameterised Tasks](#parameterised-tasks).
+
+For text that could hold anything, such as a commit message, consider an [exported argument](#exported-arguments). A template puts the text into the script itself, where the shell gives quotes and `$` a special meaning. An exported argument reaches the script as an environment variable, so `"$message"` is used exactly as it was typed.
 
 ## Example: Full Build Pipeline
 
