@@ -41,6 +41,13 @@ If you are checking that a feature you are implementing has been implemented cor
 
 It is still permissible to write and run an ad hoc script to investigate/confirm the current behaviour. Although, it is better to first search for a test that does the thing that you're investigating. If one exists and is passing: then the app does the thing.
 
+### Forcing is the exception, never the rule
+Task Tree exists to decide what needs to run, so let it: use `tt test`, not `tt --force test`. A task that is skipped because nothing it depends on has changed is a correct result, not a missing one.
+
+If a task is skipped when it should have run, or runs when it should have been skipped, THAT IS A BUG. Find out why (`tt --log-level debug` gives the reason for each decision) and report it before considering `--force`. Never force to work around it, which hides the bug and destroys the evidence.
+
+Forcing is fine when forcing is itself what is being tested, or when the user asks for it. Say why whenever you do it.
+
 ### Skipping tests for all platforms is not acceptable
 The rule that matters: a test must NEVER be silently skipped or made to unconditionally return for all platforms/configurations — that hides loss of coverage. Skipping under a *specific* condition (e.g. Docker is unavailable on macOS CI, or a behaviour is Windows-only) is fine. Any conditional `unittest.skip*` variant is acceptable for this — `skipUnless` and `skipIf` are equivalent; pick whichever reads more naturally for the condition. What is not acceptable is an unconditional skip, or a bare `return`/`pass` inside a test that quietly disables it.
 
