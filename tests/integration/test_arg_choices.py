@@ -381,7 +381,7 @@ class TestShowingTheChoices(unittest.TestCase):
     Someone who leaves an argument out, or gets it wrong, is told what to type.
     """
 
-    def run_build(self, argument: str, *args: str) -> str:
+    def run_build(self, argument: str, *args: str, given: tuple = ()) -> str:
         recipe = f"tasks:\n  build:\n    args: [{argument}]\n    cmd: echo hi\n"
         with TemporaryDirectory() as tmpdir:
             original_cwd = os.getcwd()
@@ -389,7 +389,7 @@ class TestShowingTheChoices(unittest.TestCase):
                 os.chdir(tmpdir)
                 Path("tasktree.yaml").write_text(recipe)
                 result = CliRunner().invoke(
-                    app, [*args, "build"], env={"NO_COLOR": "1"}
+                    app, [*args, "build", *given], env={"NO_COLOR": "1"}
                 )
             finally:
                 os.chdir(original_cwd)
@@ -405,10 +405,15 @@ class TestShowingTheChoices(unittest.TestCase):
 
     def test_the_choices_are_part_of_the_error(self):
         """They are shown even when only errors are logged."""
-        output = self.run_build(
-            "mode: {choices: [release, debug]}", "--log-level", "error"
-        )
-        self.assertIn("Valid choices: 'release', 'debug'", output)
+        for given in ((), ("nope",)):
+            with self.subTest(given=given):
+                output = self.run_build(
+                    "mode: {choices: [release, debug]}",
+                    "--log-level",
+                    "error",
+                    given=given,
+                )
+                self.assertIn("Valid choices: 'release', 'debug'", output)
 
     def test_choices_that_look_like_markup_are_shown_as_written(self):
         output = self.run_build('mode: {choices: ["[bold]", "[/red]"]}')
