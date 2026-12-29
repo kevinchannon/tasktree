@@ -9,6 +9,13 @@ from tempfile import TemporaryDirectory
 from . import run_tasktree_cli
 from helpers.docker import is_docker_available
 
+DOCKERFILE_FOR_NESTED_CALLS = """
+FROM python:3.11-slim
+WORKDIR /workspace
+RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
+ENV PYTHONPATH=/app/src
+"""
+
 
 class TestNestedInvocationsE2E(unittest.TestCase):
     """End-to-end tests for nested tt invocations via real subprocess execution."""
@@ -217,12 +224,7 @@ class TestDockerNestedInvocationsE2E(unittest.TestCase):
             schema_dir = test_file_dir / "schema"
 
             # Create Dockerfile
-            (project_root / "Dockerfile").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
             # Create recipe
             (project_root / "tasktree.yaml").write_text(f"""
@@ -283,12 +285,7 @@ tasks:
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
             (project_root / "source.txt").touch()
-            (project_root / "Dockerfile").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
             (project_root / "tasktree.yaml").write_text(f"""
 runners:
   build:
@@ -338,19 +335,9 @@ tasks:
             schema_dir = test_file_dir / "schema"
 
             # Create two Dockerfiles
-            (project_root / "Dockerfile.build").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile.build").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
-            (project_root / "Dockerfile.test").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile.test").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
             # Create recipe
             (project_root / "tasktree.yaml").write_text(f"""
@@ -412,12 +399,7 @@ tasks:
             schema_dir = test_file_dir / "schema"
 
             # Create Dockerfile
-            (project_root / "Dockerfile").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
             # Create recipe
             (project_root / "tasktree.yaml").write_text(f"""
