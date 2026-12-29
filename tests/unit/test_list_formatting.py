@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from tasktree.cli_commands.list_tasks import (
     list_tasks,
@@ -63,6 +64,16 @@ class TestFormatTaskArguments(unittest.TestCase):
         result = _format_task_arguments([{"environment": {"default": "production"}}])
         self.assertIn("environment[dim]:str[/dim]", result)
         self.assertIn("[dim]\\[=production][/dim]", result)
+
+    def test_format_choices(self):
+        for config, shown in (
+            ({"choices": ["dev", "prod"]}, "env:str {dev|prod}"),
+            ({"choices": [1, 2], "default": 2}, "env:int {1|2} [=2]"),
+            ({"choices": ["[bold]", "x"]}, "env:str {[bold]|x}"),
+        ):
+            with self.subTest(config=config):
+                markup = _format_task_arguments([{"env": config}])
+                self.assertEqual(Text.from_markup(markup).plain, shown)
 
     def test_format_multiple_required_arguments(self):
         """

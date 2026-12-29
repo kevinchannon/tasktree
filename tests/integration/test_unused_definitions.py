@@ -5,6 +5,7 @@ Each recipe holds one broken definition that task 'main' has no use for, and
 every command that names or lists 'main' must still succeed.
 """
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -61,6 +62,10 @@ class UnusedDefinitionTestCase(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.project_root = Path(tmp.name)
+        # With --tasks the project root is the current folder, so the state file
+        # of the project being developed would be overwritten
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.project_root)
 
     def invoke(self, recipe: str, command: list[str]):
         recipe_path = self.project_root / "tasktree.yaml"

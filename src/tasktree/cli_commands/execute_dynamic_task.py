@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 import typer
+from rich.markup import escape
 
 from tasktree.cli_commands import get_action_success_string, get_action_failure_string
 from tasktree.executor import Executor
@@ -114,7 +115,7 @@ def execute_dynamic_task(
     try:
         execution_order = resolve_execution_order(recipe, task_name, args_dict)
     except (ValueError, TaskNotFoundError, CycleError) as e:
-        logger.error(f"[red]Error in dependencies: {e}[/red]")
+        logger.error(f"[red]Error in dependencies: {escape(str(e))}[/red]")
         raise typer.Exit(1)
 
     try:

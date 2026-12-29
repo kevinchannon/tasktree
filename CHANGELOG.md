@@ -16,6 +16,9 @@ recipe, or make it do something else. The sections below have the details.
   ignored.
 - A value passed to a dependency that does not suit the argument's type,
   `choices`, `min` or `max`, and a list, a map or `null`.
+- A dependency written as just a task's name, such as `deps: [build]`, when that
+  task has an argument with no default. It was an error only if the command used
+  the argument.
 - Literal braces passed to a dependency, such as `{{ .Names }}`. Wrap them in a
   `{% raw %}` block.
 - `{{ arg.* }}`, `{{ self.* }}` and `{{ dep.* }}` in an argument's `default` or
@@ -137,6 +140,10 @@ what they depend on.
 
 ### Arguments
 
+- **The error for a missing argument shows its `choices`**, on the command line
+  and for a dependency. Only a wrong value used to show them.
+- **`tt --list` shows the `choices` of arguments**, as in
+  `environment:str {dev|staging|prod}`.
 - **Arguments of type `path`, `datetime`, `email`, `hostname`, `ip`, `ipv4` and
   `ipv6` can have a `default`.** Any default was refused, including the user
   guide's own example, `{ type: path, default: "." }`.
@@ -160,6 +167,11 @@ what they depend on.
   with a value that `tt build nope` refuses, and a value written without quotes
   could be outside the range or of the wrong type, such as `1.5` for an `int`.
   Such a recipe now stops with an error before any task runs.
+- **`deps: [build]` is an error if `build` has an argument with no default
+  (breaking)**, as `deps: [{build: {}}]` already was. The error names the
+  argument, shows its `choices` and comes before any task runs. It came from the
+  command of `build`, and only if that used the argument. Pass a value, or give
+  the argument a default.
 - **Only text, numbers and true/false can be passed to a dependency (breaking).**
   For a list, a map or `null`, the command was given Python's text for it, such
   as `None`. A date without quotes caused a crash; the error now says to put it

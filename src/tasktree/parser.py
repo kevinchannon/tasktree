@@ -16,6 +16,7 @@ from typing import Any, Iterable, Optional
 
 import click
 import typer
+from rich.markup import escape
 
 from tasktree.logging import Logger
 from tasktree.types import get_click_type, is_among
@@ -464,6 +465,15 @@ class ArgSpec:
         Whether a value is among the choices, if there are any.
         """
         return self.choices is None or is_among(self.arg_type, value, self.choices)
+
+    def choices_line(self) -> str:
+        """
+        The valid choices, as the line that an error ends with. Empty if any
+        value will do.
+        """
+        if self.choices is None:
+            return ""
+        return f"Valid choices: {', '.join(map(repr, self.choices))}"
 
 
 @dataclass
@@ -3047,31 +3057,21 @@ def _bare_dependency_args(task_name: str, recipe: Recipe) -> dict[str, Any] | No
     recipe: Recipe containing task definitions
 
     Returns:
-    The defaults by argument name, or None when there are none to fill.
+    The defaults by argument name, or None when the task takes no arguments.
     None rather than an empty dict so that a dependency taking no arguments
     keeps the invocation identity -- and so the cache key -- it always had.
 
-    An argument with no default is left out rather than reported here. A
-    task whose required argument is never supplied is a recipe error, but
-    the error for it belongs with whatever first needs the value, not with
-    reading the dependency list. A task that does not exist is left alone
-    too, so the existing "not found" reporting is still what the user sees.
+    A task that does not exist is left alone, so the existing "not found"
+    reporting is still what the user sees.
+
+    Raises:
+    ValueError: If an argument has no default
     """
     task = recipe.get_task(task_name)
     if task is None or not task.args:
         return None
 
-    defaults: dict[str, Any] = {}
-    for spec in task.args:
-        parsed = parse_arg_spec(spec)
-        if parsed.default is None:
-            continue
-        # Defaults in task specs are always strings, convert them
-        defaults[parsed.name] = dependency_value(
-            task_name, parsed, parsed.usable_default()
-        )
-
-    return defaults or None
+    return _parse_named_dependency_args(task_name, {}, recipe).args
 
 
 def _get_validated_task(task_name: str, recipe: Recipe) -> Task:
@@ -3092,6 +3092,14 @@ def _get_validated_task(task_name: str, recipe: Recipe) -> Task:
     if task is None:
         raise ValueError(f"Dependency task not found: {task_name}")
     return task
+
+
+def _missing_dependency_argument(task_name: str, spec: ArgSpec) -> ValueError:
+    """
+    The error for a dependency that is not given an argument it needs.
+    """
+    problem = f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
+    return ValueError("\n".join(filter(None, [problem, spec.choices_line()])))
 
 
 def _parse_positional_dependency_args(
@@ -3147,9 +3155,7 @@ def _parse_positional_dependency_args(
                 task_name, spec, spec.usable_default()
             )
         else:
-            raise ValueError(
-                f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
-            )
+            raise _missing_dependency_argument(task_name, spec)
 
     return DependencyInvocation(task_name=task_name, args=args_dict)
 
@@ -3208,9 +3214,7 @@ def _parse_named_dependency_args(
             )
         else:
             # Required arg not provided
-            raise ValueError(
-                f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
-            )
+            raise _missing_dependency_argument(task_name, spec)
 
     return DependencyInvocation(task_name=task_name, args=normalized_args)
 
@@ -3337,6 +3341,14 @@ def get_recipe(
         raise typer.Exit(1)
 
 
+def _log_choices(logger: Logger, spec: ArgSpec) -> None:
+    """
+    Finish an error about an argument with its valid choices, if it has any.
+    """
+    if spec.choices is not None:
+        logger.error(escape(spec.choices_line()))
+
+
 def _convert_arg_value(
     logger: Logger, spec: ArgSpec, raw: Any, what: str
 ) -> Any:
@@ -3372,7 +3384,7 @@ def _convert_arg_value(
 
     if not spec.allows(converted):
         logger.error(f"[red]Invalid {what} for {spec.name}: {converted!r}[/red]")
-        logger.info(f"Valid choices: {', '.join(repr(c) for c in spec.choices)}")
+        _log_choices(logger, spec)
         raise typer.Exit(1)
 
     return converted
@@ -3444,6 +3456,7 @@ def _fill_missing_args(
             continue
         if spec.default is None:
             logger.error(f"[red]Missing required argument: {spec.name}[/red]")
+            _log_choices(logger, spec)
             raise typer.Exit(1)
         try:
             default = spec.usable_default()

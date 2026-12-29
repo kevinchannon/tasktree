@@ -326,7 +326,22 @@ class TestTemplatesInChoices(unittest.TestCase):
             choices="[release, debug]",
         )
         self.assertEqual(result.exit_code, 0, output)
-        self.assertIn("name:str [=release]", output)
+        self.assertIn("name:str {release|debug} [=release]", output)
+
+    def test_listing_shows_the_choices_filled_in(self):
+        result, output, _ = self.run_tt(
+            "--list", default="debug", choices='["{{ var.tag | lower }}", debug]'
+        )
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("name:str {release|debug} [=debug]", output)
+
+    def test_listing_shows_every_one_of_many_choices(self):
+        names = ["release", *(f"region-{n}" for n in range(30))]
+        result, output, _ = self.run_tt(
+            "--list", default="release", choices=f"[{', '.join(names)}]"
+        )
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn(f"{{{'|'.join(names)}}}", output.replace(" ", ""))
 
     def test_listing_explains_a_default_outside_the_filled_in_choices(self):
         result, output, _ = self.run_tt(
@@ -343,7 +358,7 @@ class TestTemplatesInChoices(unittest.TestCase):
             "--list", default="nope", choices='["{{ var.missing }}", debug]'
         )
         self.assertEqual(result.exit_code, 0, output)
-        self.assertIn("name:str [=nope]", output)
+        self.assertIn("name:str {{{ var.missing }}|debug} [=nope]", output)
 
     def test_a_default_outside_the_filled_in_choices_stops_the_run(self):
         for task in ("build", "top"):
@@ -359,6 +374,96 @@ class TestTemplatesInChoices(unittest.TestCase):
                     self.assertIn(f"{shown} is not in the choices list", output)
                     self.assertIn("Valid choices: ['release', 'debug']", output)
                     self.assertIsNone(built)
+
+
+class TestShowingTheChoices(unittest.TestCase):
+    """
+    Someone who leaves an argument out, or gets it wrong, is told what to type.
+    """
+
+    def run_build(self, argument: str, *args: str, given: tuple = ()) -> str:
+        recipe = f"tasks:\n  build:\n    args: [{argument}]\n    cmd: echo hi\n"
+        with TemporaryDirectory() as tmpdir:
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                Path("tasktree.yaml").write_text(recipe)
+                result = CliRunner().invoke(
+                    app, [*args, "build", *given], env={"NO_COLOR": "1"}
+                )
+            finally:
+                os.chdir(original_cwd)
+        output = " ".join(strip_ansi_codes(result.output).split())
+        self.assertEqual(result.exit_code, 1, output)
+        return output
+
+    def test_a_missing_argument_shows_its_choices(self):
+        self.assertIn(
+            "Missing required argument: mode Valid choices: 'release', 'debug'",
+            self.run_build("mode: {choices: [release, debug]}"),
+        )
+
+    def test_the_choices_are_part_of_the_error(self):
+        """They are shown even when only errors are logged."""
+        for given in ((), ("nope",)):
+            with self.subTest(given=given):
+                output = self.run_build(
+                    "mode: {choices: [release, debug]}",
+                    "--log-level",
+                    "error",
+                    given=given,
+                )
+                self.assertIn("Valid choices: 'release', 'debug'", output)
+
+    def test_choices_that_look_like_markup_are_shown_as_written(self):
+        output = self.run_build('mode: {choices: ["[bold]", "[/red]"]}')
+        self.assertIn("Valid choices: '[bold]', '[/red]'", output)
+
+    def test_a_missing_argument_without_choices_mentions_none(self):
+        output = self.run_build("mode")
+        self.assertIn("Missing required argument: mode", output)
+        self.assertNotIn("Valid choices", output)
+
+
+class TestADependencyMissingAnArgument(unittest.TestCase):
+    """
+    The choices are shown however the dependency is written, both when running
+    and in --tree.
+    """
+
+    def run_top(self, dependency: str, *args: str) -> str:
+        recipe = (
+            "tasks:\n"
+            "  build:\n"
+            "    args: [{target: {default: arm}}, {mode: {choices: ['[bold]', debug]}}]\n"
+            "    cmd: echo hi\n"
+            "  top:\n"
+            f"    deps: [{dependency}]\n"
+            "    cmd: echo hi\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                Path("tasktree.yaml").write_text(recipe)
+                result = CliRunner().invoke(
+                    app, [*args, "top"], env={"NO_COLOR": "1"}
+                )
+            finally:
+                os.chdir(original_cwd)
+        output = " ".join(strip_ansi_codes(result.output).split())
+        self.assertEqual(result.exit_code, 1, output)
+        return output
+
+    def test_the_error_shows_the_choices_as_written(self):
+        for dependency in ("build", "build: [x86]", "build: {target: x86}"):
+            for args in ((), ("--tree",)):
+                with self.subTest(dependency=dependency, args=args):
+                    self.assertIn(
+                        "Task 'build' requires argument 'mode' (no default provided) "
+                        "Valid choices: '[bold]', 'debug'",
+                        self.run_top(dependency, *args),
+                    )
 
 
 class TestChoicesOfADependency(unittest.TestCase):

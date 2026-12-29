@@ -948,6 +948,14 @@ args:
 **Choices features:**
 - Type is automatically inferred from the first choice value if not explicitly specified
 - All choices must have the same type. With `type: float`, whole numbers are fine too
+- `default` is optional. Leave it out to make the caller choose, such as when no choice is safe to assume:
+
+  ```
+  $ tt deploy
+  Missing required argument: environment
+  Valid choices: 'dev', 'staging', 'prod'
+  ```
+- `tt --list` shows the choices, as in `environment:str {dev|staging|prod}`, followed by the default if there is one
 - Default value (if provided) must be one of the valid choices. For arguments that are written as text, either can hold [templates](#templates-in-argument-definitions), which are filled in first
 - Values are compared as the argument's type, so `2026-01-01` matches the `datetime` choice `"2026-01-01T00:00:00"`, and the case of an `email` or a `hostname` does not matter. The task is given the value as it was typed
 - A `datetime` with a timezone matches the same moment in another timezone, but never one without a timezone, because that could be any of several moments
@@ -1133,7 +1141,7 @@ tasks:
 
 **Key behaviors:**
 
-- **Simple string form** (`- task_name`): Uses task defaults for all arguments. Required arguments must have defaults or task invocation fails.
+- **Simple string form** (`- task_name`): Uses task defaults for all arguments. It is an error if an argument has no default, even one that the command does not use.
 - **Positional form** (`- task_name: [arg1, arg2]`): Arguments mapped by position. Can omit trailing args if they have defaults.
 - **Named form** (`- task_name: {arg1: val1}`): Arguments mapped by name. Can omit any arg with a default.
 - **Multiple invocations**: Same task with different arguments creates separate graph nodes, each executing independently.
@@ -1195,6 +1203,7 @@ Validation happens at graph construction time with clear error messages:
 Task 'process' takes 2 arguments, got 3
 Task 'build' has no argument named 'mode'
 Task 'deploy' requires argument 'environment' (no default provided)
+Valid choices: 'dev', 'staging', 'prod'
 ```
 
 **Example use cases:**
