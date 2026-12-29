@@ -1,4 +1,4 @@
-name: Validate pipx Installation
+name: Validate Installation
 
 on:
   workflow_run:
@@ -13,6 +13,7 @@ on:
         default: ""
 
 jobs:
+  # The recommended way to install. validate-centos covers pipx, the alternative.
   validate-installation:
     # Only run if the release workflow succeeded
     if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
@@ -43,20 +44,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install pipx
-        run: |
-          python -m pip install --user pipx
-          python -m pipx ensurepath
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
 
-      # The machine's own folder for pipx is shared, and pipx refuses to use it
-      - name: Give pipx a private folder
-        if: runner.os == 'Linux'
-        run: |
-          echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"
-          echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx-bin" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/pipx-bin" >> "$GITHUB_PATH"
+      - name: Put uv's tools on the PATH
+        shell: bash
+        run: uv tool dir --bin >> "$GITHUB_PATH"
 
-      - name: Install tasktree via pipx
+      - name: Install tasktree via uv
         shell: bash
         env:
           RELEASED_TAG: ${{ github.event.workflow_run.head_branch || inputs.version }}
@@ -64,15 +59,15 @@ jobs:
           VERSION="${RELEASED_TAG#v}"
           if [ -z "$VERSION" ]; then
             # Manual dispatch without a version: just install the latest
-            python -m pipx install tasktree
+            uv tool install tasktree
             exit 0
           fi
           # The initial sleep usually covers PyPI propagation, but not always:
           # an unlucky CDN edge can still serve the previous release, which
-          # pipx would silently install. Pin the released version and poll
+          # uv would silently install. Pin the released version and poll
           # until PyPI can actually serve it.
           for attempt in $(seq 1 30); do
-            if python -m pipx install "tasktree==$VERSION" --pip-args=--no-cache-dir; then
+            if uv tool install --no-cache "tasktree==$VERSION"; then
               exit 0
             fi
             echo "tasktree $VERSION not installable yet (attempt $attempt/30), retrying in 10s..."
@@ -110,7 +105,7 @@ jobs:
         run: tt windows-task
 
       - name: Verify installation
-        run: echo "✓ tasktree successfully installed via pipx on ${{ matrix.platform }}"
+        run: echo "✓ tasktree successfully installed via uv on ${{ matrix.platform }}"
 
   validate-centos:
     # Only run if the release workflow succeeded
