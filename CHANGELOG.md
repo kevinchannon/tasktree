@@ -5,6 +5,46 @@ says what changes for someone using `tt`.
 
 ## Unreleased
 
+### Before you upgrade
+
+Most recipes need no changes. These are the changes that can stop a working
+recipe, or make it do something else. The sections below have the details.
+
+**Now an error:**
+
+- Unknown or misspelled fields, in recipes and in config files. They were
+  ignored.
+- A value passed to a dependency that does not suit the argument's type,
+  `choices`, `min` or `max`, and a list, a map or `null`.
+- Literal braces passed to a dependency, such as `{{ .Names }}`. Wrap them in a
+  `{% raw %}` block.
+- `{{ arg.* }}`, `{{ self.* }}` and `{{ dep.* }}` in an argument's `default` or
+  `choices`. Use them in the task's `cmd` instead.
+- `{{ arg.* }}` and other references to a task in an `eval:` variable, and
+  `{{ arg.* }}` in a runner or an interpreter.
+- An environment variable that is not set, in an input or output pattern. Give
+  it a `default`.
+- Python methods in templates, such as `{{ env.get('HOME') }}`. Use
+  `{{ env.HOME | default('/root') }}`.
+
+**Works differently, without an error:**
+
+- Templates inside a file read by `read:`, the output of an `eval:` command or
+  the value of an environment variable are no longer filled in.
+- A `read:` path in an imported recipe is relative to that recipe, not to the
+  main one.
+- A runner's `working_dir` is used on the host, where it was ignored.
+- A Docker runner in a config file builds from the folder holding its
+  Dockerfile, not from the project root. Add `context: .` to keep the old way.
+- Docker images have new tags, `tt-env-<runner>-<hash>`. The old images are left
+  for you to remove.
+- `tt --list` shows one row for each import. Use `tt --list <label>` to see the
+  tasks inside it.
+- On Windows, wildcards are case-sensitive.
+
+**Many tasks run once more** the first time, because Task Tree now tracks more of
+what they depend on.
+
 ### Built-in documentation
 
 - **`tt --docs` prints the user guide** for the installed version, with a short
