@@ -78,6 +78,13 @@ class TestUnprintableRecipesAreExplained(DisplayTestCase):
     def test_dependencies_that_cannot_be_followed(self):
         self.assert_explains(MAIN + "    deps: 42\n", "deps", "--tree", "main")
 
+    def test_a_date_without_quotes_passed_to_a_dependency(self):
+        document = (
+            MAIN + "    deps: [{ report: [2026-01-01] }]\n"
+            "  report:\n    args: [since]\n    cmd: echo\n"
+        )
+        self.assert_explains(document, "Put the date in quotes", "--tree", "main")
+
 
 if __name__ == "__main__":
     unittest.main()

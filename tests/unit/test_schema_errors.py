@@ -48,6 +48,16 @@ class TestRemediationHints(unittest.TestCase):
                 self.assertIn(f"tasks.report.args[0].since.{field}", message)
                 self.assertIn("Put the date in quotes", message)
 
+    def test_a_date_without_quotes_passed_to_a_dependency_says_to_add_them(self):
+        date = datetime.date(2026, 1, 1)
+        for given, where in (([date], "[0]"), ({"since": date}, ".since")):
+            with self.subTest(given=given):
+                message = _message(
+                    {"tasks": {"top": {"cmd": "make", "deps": [{"report": given}]}}}
+                )
+                self.assertIn(f"tasks.top.deps[0].report{where}", message)
+                self.assertIn("Put the date in quotes", message)
+
     def test_hint_is_specific_to_the_field(self):
         """A wrong type elsewhere gets no args advice."""
         message = _message({"tasks": {"build": {"cmd": "make", "inputs": 42}}})

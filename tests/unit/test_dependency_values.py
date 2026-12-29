@@ -132,6 +132,34 @@ class TestTypes(unittest.TestCase):
                     args_given({"build": [value]}, arg)
                 self.assertIn(f"'{value}' is not a valid integer", str(cm.exception))
 
+    def test_a_value_without_quotes_must_suit_the_type(self):
+        for arg_type, value in (
+            ("int", 1.5),
+            ("int", True),
+            ("float", True),
+            ("bool", 5),
+            ("email", 5),
+            ("ip", 5),
+            ("datetime", 5),
+        ):
+            with self.subTest(arg_type=arg_type, value=value):
+                with self.assertRaisesRegex(ValueError, "argument 'v' of dependency"):
+                    args_given({"build": [value]}, {"type": arg_type})
+
+    def test_one_that_does_is_passed_on_unchanged(self):
+        for arg_type, value in (
+            ("int", 5),
+            ("float", 1),
+            ("bool", True),
+            ("bool", 1),
+            ("str", 5),
+            ("str", False),
+            ("path", 5),
+        ):
+            with self.subTest(arg_type=arg_type, value=value):
+                given = args_given({"build": {"v": value}}, {"type": arg_type})["v"]
+                self.assertEqual((given, type(given)), (value, type(value)))
+
     def test_text_that_is_not_of_the_type_names_the_argument(self):
         with self.assertRaises(ValueError) as cm:
             args_given({"build": ["abc"]}, {"type": "int"})
