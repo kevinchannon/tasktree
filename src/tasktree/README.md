@@ -1852,6 +1852,8 @@ tasks:
       python process.py data.json
 ```
 
+In a Windows `cmd` script, put `set TT_FORCE=` on the line before the call. It applies to the calls after it too, until `set TT_FORCE=1`.
+
 ### Use Cases
 
 **Interleaved execution:**

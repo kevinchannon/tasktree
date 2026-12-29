@@ -624,7 +624,7 @@ class Executor:
         """
         # If force flag is set, always run
         if force:
-            self.logger.debug(f"Task '{task.name}' will run: force flag specified")
+            self.logger.debug(f"Task '{task.name}' will run: forced")
             return TaskStatus(
                 task_name=task.name,
                 will_run=True,
@@ -805,7 +805,10 @@ class Executor:
         if args_dict is None:
             args_dict = {}
 
-        force = force or only or self._is_forced_by_calling_task()
+        if self._is_forced_by_calling_task():
+            self.logger.debug(f"Forced by {self.TT_FORCE_ENV_VAR}=1 in the environment")
+            force = True
+        force = force or only
 
         # The target can name its dependencies' outputs even if they don't run
         full_order = resolve_execution_order(self.recipe, task_name, args_dict)

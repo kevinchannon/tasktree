@@ -49,6 +49,17 @@ class TestForcedByTheCallingTask(ForceTestCase):
             ):
                 self.assertEqual(self.runs_a_fresh_task(), forced)
 
+    def test_the_reason_is_logged_only_when_the_variable_forces(self):
+        for value, logged in (("1", True), ("0", False)):
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, {"TT_FORCE": value}),
+                patch.object(self.executor.logger, "debug") as debug,
+            ):
+                self.runs_a_fresh_task(force=True)
+                messages = " ".join(call.args[0] for call in debug.call_args_list)
+                self.assertEqual("TT_FORCE=1" in messages, logged)
+
     def test_a_flag_forces_whatever_the_value(self):
         for flag in ("force", "only"):
             with self.subTest(flag=flag), patch.dict(os.environ, {"TT_FORCE": ""}):
