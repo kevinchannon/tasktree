@@ -209,27 +209,24 @@ class TestHostProbe(unittest.TestCase):
                     result = HostProbe(Path(tmpdir)).stat_patterns([pattern])
                     self.assertEqual(sorted(result[pattern]), expected)
 
-    @unittest.skipIf(
-        platform.system() == "Windows" or getattr(os, "geteuid", lambda: 1)() == 0,
-        "needs a directory that its owner cannot read",
-    )
     def test_unreadable_directory_is_passed_over(self):
         with TemporaryDirectory() as tmpdir:
             base = Path(tmpdir)
             create_files(base)
-            locked = base / "foo" / "one"
-            locked.chmod(0)
-            try:
-                result = HostProbe(base).stat_patterns(
-                    ["foo/**/*.bar", "foo/one/mid.bar"]
-                )
-            finally:
-                locked.chmod(0o755)
+            scandir = os.scandir
+
+            def refuse_one_directory(directory):
+                if Path(directory) == base / "foo" / "one":
+                    raise PermissionError(directory)
+                return scandir(directory)
+
+            with patch("tasktree.freshness.os.scandir", refuse_one_directory):
+                result = HostProbe(base).stat_patterns(["foo/**/*.bar", "foo/one/*.bar"])
 
             self.assertEqual(
                 sorted(result["foo/**/*.bar"]), ["foo/.hidden/h.bar", "foo/top.bar"]
             )
-            self.assertEqual(result["foo/one/mid.bar"], {})
+            self.assertEqual(result["foo/one/*.bar"], {})
 
     def test_directories_that_cannot_match_are_not_read(self):
         with TemporaryDirectory() as tmpdir:
