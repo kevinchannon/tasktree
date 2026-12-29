@@ -16,6 +16,7 @@ from typing import Any, Iterable, Optional
 
 import click
 import typer
+from rich.markup import escape
 
 from tasktree.logging import Logger
 from tasktree.types import get_click_type, is_among
@@ -464,6 +465,15 @@ class ArgSpec:
         Whether a value is among the choices, if there are any.
         """
         return self.choices is None or is_among(self.arg_type, value, self.choices)
+
+    def choices_line(self) -> str:
+        """
+        The valid choices, as the line that an error ends with. Empty if any
+        value will do.
+        """
+        if self.choices is None:
+            return ""
+        return f"Valid choices: {', '.join(map(repr, self.choices))}"
 
 
 @dataclass
@@ -3337,6 +3347,14 @@ def get_recipe(
         raise typer.Exit(1)
 
 
+def _log_choices(logger: Logger, spec: ArgSpec) -> None:
+    """
+    Finish an error about an argument with its valid choices, if it has any.
+    """
+    if spec.choices is not None:
+        logger.error(escape(spec.choices_line()))
+
+
 def _convert_arg_value(
     logger: Logger, spec: ArgSpec, raw: Any, what: str
 ) -> Any:
@@ -3372,7 +3390,7 @@ def _convert_arg_value(
 
     if not spec.allows(converted):
         logger.error(f"[red]Invalid {what} for {spec.name}: {converted!r}[/red]")
-        logger.info(f"Valid choices: {', '.join(repr(c) for c in spec.choices)}")
+        _log_choices(logger, spec)
         raise typer.Exit(1)
 
     return converted
@@ -3444,6 +3462,7 @@ def _fill_missing_args(
             continue
         if spec.default is None:
             logger.error(f"[red]Missing required argument: {spec.name}[/red]")
+            _log_choices(logger, spec)
             raise typer.Exit(1)
         try:
             default = spec.usable_default()

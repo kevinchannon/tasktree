@@ -181,7 +181,7 @@ def _check_dependency_value(task_name: str, spec: ArgSpec, value: Any) -> None:
         raise InvalidDependencyValue(
             task_name,
             spec.name,
-            f"{value!r}\nValid choices: {', '.join(map(repr, spec.choices))}",
+            f"{value!r}\n{spec.choices_line()}",
         )
 
 

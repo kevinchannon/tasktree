@@ -458,6 +458,15 @@ class TestParseArgSpecChoices(unittest.TestCase):
         self.assertEqual(spec.arg_type, "float")
         self.assertEqual(spec.choices, [0.5, 1.0, 1.5])
 
+    def test_choices_line_lists_the_choices_as_values_of_their_type(self):
+        for config, line in (
+            ({"choices": ["dev", "prod"]}, "Valid choices: 'dev', 'prod'"),
+            ({"choices": [1, 2]}, "Valid choices: 1, 2"),
+            ({"type": "int"}, ""),
+        ):
+            with self.subTest(config=config):
+                self.assertEqual(parse_arg_spec({"arg": config}).choices_line(), line)
+
     def test_type_inference_from_choices_and_default_consistent(self):
         """
         Test that type inferred from choices and default is consistent.

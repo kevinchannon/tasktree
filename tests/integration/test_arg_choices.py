@@ -361,6 +361,50 @@ class TestTemplatesInChoices(unittest.TestCase):
                     self.assertIsNone(built)
 
 
+class TestShowingTheChoices(unittest.TestCase):
+    """
+    Someone who leaves an argument out, or gets it wrong, is told what to type.
+    """
+
+    def run_build(self, argument: str, *args: str) -> str:
+        recipe = f"tasks:\n  build:\n    args: [{argument}]\n    cmd: echo hi\n"
+        with TemporaryDirectory() as tmpdir:
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                Path("tasktree.yaml").write_text(recipe)
+                result = CliRunner().invoke(
+                    app, [*args, "build"], env={"NO_COLOR": "1"}
+                )
+            finally:
+                os.chdir(original_cwd)
+        output = " ".join(strip_ansi_codes(result.output).split())
+        self.assertEqual(result.exit_code, 1, output)
+        return output
+
+    def test_a_missing_argument_shows_its_choices(self):
+        self.assertIn(
+            "Missing required argument: mode Valid choices: 'release', 'debug'",
+            self.run_build("mode: {choices: [release, debug]}"),
+        )
+
+    def test_the_choices_are_part_of_the_error(self):
+        """They are shown even when only errors are logged."""
+        output = self.run_build(
+            "mode: {choices: [release, debug]}", "--log-level", "error"
+        )
+        self.assertIn("Valid choices: 'release', 'debug'", output)
+
+    def test_choices_that_look_like_markup_are_shown_as_written(self):
+        output = self.run_build('mode: {choices: ["[bold]", "[/red]"]}')
+        self.assertIn("Valid choices: '[bold]', '[/red]'", output)
+
+    def test_a_missing_argument_without_choices_mentions_none(self):
+        output = self.run_build("mode")
+        self.assertIn("Missing required argument: mode", output)
+        self.assertNotIn("Valid choices", output)
+
+
 class TestChoicesOfADependency(unittest.TestCase):
     RECIPE = (
         "tasks:\n"
