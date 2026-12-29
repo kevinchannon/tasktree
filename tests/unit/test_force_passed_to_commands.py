@@ -72,27 +72,25 @@ class TestHostEnvironment(ForceTestCase):
 
 
 class TestContainerEnvironment(ForceTestCase):
-    def container_env(self, **settings) -> dict[str, str]:
+    def container_env(self, force: bool, **settings) -> dict[str, str]:
         runner = DockerImageRunner(name="box", image="alpine", env_vars=settings)
         self.executor.recipe.runners["box"] = runner
         self.executor.recipe.tasks["build"].runner = "box"
         self.executor.docker_manager = Mock()
         self.executor.docker_manager.image_id.return_value = "id"
         self.executor._run_task(
-            self.executor.recipe.tasks["build"], {}, Mock(), force=self.force
+            self.executor.recipe.tasks["build"], {}, Mock(), force=force
         )
         run = self.executor.docker_manager.run_in_container
         return run.call_args.kwargs["env"].env_vars
 
     def test_the_variable_is_set_only_when_forced(self):
-        self.force = True
-        self.assertEqual(self.container_env()["TT_FORCE"], "1")
-        self.force = False
-        self.assertNotIn("TT_FORCE", self.container_env())
+        self.assertEqual(self.container_env(force=True)["TT_FORCE"], "1")
+        self.assertNotIn("TT_FORCE", self.container_env(force=False))
 
     def test_it_wins_over_the_runner(self):
-        self.force = True
-        self.assertEqual(self.container_env(TT_FORCE="0")["TT_FORCE"], "1")
+        env = self.container_env(force=True, TT_FORCE="0")
+        self.assertEqual(env["TT_FORCE"], "1")
 
 
 if __name__ == "__main__":

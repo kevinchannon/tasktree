@@ -86,7 +86,7 @@ class TestForceNestedCalls(unittest.TestCase):
             self.run_tt("--force", "outer_twice_removed"), ["inner_dep", "inner"]
         )
 
-    def test_the_variable_is_not_a_flag_given_with_an_import_label(self):
+    def test_an_import_can_be_listed_when_the_variable_is_set(self):
         (self.root / "main.yaml").write_text(
             "imports: [{ file: tasktree.yaml, as: lib }]\n"
         )

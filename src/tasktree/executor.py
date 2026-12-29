@@ -1286,7 +1286,7 @@ class Executor:
         """
         # Prepare environment with exported args and call chain
         env = self._prepare_env_with_exports(
-            exported_env_vars, call_chain, extra_env, force
+            exported_env_vars, call_chain, extra_env, force=force
         )
 
         # Create temporary script using context manager. The interpreter is passed
