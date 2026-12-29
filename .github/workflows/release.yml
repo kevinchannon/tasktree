@@ -46,14 +46,17 @@ jobs:
           unzip -l dist/*.whl
           ls -lh dist/
 
+      # Releases in this repo are locked once they are published. gh attaches the
+      # files to a draft and then publishes it, so they are there in time.
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
-          draft: false
-          # A dash marks a version that is not final, such as v1.5.0-rc0
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          # A dash marks a version that is not final, such as v1.5.0-rc1
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
+        run: |
+          gh release create "$TAG" dist/*.whl dist/*.tar.gz \
+            --verify-tag --generate-notes --prerelease="$PRERELEASE"
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
