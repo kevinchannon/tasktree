@@ -197,6 +197,8 @@ Variables resolved in this order:
 5. Environment variables (`{{ env.NAME }}`)
 6. Built-in variables (`{{ tt.project_root }}`, etc.)
 
+Use templates to validate and supply values in a task definition. Inside a command script, prefer the script language's own syntax for checks, branching, and other logic. This keeps scripts familiar and easier to maintain while templates handle value substitution.
+
 ### Language Server Protocol (LSP)
 
 Task Tree includes an LSP server (`tt-lsp`) that provides intelligent editor features for tasktree files:
