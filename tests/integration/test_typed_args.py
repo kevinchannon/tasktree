@@ -20,7 +20,7 @@ tasks:
       - who: { type: email, default: "%s" }
       - folder: { type: path, default: "." }
     outputs: [sent.txt]
-    cmd: echo "{{ arg.who }} {{ arg.folder }}" > sent.txt
+    cmd: echo {{ arg.who }} {{ arg.folder }} > sent.txt
   release:
     deps: [notify]
     cmd: echo released
@@ -69,7 +69,7 @@ tasks:
   notify:
     args:
       - who: { type: email, choices: ["{{ var.admin }}", someone@example.com] }
-    cmd: echo "{{ arg.who }}" > sent.txt
+    cmd: echo {{ arg.who }} > sent.txt
 """
 
     def setUp(self):
