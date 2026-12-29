@@ -168,12 +168,24 @@
                             {
                               "type": "array",
                               "description": "Positional arguments",
-                              "items": {}
+                              "items": {
+                                "oneOf": [
+                                  {"type": "string"},
+                                  {"type": "number"},
+                                  {"type": "boolean"}
+                                ]
+                              }
                             },
                             {
                               "type": "object",
                               "description": "Named arguments",
-                              "additionalProperties": {}
+                              "additionalProperties": {
+                                "oneOf": [
+                                  {"type": "string"},
+                                  {"type": "number"},
+                                  {"type": "boolean"}
+                                ]
+                              }
                             }
                           ]
                         }

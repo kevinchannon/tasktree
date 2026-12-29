@@ -117,6 +117,10 @@ says what changes for someone using `tt`.
   `max` (breaking).** `deps: [{build: [nope]}]` ran `build` with a value that
   `tt build nope` refuses, and a number written without quotes could be outside
   the range. Such a recipe now stops with an error before any task runs.
+- **Only text, numbers and true/false can be passed to a dependency (breaking).**
+  For a list, a map or `null`, the command was given Python's text for it, such
+  as `None`. A date without quotes caused a crash; the error now says to put it
+  in quotes.
 - **A value of the wrong type for a dependency is explained**, naming the tasks
   and the argument. It was reported as a mistake in how `tt` was called.
 
