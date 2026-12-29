@@ -5643,6 +5643,26 @@ class TestRenderStaticFields(unittest.TestCase):
             {"name": {"choices": ["release", "debug"]}},
         )
 
+    def test_a_choice_that_needs_a_running_task_is_reported(self):
+        templates = {"indirect": "{{ self.inputs.src }}"}
+        for template, named in (
+            ("{{ arg.other }}", "arg.other"),
+            ("{{ self.inputs.src }}", "self.inputs.src"),
+            ("{{ dep.build.outputs.app }}", "dep.build.outputs.app"),
+            ("{{ var.indirect }}", "self.inputs.src"),
+        ):
+            with self.subTest(template=template):
+                with self.assertRaisesRegex(
+                    ValueError, f"Task 'build', argument 'mode': {named} cannot be used"
+                ):
+                    render_arg_spec(
+                        {"mode": {"choices": ["other", template]}},
+                        {},
+                        {},
+                        "Task 'build'",
+                        templates,
+                    )
+
     def test_leaves_values_that_are_not_strings(self):
         spec = {"replicas": {"type": "int", "min": 1, "max": 100}}
 
