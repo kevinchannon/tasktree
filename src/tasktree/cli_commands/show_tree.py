@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 import typer
+from rich.markup import escape
 from rich.tree import Tree
 
 from tasktree import build_dependency_tree
@@ -42,7 +43,7 @@ def show_tree(logger: Logger, task_name: str, tasks_file: Optional[str] = None):
     except Exception as e:
         # A TypeError here means a field of the wrong shape
         reason = recipe.schema_problem() if isinstance(e, TypeError) else None
-        logger.error(f"[red]Error building dependency tree: {reason or e}[/red]")
+        logger.error(f"[red]Error building dependency tree: {escape(str(reason or e))}[/red]")
         raise typer.Exit(1)
 
     # Build Rich tree

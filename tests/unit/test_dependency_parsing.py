@@ -108,6 +108,11 @@ class TestDependencyParsing(unittest.TestCase):
             parse_dependency_spec(dep_spec, self.recipe)
         self.assertIn("requires argument 'mode'", str(cm.exception))
 
+    def test_a_missing_argument_without_choices_mentions_none(self):
+        with self.assertRaises(ValueError) as cm:
+            parse_dependency_spec({"process": {}}, self.recipe)
+        self.assertNotIn("Valid choices", str(cm.exception))
+
     def test_reject_task_not_found(self):
         """
         Test that nonexistent task is rejected.

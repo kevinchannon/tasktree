@@ -3104,6 +3104,14 @@ def _get_validated_task(task_name: str, recipe: Recipe) -> Task:
     return task
 
 
+def _missing_dependency_argument(task_name: str, spec: ArgSpec) -> ValueError:
+    """
+    The error for a dependency that is not given an argument it needs.
+    """
+    problem = f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
+    return ValueError("\n".join(filter(None, [problem, spec.choices_line()])))
+
+
 def _parse_positional_dependency_args(
     task_name: str, args_list: list[Any], recipe: Recipe
 ) -> DependencyInvocation:
@@ -3157,9 +3165,7 @@ def _parse_positional_dependency_args(
                 task_name, spec, spec.usable_default()
             )
         else:
-            raise ValueError(
-                f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
-            )
+            raise _missing_dependency_argument(task_name, spec)
 
     return DependencyInvocation(task_name=task_name, args=args_dict)
 
@@ -3218,9 +3224,7 @@ def _parse_named_dependency_args(
             )
         else:
             # Required arg not provided
-            raise ValueError(
-                f"Task '{task_name}' requires argument '{spec.name}' (no default provided)"
-            )
+            raise _missing_dependency_argument(task_name, spec)
 
     return DependencyInvocation(task_name=task_name, args=normalized_args)
 

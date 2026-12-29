@@ -405,6 +405,47 @@ class TestShowingTheChoices(unittest.TestCase):
         self.assertNotIn("Valid choices", output)
 
 
+class TestADependencyMissingAnArgument(unittest.TestCase):
+    """
+    The choices are shown however the dependency is written, both when running
+    and in --tree.
+    """
+
+    def run_top(self, dependency: str, *args: str) -> str:
+        recipe = (
+            "tasks:\n"
+            "  build:\n"
+            "    args: [target, {mode: {choices: ['[bold]', debug]}}]\n"
+            "    cmd: echo hi\n"
+            "  top:\n"
+            f"    deps: [{dependency}]\n"
+            "    cmd: echo hi\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                Path("tasktree.yaml").write_text(recipe)
+                result = CliRunner().invoke(
+                    app, [*args, "top"], env={"NO_COLOR": "1"}
+                )
+            finally:
+                os.chdir(original_cwd)
+        output = " ".join(strip_ansi_codes(result.output).split())
+        self.assertEqual(result.exit_code, 1, output)
+        return output
+
+    def test_the_error_shows_the_choices_as_written(self):
+        for dependency in ("build: [x86]", "build: {target: x86}"):
+            for args in ((), ("--tree",)):
+                with self.subTest(dependency=dependency, args=args):
+                    self.assertIn(
+                        "Task 'build' requires argument 'mode' (no default provided) "
+                        "Valid choices: '[bold]', 'debug'",
+                        self.run_top(dependency, *args),
+                    )
+
+
 class TestChoicesOfADependency(unittest.TestCase):
     RECIPE = (
         "tasks:\n"
