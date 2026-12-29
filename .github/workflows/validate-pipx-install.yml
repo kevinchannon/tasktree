@@ -6,6 +6,11 @@ on:
     types:
       - completed
   workflow_dispatch:  # Allow manual triggering
+    inputs:
+      version:
+        description: Version to check, such as 1.5.0-rc1 (the latest stable one if empty)
+        required: false
+        default: ""
 
 jobs:
   validate-installation:
@@ -43,14 +48,22 @@ jobs:
           python -m pip install --user pipx
           python -m pipx ensurepath
 
+      # The machine's own folder for pipx is shared, and pipx refuses to use it
+      - name: Give pipx a private folder
+        if: runner.os == 'Linux'
+        run: |
+          echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"
+          echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx-bin" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/pipx-bin" >> "$GITHUB_PATH"
+
       - name: Install tasktree via pipx
         shell: bash
         env:
-          RELEASED_TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASED_TAG: ${{ github.event.workflow_run.head_branch || inputs.version }}
         run: |
           VERSION="${RELEASED_TAG#v}"
           if [ -z "$VERSION" ]; then
-            # Manual dispatch: no released tag to pin to, just install the latest
+            # Manual dispatch without a version: just install the latest
             python -m pipx install tasktree
             exit 0
           fi
@@ -133,11 +146,11 @@ jobs:
 
       - name: Install tasktree via pipx with Python 3.12
         env:
-          RELEASED_TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASED_TAG: ${{ github.event.workflow_run.head_branch || inputs.version }}
         run: |
           VERSION="${RELEASED_TAG#v}"
           if [ -z "$VERSION" ]; then
-            # Manual dispatch: no released tag to pin to, just install the latest
+            # Manual dispatch without a version: just install the latest
             pipx install --python python3.12 tasktree
             exit 0
           fi
