@@ -99,5 +99,17 @@ class TestChoices(unittest.TestCase):
             parse_arg_spec({"v": {**arg, "default": "b@example.com"}})
 
 
+class TestMinAndMax(unittest.TestCase):
+    def test_those_of_a_float_can_be_whole_numbers(self):
+        spec = parse_arg_spec(
+            {"v": {"type": "float", "min": 1, "max": 3, "default": 2.5}}
+        )
+        self.assertEqual((spec.min_val, spec.max_val), (1, 3))
+
+    def test_they_still_limit_the_default(self):
+        with self.assertRaisesRegex(ValueError, "greater than max"):
+            parse_arg_spec({"v": {"type": "float", "max": 3, "default": 3.5}})
+
+
 if __name__ == "__main__":
     unittest.main()

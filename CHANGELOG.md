@@ -102,8 +102,8 @@ says what changes for someone using `tt`.
   argument's type: `2026-01-01` matches `2026-01-01T00:00:00`, and the case of an
   `email` or a `hostname` does not matter. The task is given the value as it was
   typed.
-- **A `float` argument's `default` and `choices` can be whole numbers**, as in
-  `{ type: float, default: 1 }`.
+- **A `float` argument's `default`, `choices`, `min` and `max` can be whole
+  numbers**, as in `{ type: float, default: 1 }`.
 
 ### Arguments of dependencies
 

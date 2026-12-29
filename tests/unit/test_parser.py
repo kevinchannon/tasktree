@@ -4113,10 +4113,10 @@ class TestArgTypeInference(unittest.TestCase):
         Test error when explicit type doesn't match min type.
         """
         with self.assertRaises(ValueError) as cm:
-            parse_arg_spec({"bad": {"type": "float", "min": 1}})
+            parse_arg_spec({"bad": {"type": "int", "min": 1.5}})
         error_msg = str(cm.exception)
-        self.assertIn("explicit type 'float'", error_msg)
-        self.assertIn("min value has type 'int'", error_msg)
+        self.assertIn("explicit type 'int'", error_msg)
+        self.assertIn("min value has type 'float'", error_msg)
 
     def test_error_explicit_type_mismatch_max(self):
         """

@@ -2859,14 +2859,14 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     # If explicit type was provided, validate min/max match that type
     if explicit_type is not None and arg_type in ("int", "float"):
         type_mismatches = []
-        if min_val is not None:
-            min_type = _infer_variable_type(min_val)
-            if min_type != explicit_type:
-                type_mismatches.append(f"min value has type '{min_type}'")
-        if max_val is not None:
-            max_type = _infer_variable_type(max_val)
-            if max_type != explicit_type:
-                type_mismatches.append(f"max value has type '{max_type}'")
+        if min_val is not None and not _can_be_written_as(explicit_type, min_val):
+            type_mismatches.append(
+                f"min value has type '{_infer_variable_type(min_val)}'"
+            )
+        if max_val is not None and not _can_be_written_as(explicit_type, max_val):
+            type_mismatches.append(
+                f"max value has type '{_infer_variable_type(max_val)}'"
+            )
 
         if type_mismatches:
             raise ValueError(

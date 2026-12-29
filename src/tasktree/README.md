@@ -958,7 +958,7 @@ args:
 
 **Choices features:**
 - Type is automatically inferred from the first choice value if not explicitly specified
-- All choices must have the same type
+- All choices must have the same type. With `type: float`, whole numbers are fine too
 - Default value (if provided) must be one of the valid choices. For arguments that are written as text, either can hold templates, which are filled in first
 - Values are compared as the argument's type, so `2026-01-01` matches the `datetime` choice `"2026-01-01T00:00:00"`, and the case of an `email` or a `hostname` does not matter. The task is given the value as it was typed
 - `choices` and `min`/`max` are mutually exclusive
