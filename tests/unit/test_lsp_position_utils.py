@@ -409,11 +409,11 @@ class TestIsInSubstitutableField(unittest.TestCase):
         self.assertTrue(is_in_substitutable_field(tree, position))
 
     def test_position_in_default_field(self):
-        """Test that position in args default field returns True."""
+        """Test that position in args default field returns False, as defaults cannot use them."""
         text = "tasks:\n  hello:\n    args:\n      - name: foo\n        default: {{ self.inputs."
         tree = parse_document(text)
         position = Position(line=4, character=len("        default: "))
-        self.assertTrue(is_in_substitutable_field(tree, position))
+        self.assertFalse(is_in_substitutable_field(tree, position))
 
     def test_position_in_non_substitutable_field(self):
         """Test that position in non-substitutable field returns False."""

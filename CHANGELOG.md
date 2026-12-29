@@ -104,6 +104,12 @@ says what changes for someone using `tt`.
   typed.
 - **A `float` argument's `default`, `choices`, `min` and `max` can be whole
   numbers**, as in `{ type: float, default: 1 }`.
+- **`{{ arg.* }}`, `{{ self.* }}` and `{{ dep.* }}` in an argument's `default` or
+  `choices` are now an error (breaking).** Arguments are settled before the task
+  starts, so these were usually left as they were written, and the task's command
+  was given the braces. `self.*` and `dep.*` did work in the `default` of a
+  dependency that was passed one of its other arguments. If you relied on that,
+  use them in the task's `cmd` instead.
 
 ### Arguments of dependencies
 

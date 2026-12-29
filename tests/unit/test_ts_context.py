@@ -175,14 +175,14 @@ class TestIsInSubstitutableField(unittest.TestCase):
         tree = _tree(text)
         self.assertTrue(is_in_substitutable_field(tree, 3, 8))
 
-    def test_default_field_is_substitutable(self):
+    def test_default_field_is_not_substitutable(self):
         text = (
             "tasks:\n  build:\n    args:\n"
             "      - conf_path: { default: value }\n"
         )
         tree = _tree(text)
         # Cursor somewhere after "default: " on line 3
-        self.assertTrue(is_in_substitutable_field(tree, 3, 32))
+        self.assertFalse(is_in_substitutable_field(tree, 3, 32))
 
     def test_desc_field_is_not_substitutable(self):
         tree = _tree("tasks:\n  build:\n    desc: hello\n")

@@ -344,7 +344,7 @@ def create_server() -> TasktreeLanguageServer:
                 prefix, "{{ env.", env_vars, "Environment"
             )
 
-        # Try arg.* task argument completion (cmd, working_dir, outputs, deps, args defaults)
+        # Try arg.* task argument completion (cmd, working_dir, outputs, deps)
         if "{{ arg." in prefix:
             if not is_in_substitutable_field(tree, position):
                 return CompletionList(is_incomplete=False, items=[])

@@ -46,7 +46,7 @@ _SEQUENCE_TYPES = frozenset({"block_sequence", "flow_sequence"})
 _FLOW_SEQ_PUNCT = frozenset({"[", "]", ","})
 
 # Fields where {{ arg.* }} and {{ self.* }} substitutions are valid
-_SUBSTITUTABLE_FIELDS = frozenset({"cmd", "working_dir", "outputs", "deps", "default"})
+_SUBSTITUTABLE_FIELDS = frozenset({"cmd", "working_dir", "outputs", "deps"})
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +513,7 @@ def is_in_substitutable_field(tree: Tree, line: int, col: int) -> bool:
 
     Substitution prefixes ``{{ arg.* }}``, ``{{ self.inputs.* }}``, and
     ``{{ self.outputs.* }}`` are valid in: ``cmd``, ``working_dir``,
-    ``outputs``, ``deps``, and ``default`` (for args[].default).
+    ``outputs`` and ``deps``.
 
     Args:
         tree: Tree-sitter parse tree.
