@@ -168,24 +168,12 @@
                             {
                               "type": "array",
                               "description": "Positional arguments",
-                              "items": {
-                                "oneOf": [
-                                  {"type": "string"},
-                                  {"type": "number"},
-                                  {"type": "boolean"}
-                                ]
-                              }
+                              "items": { "$ref": "#/$defs/plainValue" }
                             },
                             {
                               "type": "object",
                               "description": "Named arguments",
-                              "additionalProperties": {
-                                "oneOf": [
-                                  {"type": "string"},
-                                  {"type": "number"},
-                                  {"type": "boolean"}
-                                ]
-                              }
+                              "additionalProperties": { "$ref": "#/$defs/plainValue" }
                             }
                           ]
                         }
@@ -304,13 +292,7 @@
                           "type": "array",
                           "description": "List of valid values for the argument (mutually exclusive with min/max)",
                           "minItems": 1,
-                          "items": {
-                            "oneOf": [
-                              {"type": "string"},
-                              {"type": "number"},
-                              {"type": "boolean"}
-                            ]
-                          }
+                          "items": { "$ref": "#/$defs/plainValue" }
                         }
                       },
                       "additionalProperties": false
@@ -391,6 +373,14 @@
     { "required": ["variables"] }
   ],
   "$defs": {
+    "plainValue": {
+      "description": "Text, a number or true/false. Dates need quotes",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" }
+      ]
+    },
     "runnerDef": {
       "type": "object",
       "description": "Runner definition (host runner by default; 'type: containerised' + 'engine: docker' for Docker runners; 'type: nix' for Nix flake devShell runners)",
