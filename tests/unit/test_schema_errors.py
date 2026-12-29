@@ -40,10 +40,13 @@ class TestRemediationHints(unittest.TestCase):
 
     def test_a_date_without_quotes_says_to_add_them(self):
         """YAML turns it into a date, whose original text is lost."""
-        arg = {"since": {"type": "datetime", "default": datetime.date(2026, 1, 1)}}
-        message = _message({"tasks": {"report": {"cmd": "make", "args": [arg]}}})
-        self.assertIn("tasks.report.args[0].since.default", message)
-        self.assertIn("Put the date in quotes", message)
+        date = datetime.date(2026, 1, 1)
+        for field, value in (("default", date), ("choices", [date])):
+            with self.subTest(field=field):
+                arg = {"since": {"type": "datetime", field: value}}
+                message = _message({"tasks": {"report": {"cmd": "make", "args": [arg]}}})
+                self.assertIn(f"tasks.report.args[0].since.{field}", message)
+                self.assertIn("Put the date in quotes", message)
 
     def test_hint_is_specific_to_the_field(self):
         """A wrong type elsewhere gets no args advice."""

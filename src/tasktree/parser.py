@@ -18,7 +18,7 @@ import click
 import typer
 
 from tasktree.logging import Logger
-from tasktree.types import get_click_type
+from tasktree.types import get_click_type, is_among
 from tasktree.process_runner import TaskOutputTypes
 from tasktree.interpreter import Interpreter, InterpreterError
 from tasktree.raw_merge import (
@@ -458,6 +458,12 @@ class ArgSpec:
                 f"Default for argument '{self.name}': {self.default_error}"
             )
         return self.default
+
+    def allows(self, value: Any) -> bool:
+        """
+        Whether a value is among the choices, if there are any.
+        """
+        return self.choices is None or is_among(self.arg_type, value, self.choices)
 
 
 @dataclass
@@ -1033,6 +1039,42 @@ def _can_be_written_as(arg_type: str, value: Any) -> bool:
     if arg_type in ("int", "bool"):
         return written_type == arg_type
     return written_type == "str"
+
+
+def _is_unfilled(value: Any) -> bool:
+    """
+    Whether a value from an argument spec cannot be checked yet.
+
+    Specs are parsed again once their templates are filled in, so it is checked
+    then.
+    """
+    return isinstance(value, str) and holds_a_template(value)
+
+
+def _check_choices_are_alike(arg_name: str, choices: list[Any]) -> None:
+    """
+    Check that an argument's type can be told from its choices.
+    """
+    first_type = _infer_variable_type(choices[0]) if choices else None
+    for i, choice in enumerate(choices):
+        choice_type = _infer_variable_type(choice)
+        if choice_type != first_type:
+            raise ValueError(
+                f"Argument '{arg_name}': all choice values must have the same type.\n"
+                f"First choice has type '{first_type}', but choice at index {i} has type '{choice_type}'"
+            )
+
+
+def _check_choices_suit_type(arg_name: str, arg_type: str, choices: list[Any]) -> None:
+    """
+    Check that an argument's choices are of the kind that its type is written as.
+    """
+    for i, choice in enumerate(choices):
+        if not _can_be_written_as(arg_type, choice):
+            raise ValueError(
+                f"Argument '{arg_name}': choice values do not match explicit type '{arg_type}'.\n"
+                f"Choice at index {i} has type '{_infer_variable_type(choice)}'"
+            )
 
 
 def _is_env_variable_reference(value: Any) -> bool:
@@ -2857,41 +2899,24 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
                 f"Boolean values are already limited to true/false."
             )
 
-        # Validate all choices are the same type
-        if len(choices) > 0:
-            first_choice_type = _infer_variable_type(choices[0])
+        if explicit_type is None:
+            _check_choices_are_alike(arg_name, choices)
+        else:
+            _check_choices_suit_type(arg_name, arg_type, choices)
 
-            # If explicit type was provided, validate choices match it
-            if explicit_type is not None and first_choice_type != explicit_type:
+        for i, choice in enumerate(choices):
+            if _is_unfilled(choice):
+                continue
+            try:
+                validator.convert(choice, None, None)
+            except Exception as e:
                 raise ValueError(
-                    f"Argument '{arg_name}': choice values do not match explicit type '{explicit_type}'.\n"
-                    f"First choice has type '{first_choice_type}'"
+                    f"Argument '{arg_name}': choice at index {i} ({choice!r}) is invalid for type '{arg_type}': {e}"
                 )
-
-            # Check all choices have the same type
-            for i, choice in enumerate(choices[1:], start=1):
-                choice_type = _infer_variable_type(choice)
-                if choice_type != first_choice_type:
-                    raise ValueError(
-                        f"Argument '{arg_name}': all choice values must have the same type.\n"
-                        f"First choice has type '{first_choice_type}', but choice at index {i} has type '{choice_type}'"
-                    )
-
-            # Validate all choices are valid for the type
-            for i, choice in enumerate(choices):
-                try:
-                    validator.convert(choice, None, None)
-                except Exception as e:
-                    raise ValueError(
-                        f"Argument '{arg_name}': choice at index {i} ({choice!r}) is invalid for type '{arg_type}': {e}"
-                    )
 
     # Validate and convert default value
     if default is not None:
-        # Specs are parsed again once their templates are filled in, so text that
-        # cannot be checked yet is checked then
-        is_unfilled = isinstance(default, str) and holds_a_template(default)
-        if arg_type != "str" and not is_unfilled:
+        if arg_type != "str" and not _is_unfilled(default):
             # Validate that the default value is compatible with the type
             try:
                 # Use the validator we already retrieved
@@ -2911,28 +2936,18 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
                     f"Default value for argument '{arg_name}' ({default}) is greater than max ({max_val})"
                 )
 
-            # Validate default is in choices list
-            if choices is not None and converted_default not in choices:
-                raise ValueError(
-                    f"Default value for argument '{arg_name}' ({default}) is not in the choices list.\n"
-                    f"Valid choices: {choices}"
-                )
+        if (
+            choices is not None
+            and not any(map(_is_unfilled, [default, *choices]))
+            and not is_among(arg_type, default, choices)
+        ):
+            raise ValueError(
+                f"Default value for argument '{arg_name}' ({default}) is not in the choices list.\n"
+                f"Valid choices: {choices}"
+            )
 
-            # After validation, convert to string for storage
-            default_str = str(default)
-        else:
-            # Specs are parsed again once their templates are filled in, so a
-            # comparison that cannot be made yet is made then
-            if (
-                choices is not None
-                and not any(holds_a_template(str(v)) for v in [default, *choices])
-                and default not in choices
-            ):
-                raise ValueError(
-                    f"Default value for argument '{arg_name}' ({default}) is not in the choices list.\n"
-                    f"Valid choices: {choices}"
-                )
-            default_str = str(default)
+        # After validation, convert to string for storage
+        default_str = str(default)
     else:
         # None remains None (not the string "None")
         default_str = None
@@ -3368,7 +3383,7 @@ def _convert_arg_value(
         logger.error(f"[red]Invalid {what} for {spec.name}: {e}[/red]")
         raise typer.Exit(1)
 
-    if spec.choices is not None and converted not in spec.choices:
+    if not spec.allows(converted):
         logger.error(f"[red]Invalid {what} for {spec.name}: {converted!r}[/red]")
         logger.info(f"Valid choices: {', '.join(repr(c) for c in spec.choices)}")
         raise typer.Exit(1)

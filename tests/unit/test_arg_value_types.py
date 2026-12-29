@@ -57,5 +57,47 @@ class TestDefaults(unittest.TestCase):
                     parse_arg_spec({"v": {"type": arg_type, "default": default}})
 
 
+class TestChoices(unittest.TestCase):
+    def test_types_that_yaml_does_not_know_are_written_as_text(self):
+        for arg_type, choice in WRITTEN_AS_TEXT.items():
+            with self.subTest(arg_type=arg_type):
+                spec = parse_arg_spec({"v": {"type": arg_type, "choices": [choice]}})
+                self.assertEqual(spec.choices, [choice])
+
+    def test_text_that_does_not_suit_the_type_is_refused(self):
+        for arg_type in WRITTEN_AS_TEXT.keys() - {"path"}:
+            with self.subTest(arg_type=arg_type):
+                with self.assertRaisesRegex(ValueError, "choice at index 0"):
+                    parse_arg_spec({"v": {"type": arg_type, "choices": ["not valid"]}})
+
+    def test_a_template_is_not_checked_until_it_is_filled_in(self):
+        choices = ["{{ var.a }}", "b@example.com"]
+        spec = parse_arg_spec(
+            {"v": {"type": "email", "choices": choices, "default": "c@example.com"}}
+        )
+        self.assertEqual(spec.choices, choices)
+
+    def test_float_choices_can_be_whole_numbers(self):
+        spec = parse_arg_spec({"v": {"type": "float", "choices": [0.5, 1]}})
+        self.assertTrue(spec.allows(1.0))
+
+    def test_every_choice_must_suit_a_declared_type(self):
+        for arg_type, choices in [("int", [1, 1.5]), ("email", ["a@b.com", 5])]:
+            with self.subTest(arg_type=arg_type):
+                with self.assertRaisesRegex(ValueError, "Choice at index 1 has type"):
+                    parse_arg_spec({"v": {"type": arg_type, "choices": choices}})
+
+    def test_numbers_of_both_kinds_need_a_declared_type(self):
+        with self.assertRaisesRegex(ValueError, "must have the same type"):
+            parse_arg_spec({"v": {"choices": [0.5, 1]}})
+
+    def test_a_default_is_compared_as_the_declared_type(self):
+        arg = {"type": "email", "choices": ["a@example.com"]}
+        spec = parse_arg_spec({"v": {**arg, "default": "A@Example.com"}})
+        self.assertEqual(spec.default, "A@Example.com")
+        with self.assertRaisesRegex(ValueError, "not in the choices list"):
+            parse_arg_spec({"v": {**arg, "default": "b@example.com"}})
+
+
 if __name__ == "__main__":
     unittest.main()

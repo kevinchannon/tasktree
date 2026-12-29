@@ -12,6 +12,7 @@ from tasktree.types import (
     IPv4Type,
     IPv6Type,
     get_click_type,
+    is_among,
 )
 
 
@@ -344,6 +345,36 @@ class TestGetClickType(unittest.TestCase):
         self.assertEqual(get_click_type("str"), click.STRING)
         with self.assertRaises(ValueError):
             get_click_type("STR")
+
+
+class TestIsAmong(unittest.TestCase):
+    """Tests for comparing a value with choices as values of a type."""
+
+    def test_values_that_mean_the_same_match(self):
+        for type_name, value, choice in (
+            ("email", "Someone@Example.COM", "someone@example.com"),
+            ("hostname", "Example.com", "example.COM"),
+            ("datetime", "2026-01-01", "2026-01-01T00:00:00"),
+            ("datetime", "2026-01-01T12:00:00+02:00", "2026-01-01T10:00:00+00:00"),
+            ("ip", "::1", "0:0:0:0:0:0:0:1"),
+            ("ipv6", "FE80::1", "fe80::1"),
+            ("ipv4", "10.0.0.1", "10.0.0.1"),
+            ("path", "./a//b", "a/b"),
+            ("float", 1.0, 1),
+        ):
+            with self.subTest(type_name=type_name, value=value):
+                self.assertTrue(is_among(type_name, value, ["other", choice]))
+
+    def test_values_that_differ_do_not_match(self):
+        for type_name, value, choice in (
+            ("str", "Debug", "debug"),
+            ("datetime", "2026-01-01T00:00:00", "2026-01-01T00:00:00+00:00"),
+            # With symlinks, these can be different places
+            ("path", "a/../b", "b"),
+            ("ip", "10.0.0.1", "10.0.0.2"),
+        ):
+            with self.subTest(type_name=type_name, value=value):
+                self.assertFalse(is_among(type_name, value, [choice]))
 
 
 if __name__ == "__main__":

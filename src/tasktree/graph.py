@@ -180,7 +180,7 @@ def _check_dependency_value(task_name: str, spec: ArgSpec, value: Any) -> None:
 
     # This refuses a value outside min and max
     typed = dependency_value(task_name, spec, str(value))
-    if spec.choices is not None and typed not in spec.choices:
+    if not spec.allows(typed):
         raise InvalidDependencyValue(
             task_name,
             spec.name,
