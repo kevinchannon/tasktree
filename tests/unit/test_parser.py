@@ -5668,14 +5668,18 @@ class TestRenderStaticFields(unittest.TestCase):
 
         self.assertEqual(render_arg_spec(spec, {}), spec)
 
-    def test_defers_a_self_reference_to_its_own_pass(self):
-        """
-        resolve_self_references still owns self.* in an argument default:
-        it needs the task's inputs, which this phase does not have.
-        """
-        spec = {"name": {"default": "{{ self.inputs.src }}"}}
-
-        self.assertEqual(render_arg_spec(spec, {}), spec)
+    def test_a_default_that_needs_a_running_task_is_reported_when_it_is_used(self):
+        for named in ("arg.other", "self.inputs.src", "dep.build.outputs.app"):
+            with self.subTest(named=named):
+                default = "{{ %s }}" % named
+                spec = parse_arg_spec(
+                    render_arg_spec({"mode": {"default": default}}, {}, {}, "Task 'build'")
+                )
+                self.assertEqual(spec.default, default)
+                with self.assertRaisesRegex(
+                    ValueError, f"argument 'mode': Task 'build': {named} cannot be used"
+                ):
+                    spec.usable_default()
 
     def test_renders_a_host_builtin(self):
         """

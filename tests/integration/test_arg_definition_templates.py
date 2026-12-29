@@ -73,5 +73,24 @@ class TestChoices(ArgDefinitionTestCase):
                 self.assertEqual(result.exit_code, 0, result.output)
 
 
+class TestDefaults(ArgDefinitionTestCase):
+    def test_a_template_that_needs_a_running_task_is_refused_when_it_is_used(self):
+        for name in NEED_A_RUNNING_TASK:
+            definition = 'default: "{{ %s }}"' % name
+            for args in (("build",), ("whole",), ("part",)):
+                with self.subTest(name=name, args=args):
+                    self.assert_refused(name, definition, *args)
+
+    def test_a_value_can_be_given_instead(self):
+        result = self.run_tt('default: "{{ self.inputs.src }}"', "build", "file=mine")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual((self.root / "out.txt").read_text().strip(), "mine")
+
+    def test_the_list_shows_it_as_written(self):
+        result = self.run_tt('default: "{{ arg.other }}"', "--list")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("{{ arg.other }}", result.output)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2598,10 +2598,6 @@ def _render_default(
     Render a default, leaving the failure for whoever takes it: a caller that
     supplies the argument never does.
     """
-    refs = collect_template_refs(value)
-    if refs["arg"] or refs["dep"] or refs["self"]:
-        return value
-
     try:
         return render_static_value(value, variables, builtins, where, templates)
     except Exception as e:
