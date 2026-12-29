@@ -3461,7 +3461,6 @@ def parse_task_args(
     logger: Logger,
     arg_specs: list[str],
     arg_values: list[str],
-    resolve_specs: Callable[[list[ArgSpec], dict[str, Any]], list[ArgSpec]] | None = None,
 ) -> dict[str, Any]:
     """
     Parse and validate task arguments from command line values.
@@ -3470,12 +3469,6 @@ def parse_task_args(
     logger: Logger interface for output
     arg_specs: Task argument specifications with types and defaults
     arg_values: Raw argument values from command line (positional or named)
-    resolve_specs: Given the parsed specs and the values supplied on the
-    command line, returns the specs with any remaining templates in them
-    resolved. It runs between the two halves of the work because a default
-    may name one of the task's own inputs, and a pattern may name an
-    argument: the values that were *given* have to be known first, and the
-    defaults settled after.
 
     Returns:
     Dictionary mapping argument names to typed, validated values
@@ -3492,8 +3485,5 @@ def parse_task_args(
 
     parsed_specs = [parse_arg_spec(spec) for spec in arg_specs]
     args_dict = _match_given_args(logger, parsed_specs, arg_values)
-
-    if resolve_specs is not None:
-        parsed_specs = resolve_specs(parsed_specs, args_dict)
 
     return _fill_missing_args(logger, parsed_specs, args_dict)
