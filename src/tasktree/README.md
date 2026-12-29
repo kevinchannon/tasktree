@@ -1141,7 +1141,7 @@ tasks:
 
 **Key behaviors:**
 
-- **Simple string form** (`- task_name`): Uses task defaults for all arguments. Required arguments must have defaults or task invocation fails.
+- **Simple string form** (`- task_name`): Uses task defaults for all arguments. It is an error if an argument has no default, even one that the command does not use.
 - **Positional form** (`- task_name: [arg1, arg2]`): Arguments mapped by position. Can omit trailing args if they have defaults.
 - **Named form** (`- task_name: {arg1: val1}`): Arguments mapped by name. Can omit any arg with a default.
 - **Multiple invocations**: Same task with different arguments creates separate graph nodes, each executing independently.

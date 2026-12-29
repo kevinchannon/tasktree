@@ -525,12 +525,10 @@ class TestBareDependencyArguments(PatternRenderingTestCase):
         result, output = self.run_task()
         self.assert_skipped(output, result, task="generate")
 
-    def test_an_argument_with_no_default_is_left_alone(self):
+    def test_an_argument_with_no_default_is_an_error(self):
         """
-        Deliberately unchanged: a task whose required argument is never
-        supplied is a recipe error, but reading the dependency list is not
-        where that is reported, so naming such a task as a bare dependency
-        raises nothing new here.
+        As in the positional and named forms, whether or not the command uses
+        the argument, and before anything runs.
         """
         self.write_recipe(
             self.recipe(
@@ -540,7 +538,11 @@ class TestBareDependencyArguments(PatternRenderingTestCase):
         )
         result, output = self.run_task()
 
-        self.assert_ran(output, result, task="generate")
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIn(
+            "Task 'generate' requires argument 'needed'", " ".join(output.split())
+        )
+        self.assertFalse((self.project_root / "gen.txt").exists())
 
 
 class TestStatementBlocks(PatternRenderingTestCase):

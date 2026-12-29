@@ -435,7 +435,7 @@ class TestADependencyMissingAnArgument(unittest.TestCase):
         recipe = (
             "tasks:\n"
             "  build:\n"
-            "    args: [target, {mode: {choices: ['[bold]', debug]}}]\n"
+            "    args: [{target: {default: arm}}, {mode: {choices: ['[bold]', debug]}}]\n"
             "    cmd: echo hi\n"
             "  top:\n"
             f"    deps: [{dependency}]\n"
@@ -456,7 +456,7 @@ class TestADependencyMissingAnArgument(unittest.TestCase):
         return output
 
     def test_the_error_shows_the_choices_as_written(self):
-        for dependency in ("build: [x86]", "build: {target: x86}"):
+        for dependency in ("build", "build: [x86]", "build: {target: x86}"):
             for args in ((), ("--tree",)):
                 with self.subTest(dependency=dependency, args=args):
                     self.assertIn(

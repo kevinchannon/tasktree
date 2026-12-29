@@ -3057,31 +3057,21 @@ def _bare_dependency_args(task_name: str, recipe: Recipe) -> dict[str, Any] | No
     recipe: Recipe containing task definitions
 
     Returns:
-    The defaults by argument name, or None when there are none to fill.
+    The defaults by argument name, or None when the task takes no arguments.
     None rather than an empty dict so that a dependency taking no arguments
     keeps the invocation identity -- and so the cache key -- it always had.
 
-    An argument with no default is left out rather than reported here. A
-    task whose required argument is never supplied is a recipe error, but
-    the error for it belongs with whatever first needs the value, not with
-    reading the dependency list. A task that does not exist is left alone
-    too, so the existing "not found" reporting is still what the user sees.
+    A task that does not exist is left alone, so the existing "not found"
+    reporting is still what the user sees.
+
+    Raises:
+    ValueError: If an argument has no default
     """
     task = recipe.get_task(task_name)
     if task is None or not task.args:
         return None
 
-    defaults: dict[str, Any] = {}
-    for spec in task.args:
-        parsed = parse_arg_spec(spec)
-        if parsed.default is None:
-            continue
-        # Defaults in task specs are always strings, convert them
-        defaults[parsed.name] = dependency_value(
-            task_name, parsed, parsed.usable_default()
-        )
-
-    return defaults or None
+    return _parse_named_dependency_args(task_name, {}, recipe).args
 
 
 def _get_validated_task(task_name: str, recipe: Recipe) -> Task:
