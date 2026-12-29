@@ -1019,6 +1019,22 @@ def _infer_variable_type(value: Any) -> str:
     return type_map[python_type]
 
 
+def _can_be_written_as(arg_type: str, value: Any) -> bool:
+    """
+    Whether a value in a recipe is of the kind that an argument type is written as.
+
+    YAML only has text, numbers and booleans, so the types that it does not know,
+    such as path, are written as text. This does not check that the text suits the
+    type: converting it does.
+    """
+    written_type = _infer_variable_type(value)
+    if arg_type == "float":
+        return written_type in ("int", "float")
+    if arg_type in ("int", "bool"):
+        return written_type == arg_type
+    return written_type == "str"
+
+
 def _is_env_variable_reference(value: Any) -> bool:
     """
     Check if value is an environment variable reference.
@@ -2782,13 +2798,11 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
     else:
         # Explicit type was provided - validate that default matches it
         # (min/max validation happens later, after the min/max numeric check)
-        if default is not None:
-            default_type = _infer_variable_type(default)
-            if default_type != explicit_type:
-                raise ValueError(
-                    f"Default value for argument '{arg_name}' is incompatible with type '{explicit_type}': "
-                    f"default has type '{default_type}'"
-                )
+        if default is not None and not _can_be_written_as(explicit_type, default):
+            raise ValueError(
+                f"Default value for argument '{arg_name}' is incompatible with type '{explicit_type}': "
+                f"default has type '{_infer_variable_type(default)}'"
+            )
 
     # Validate min/max are only used with numeric types
     if (min_val is not None or max_val is not None) and arg_type not in (
@@ -2874,8 +2888,10 @@ def _parse_arg_dict(arg_name: str, config: dict, is_exported: bool) -> ArgSpec:
 
     # Validate and convert default value
     if default is not None:
-        # Validate that default is compatible with the declared type
-        if arg_type != "str":
+        # Specs are parsed again once their templates are filled in, so text that
+        # cannot be checked yet is checked then
+        is_unfilled = isinstance(default, str) and holds_a_template(default)
+        if arg_type != "str" and not is_unfilled:
             # Validate that the default value is compatible with the type
             try:
                 # Use the validator we already retrieved

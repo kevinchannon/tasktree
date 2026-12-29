@@ -930,6 +930,7 @@ args:
   - timeout: { min: 0.5, max: 30.0, default: 10.0 }  # Type inferred as float
   - environment: { choices: ["dev", "prod"] }     # Type inferred as str from choices
   - priority: { type: int, choices: [1, 2, 3], default: 2 }  # With choices and default
+  - since: { type: datetime, default: "2026-01-01" }  # Dates need quotes
 ```
 
 **Range constraints** (min/max):

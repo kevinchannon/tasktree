@@ -3,6 +3,7 @@ Tests for turning jsonschema's validation errors into messages a recipe
 author can act on.
 """
 
+import datetime
 import json
 import unittest
 from pathlib import Path
@@ -36,6 +37,13 @@ class TestRemediationHints(unittest.TestCase):
         )
         self.assertIn("tasks.build.args", message)
         self.assertIn("- x:", message)
+
+    def test_a_date_without_quotes_says_to_add_them(self):
+        """YAML turns it into a date, whose original text is lost."""
+        arg = {"since": {"type": "datetime", "default": datetime.date(2026, 1, 1)}}
+        message = _message({"tasks": {"report": {"cmd": "make", "args": [arg]}}})
+        self.assertIn("tasks.report.args[0].since.default", message)
+        self.assertIn("Put the date in quotes", message)
 
     def test_hint_is_specific_to_the_field(self):
         """A wrong type elsewhere gets no args advice."""
