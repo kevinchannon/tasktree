@@ -1132,6 +1132,7 @@ tasks:
 - **Positional form** (`- task_name: [arg1, arg2]`): Arguments mapped by position. Can omit trailing args if they have defaults.
 - **Named form** (`- task_name: {arg1: val1}`): Arguments mapped by name. Can omit any arg with a default.
 - **Multiple invocations**: Same task with different arguments creates separate graph nodes, each executing independently.
+- **Checked values**: Values must be among the argument's `choices` and within its `min` and `max`, as on the command line. A wrong one is an error before any task runs.
 - **Normalization**: All forms normalized to named arguments with defaults filled before execution.
 - **Cache separation**: `process(debug)` and `process(release)` cache independently.
 

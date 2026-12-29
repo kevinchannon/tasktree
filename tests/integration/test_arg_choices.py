@@ -361,5 +361,52 @@ class TestTemplatesInChoices(unittest.TestCase):
                     self.assertIsNone(built)
 
 
+class TestChoicesOfADependency(unittest.TestCase):
+    RECIPE = (
+        "tasks:\n"
+        "  first:\n"
+        "    cmd: echo first > first.txt\n"
+        "  build:\n"
+        "    args: [{name: {choices: [release, debug]}}]\n"
+        "    cmd: echo {{ arg.name }} > out.txt\n"
+        "  top:\n"
+        "    args: [mode]\n"
+        '    deps: [first, {build: ["{{ arg.mode }}"]}]\n'
+        "    cmd: echo top > top.txt\n"
+    )
+
+    def run_tt(self, *args: str):
+        with TemporaryDirectory() as tmpdir:
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                Path("tasktree.yaml").write_text(self.RECIPE)
+                result = CliRunner().invoke(app, list(args), env={"NO_COLOR": "1"})
+                written = sorted(p.name for p in Path().glob("*.txt"))
+            finally:
+                os.chdir(original_cwd)
+        return result, " ".join(strip_ansi_codes(result.output).split()), written
+
+    def test_a_value_among_the_choices_runs(self):
+        result, output, written = self.run_tt("top", "debug")
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertEqual(written, ["first.txt", "out.txt", "top.txt"])
+
+    def test_a_value_outside_the_choices_stops_everything(self):
+        result, output, written = self.run_tt("top", "nope")
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIn(
+            "Error in dependencies: Task 'top': invalid value for argument 'name' "
+            "of dependency 'build': 'nope' Valid choices: 'release', 'debug'",
+            output,
+        )
+        self.assertEqual(written, [])
+
+    def test_the_tree_shows_a_value_that_is_not_filled_in(self):
+        result, output, _ = self.run_tt("--tree", "top")
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("build(name={{ arg.mode }})", output)
+
+
 if __name__ == "__main__":
     unittest.main()

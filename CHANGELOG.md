@@ -93,6 +93,15 @@ says what changes for someone using `tt`.
   own files. If you wrote such a path to suit the main recipe, change it to be
   relative to the file that it is in.
 
+### Arguments of dependencies
+
+- **Values passed to a dependency are checked against its `choices`, `min` and
+  `max` (breaking).** `deps: [{build: [nope]}]` ran `build` with a value that
+  `tt build nope` refuses, and a number written without quotes could be outside
+  the range. Such a recipe now stops with an error before any task runs.
+- **A value of the wrong type for a dependency is explained**, naming the tasks
+  and the argument. It was reported as a mistake in how `tt` was called.
+
 ### Working directories
 
 - **A runner's `working_dir` now works on the host.** It was accepted and then
