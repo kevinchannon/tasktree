@@ -1840,6 +1840,8 @@ When a task is forced, the `tt` calls in its command are forced too. `tt --force
 
 A task that is called more than once runs each time in a forced run.
 
+For a task that runs in a container, this needs version 1.5.0 or later of `tt` inside the image.
+
 To leave one call out, clear `TT_FORCE` for it. In a POSIX shell:
 
 ```yaml

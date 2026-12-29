@@ -1146,6 +1146,7 @@ class Executor:
                 exported_env_vars,
                 updated_chain,
                 task_working_dir,
+                force=force,
             )
         else:
             # Shell execution path - either local or inside an existing container.
@@ -1444,6 +1445,7 @@ class Executor:
         exported_env_vars: dict[str, str] | None = None,
         call_chain: str | None = None,
         task_working_dir: str = ".",
+        force: bool = False,
     ) -> None:
         """
         Execute task inside Docker container.
@@ -1458,6 +1460,7 @@ class Executor:
         exported_env_vars: Exported arguments to set as environment variables
         call_chain: TT_CALL_CHAIN value for recursion detection
         task_working_dir: The task's own working_dir, rendered
+        force: Whether the task is forced, and so the tt calls in its command
 
         Raises:
         ExecutionError: If Docker execution fails
@@ -1501,6 +1504,9 @@ class Executor:
                         f"Protected variables are: {', '.join(sorted(self.PROTECTED_ENV_VARS))}"
                     )
             docker_env_vars.update(exported_env_vars)
+
+        if force:
+            docker_env_vars[self.TT_FORCE_ENV_VAR] = "1"
 
         # The state file lives in the project root, which is bind-mounted into the
         # container, so nested `tt` calls read/write the same .tasktree-state with no
