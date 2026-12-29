@@ -959,7 +959,7 @@ args:
 **Choices features:**
 - Type is automatically inferred from the first choice value if not explicitly specified
 - All choices must have the same type. With `type: float`, whole numbers are fine too
-- Default value (if provided) must be one of the valid choices. For arguments that are written as text, either can hold templates, which are filled in first
+- Default value (if provided) must be one of the valid choices. For arguments that are written as text, either can hold [templates](#templates-in-argument-definitions), which are filled in first
 - Values are compared as the argument's type, so `2026-01-01` matches the `datetime` choice `"2026-01-01T00:00:00"`, and the case of an `email` or a `hostname` does not matter. The task is given the value as it was typed
 - A `datetime` with a timezone matches the same moment in another timezone, but never one without a timezone, because that could be any of several moments
 - `choices` and `min`/`max` are mutually exclusive
@@ -973,6 +973,19 @@ args:
 * Default values must satisfy the min/max constraints
 * Validation happens at parse time with clear error messages
 * Not supported for non-numeric types (str, bool, path, etc.)
+
+#### Templates in argument definitions
+
+An argument's `default` and `choices` can use `{{ var.* }}`, `{{ env.* }}` and these built-in variables: `{{ tt.project_root }}`, `{{ tt.recipe_dir }}`, `{{ tt.task_name }}`, `{{ tt.user_home }}`, `{{ tt.user_name }}`, `{{ tt.uid }}` and `{{ tt.gid }}`.
+
+The values of arguments are settled before the task starts, so anything that depends on the task running cannot be used: `{{ arg.* }}`, `{{ self.* }}`, `{{ dep.* }}` and the other built-in variables. In `choices` that is an error whenever the task is used, and in a `default` it is an error when the default is needed. Use them in `cmd` instead:
+
+```yaml
+args:
+  - name: { default: app }
+  - file: { default: "" }
+cmd: cp dist/app "{{ arg.file or arg.name ~ '.bin' }}"
+```
 
 When no explicit type is provided, the type is inferred from `default`, `min`, or `max` values (all must have consistent types). Valid argument types are:
 
@@ -1684,7 +1697,7 @@ Hint: Define named inputs like: inputs: [{ src: 'file.txt' }]
 
 - **Anonymous not referenceable by name**: Anonymous inputs/outputs cannot be referenced by name (use positional index instead: `{{ self.inputs.0 }}`)
 - **Case sensitive**: `{{ self.inputs.Src }}` and `{{ self.inputs.src }}` are different
-- **Argument defaults**: Self-references in argument defaults are not supported (arguments are evaluated before self-references)
+- **Argument definitions**: Self-references cannot be used in an argument's `default` or `choices` ([why](#templates-in-argument-definitions))
 - **No negative indices**: Python-style negative indexing (`{{ self.inputs.-1 }}`) is not supported
 
 **Use Cases:**

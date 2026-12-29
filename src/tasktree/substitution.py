@@ -1,9 +1,6 @@
 """
-Placeholder substitution for the text that is not rendered with Jinja.
-
-This module provides functions to substitute {{ var.name }}, {{ arg.name }},
-{{ dep.task.outputs.name }} and {{ self.inputs.name }} placeholders with their
-corresponding values.
+Finds the output that a dependency reference names, and fills in arguments in
+text that is not rendered with Jinja.
 """
 
 import re
@@ -14,18 +11,6 @@ from typing import Any
 # Groups: (1) prefix (var|arg|env|tt), (2) name (any non-whitespace chars, supports arbitrary Unicode including emojis)
 PLACEHOLDER_PATTERN = re.compile(
     r"\{\{\s*(var|arg|env|tt)\.([^\s}]+)\s*}}"
-)
-
-# Pattern matches: {{ dep.task_name.outputs.output_name }} with optional whitespace
-# Groups: (1) task_name (can include dots for namespacing), (2) output_name (identifier)
-DEP_OUTPUT_PATTERN = re.compile(
-    r"\{\{\s*dep\.([a-zA-Z_][a-zA-Z0-9_.-]*)\.outputs\.([a-zA-Z_][a-zA-Z0-9_]*)\s*}}"
-)
-
-# Pattern matches: {{ self.(inputs|outputs).name }} or {{ self.(inputs|outputs).0 }} with optional whitespace
-# Groups: (1) field (inputs|outputs), (2) name (identifier) or index (numeric)
-SELF_REFERENCE_PATTERN = re.compile(
-    r"\{\{\s*self\.(inputs|outputs)\.([a-zA-Z_][a-zA-Z0-9_]*|[0-9]+)\s*}}"
 )
 
 
@@ -123,145 +108,3 @@ def dependency_output_path(
 
     path = dep_task._output_map[output_name]
     return render_output(path, dep_task) if render_output else path
-
-
-def substitute_dependency_outputs(
-    text: str,
-    current_task_name: str,
-    current_task_deps: list[str],
-    resolved_tasks: dict[str, Any],
-    render_output: Callable[[str, Any], str] | None = None,
-) -> str:
-    """
-    Substitute {{ dep.<task>.outputs.<name> }} placeholders in an argument default.
-
-    The other arguments are those of dependency_output_path, which finds each
-    path and raises ValueError for one that cannot be found.
-
-    Args:
-    text: Text containing {{ dep.*.outputs.* }} placeholders
-
-    Returns:
-    Text with all {{ dep.*.outputs.* }} placeholders replaced with output paths
-    """
-    return DEP_OUTPUT_PATTERN.sub(
-        lambda match: dependency_output_path(
-            match[1],
-            match[2],
-            current_task_name,
-            current_task_deps,
-            resolved_tasks,
-            render_output,
-        ),
-        text,
-    )
-
-
-def substitute_self_references(
-    text: str,
-    task_name: str,
-    input_map: dict[str, str],
-    output_map: dict[str, str],
-    indexed_inputs: list[str],
-    indexed_outputs: list[str],
-) -> str:
-    """
-    Substitute {{ self.inputs.name }} and {{ self.outputs.name }} placeholders.
-
-    This function resolves references to the task's own inputs and outputs.
-    Supports both named access ({{ self.inputs.name }}) and positional access
-    ({{ self.inputs.0 }}, {{ self.inputs.1 }}, etc.).
-
-    Named entries use the input_map/output_map dictionaries.
-    Positional entries use indexed_inputs/indexed_outputs lists (0-based indexing,
-    following YAML declaration order).
-
-    The substitution is literal string replacement - no glob expansion or path resolution.
-
-    Args:
-    text: Text containing {{ self.* }} placeholders
-    task_name: Name of current task (for error messages)
-    input_map: Dictionary mapping input names to path strings
-    output_map: Dictionary mapping output names to path strings
-    indexed_inputs: List of all inputs in YAML order
-    indexed_outputs: List of all outputs in YAML order
-
-    Returns:
-    Text with all {{ self.* }} placeholders replaced with literal path strings
-
-    Raises:
-    ValueError: If referenced name doesn't exist or index is out of bounds
-
-    Example:
-    >>> input_map = {"src": "*.txt"}
-    >>> output_map = {"dest": "out/result.txt"}
-    >>> indexed_inputs = ["*.txt"]
-    >>> indexed_outputs = ["out/result.txt"]
-    >>> substitute_self_references(
-    ...     "cp {{ self.inputs.src }} {{ self.outputs.0 }}",
-    ...     "copy",
-    ...     input_map,
-    ...     output_map,
-    ...     indexed_inputs,
-    ...     indexed_outputs
-    ... )
-    'cp *.txt out/result.txt'
-    """
-
-    def replacer(match: re.Match) -> str:
-        field = match.group(1)  # "inputs" or "outputs"
-        identifier = match.group(2)  # name or numeric index
-
-        # Check if identifier is a numeric index
-        if identifier.isdigit():
-            # Positional access
-            index = int(identifier)
-            indexed_list = indexed_inputs if field == "inputs" else indexed_outputs
-            field_display = "input" if field == "inputs" else "output"
-
-            # Check if list is empty
-            if len(indexed_list) == 0:
-                raise ValueError(
-                    f"Task '{task_name}' references {field_display} index '{index}' "
-                    f"but has no {field} defined"
-                )
-
-            # Check bounds
-            if index >= len(indexed_list):
-                max_index = len(indexed_list) - 1
-                raise ValueError(
-                    f"Task '{task_name}' references {field_display} index '{index}' "
-                    f"but only has {len(indexed_list)} {field} (indices 0-{max_index})"
-                )
-
-            return indexed_list[index]
-        else:
-            # Named access (existing logic)
-            name = identifier
-
-            # Select appropriate map
-            if field == "inputs":
-                name_map = input_map
-                field_display = "input"
-            else:  # field == "outputs"
-                name_map = output_map
-                field_display = "output"
-
-            # Check if name exists in map
-            if name not in name_map:
-                available = list(name_map.keys())
-                if available:
-                    available_msg = ", ".join(available)
-                else:
-                    available_msg = f"(none - all {field} are anonymous)"
-
-                raise ValueError(
-                    f"Task '{task_name}' references {field_display} '{name}' "
-                    f"but has no {field_display} named '{name}'.\n"
-                    f"Available named {field}: {available_msg}\n"
-                    f"Hint: Define named {field} like: {field}: [{{ {name}: 'path/to/file' }}]"
-                )
-
-            return name_map[name]
-
-    return SELF_REFERENCE_PATTERN.sub(replacer, text)

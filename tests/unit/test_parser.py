@@ -5643,19 +5643,43 @@ class TestRenderStaticFields(unittest.TestCase):
             {"name": {"choices": ["release", "debug"]}},
         )
 
+    def test_a_choice_that_needs_a_running_task_is_reported(self):
+        templates = {"indirect": "{{ self.inputs.src }}"}
+        for template, named in (
+            ("{{ arg.other }}", "arg.other"),
+            ("{{ self.inputs.src }}", "self.inputs.src"),
+            ("{{ dep.build.outputs.app }}", "dep.build.outputs.app"),
+            ("{{ var.indirect }}", "self.inputs.src"),
+        ):
+            with self.subTest(template=template):
+                with self.assertRaisesRegex(
+                    ValueError, f"Task 'build', argument 'mode': {named} cannot be used"
+                ):
+                    render_arg_spec(
+                        {"mode": {"choices": ["other", template]}},
+                        {},
+                        {},
+                        "Task 'build'",
+                        templates,
+                    )
+
     def test_leaves_values_that_are_not_strings(self):
         spec = {"replicas": {"type": "int", "min": 1, "max": 100}}
 
         self.assertEqual(render_arg_spec(spec, {}), spec)
 
-    def test_defers_a_self_reference_to_its_own_pass(self):
-        """
-        resolve_self_references still owns self.* in an argument default:
-        it needs the task's inputs, which this phase does not have.
-        """
-        spec = {"name": {"default": "{{ self.inputs.src }}"}}
-
-        self.assertEqual(render_arg_spec(spec, {}), spec)
+    def test_a_default_that_needs_a_running_task_is_reported_when_it_is_used(self):
+        for named in ("arg.other", "self.inputs.src", "dep.build.outputs.app"):
+            with self.subTest(named=named):
+                default = "{{ %s }}" % named
+                spec = parse_arg_spec(
+                    render_arg_spec({"mode": {"default": default}}, {}, {}, "Task 'build'")
+                )
+                self.assertEqual(spec.default, default)
+                with self.assertRaisesRegex(
+                    ValueError, f"argument 'mode': Task 'build': {named} cannot be used"
+                ):
+                    spec.usable_default()
 
     def test_renders_a_host_builtin(self):
         """

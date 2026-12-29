@@ -546,8 +546,8 @@ class TestLSPCompletionIntegration(unittest.TestCase):
         input_names = {item.label for item in result.items}
         self.assertEqual(input_names, {"header", "source"})
 
-    def test_self_inputs_completion_in_arg_default(self):
-        """Test self.inputs.* completion works in args default field."""
+    def test_no_self_inputs_completion_in_arg_default(self):
+        """An argument's default cannot use self.inputs.*, so it is not offered."""
         server = create_server()
         init_handler = server.handlers["initialize"]
         init_handler(InitializeParams(process_id=12345, root_uri="file:///test", capabilities={}))
@@ -580,9 +580,7 @@ class TestLSPCompletionIntegration(unittest.TestCase):
         )
         result = completion_handler(completion_params)
 
-        # Verify we get named inputs in default field
-        self.assertEqual(len(result.items), 1)
-        self.assertEqual(result.items[0].label, "config")
+        self.assertEqual(result.items, [])
 
     def test_full_workflow_self_outputs_completion(self):
         """Test complete workflow for self.outputs.* named output completion."""

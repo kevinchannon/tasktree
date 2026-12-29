@@ -69,7 +69,7 @@ tasks:
 
 **Important**:
 - `arg.*` completions are scoped to the task containing the cursor. Arguments from other tasks are not suggested.
-- `arg.*` completions are available in: `cmd`, `working_dir`, `outputs`, `deps`, and `args[].default` fields
+- `arg.*` completions are available in: `cmd`, `working_dir`, `outputs` and `deps` fields
 
 **Example in different fields**:
 ```yaml
@@ -185,7 +185,7 @@ tasks:
 
 - **Prefix filtering**: Completions filter by partial match (e.g., `{{ tt.time` → only `timestamp`, `timestamp_unix`)
 - **Task scoping**: `arg.*`, `self.inputs.*`, and `self.outputs.*` completions are scoped to the task containing the cursor
-- **Field-aware**: `arg.*`, `self.inputs.*`, and `self.outputs.*` completions are only available in fields that support substitution: `cmd`, `working_dir`, `outputs`, `deps`, and `args[].default`
+- **Field-aware**: `arg.*`, `self.inputs.*`, and `self.outputs.*` completions are only available in fields that support substitution: `cmd`, `working_dir`, `outputs` and `deps`
 - **No scoping for env/var/tt**: `env.*`, `var.*`, and `tt.*` completions are available anywhere in the file
 - **Template boundaries**: No completions after closing `}}` braces; task name completions are suppressed inside open `{{ }}` templates
 - **Self-exclusion in deps**: The current task is never offered as its own dependency
@@ -397,7 +397,7 @@ The following features are planned but not yet implemented:
 ### No completions appearing
 
 1. Ensure you're typing inside a tasktree file (`.tt`, `.tasks`, `tasktree.yaml`)
-2. For `arg.*` completions, ensure cursor is inside a supported field (`cmd`, `working_dir`, `outputs`, `deps`, or `args[].default`)
+2. For `arg.*` completions, ensure cursor is inside a supported field (`cmd`, `working_dir`, `outputs` or `deps`)
 3. Check that you're using the correct template syntax: `{{ prefix. }}`
 4. Try closing and reopening the file to trigger re-parsing
 

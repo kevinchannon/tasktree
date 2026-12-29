@@ -76,7 +76,7 @@ def is_in_substitutable_field(tree: Tree, position: Position) -> bool:
 
     Substitution prefixes (``{{ arg.* }}``, ``{{ self.inputs.* }}``,
     ``{{ self.outputs.* }}``) are valid in: ``cmd``, ``working_dir``,
-    ``outputs``, ``deps``, and ``default`` (for args[].default).
+    ``outputs`` and ``deps``.
 
     Args:
         tree:     Tree-sitter parse tree for the document.

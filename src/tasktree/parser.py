@@ -699,7 +699,6 @@ class Recipe:
         # printed by --list with nothing running, and an argument's value is
         # settled before the task starts.
 
-        templates = _templates_that_need_no_task(self.variable_templates)
         for task_name, task in self.tasks.items():
             if task_name not in reachable_tasks:
                 continue
@@ -710,11 +709,18 @@ class Recipe:
             where = f"Task '{task_name}'"
 
             task.desc = _render_if_possible(
-                task.desc, self.evaluated_variables, static_builtins, templates
+                task.desc,
+                self.evaluated_variables,
+                static_builtins,
+                self.variable_templates,
             )
             task.args = [
                 render_arg_spec(
-                    arg, self.evaluated_variables, static_builtins, where, templates
+                    arg,
+                    self.evaluated_variables,
+                    static_builtins,
+                    where,
+                    self.variable_templates,
                 )
                 for arg in task.args
             ]
@@ -797,7 +803,7 @@ class Recipe:
                 self.tasks[name],
                 self.evaluated_variables,
                 {**host_builtins, "task_name": name},
-                _templates_that_need_no_task(self.variable_templates),
+                self.variable_templates,
             )
 
     def _collect_variable_name_errors(
@@ -1503,19 +1509,6 @@ def _needs_more_than_variables(text: str, templates: dict[str, str]) -> bool:
     """Whether text can only be filled in where the variable it is for is used."""
     refs = expand_variable_refs(collect_template_refs(text), templates)
     return any(names for prefix, names in refs.items() if prefix != "var")
-
-
-def _templates_that_need_no_task(templates: dict[str, str]) -> dict[str, str]:
-    """The variables that can be filled in without knowing how a task is run."""
-
-    def needs_no_task(text: str) -> bool:
-        refs = expand_variable_refs(collect_template_refs(text), templates)
-        used = {prefix for prefix, names in refs.items() if names}
-        return (
-            used <= _STATIC_RENDERABLE_PREFIXES and refs["tt"] <= _STATIC_ALLOWED_TT_NAMES
-        )
-
-    return {name: text for name, text in templates.items() if needs_no_task(text)}
 
 
 def _render_if_possible(
@@ -2514,6 +2507,12 @@ _STATIC_RENDERABLE_PREFIXES = frozenset({"var", "env", "tt"})
 _STATIC_ALLOWED_TT_NAMES = _RUNNER_ALLOWED_TT_NAMES | {"task_name"}
 
 
+def _is_known_before_a_task_runs(prefix: str, name: str) -> bool:
+    if prefix == "tt":
+        return name in _STATIC_ALLOWED_TT_NAMES
+    return prefix in _STATIC_RENDERABLE_PREFIXES
+
+
 def render_static_value(
     value: Any,
     variables: dict[str, str],
@@ -2530,55 +2529,43 @@ def render_static_value(
     invocation at all, and an argument default cannot refer to arguments.
     Patterns are the opposite case, and render at the point of use.
 
-    ``var``, ``env`` and the task-independent ``tt.*`` builtins are
-    available. A value naming a per-task namespace (``arg``, ``dep``,
-    ``self``) is returned untouched rather than failing, since those are
-    resolved by their own passes later on.
-
-    A ``tt.*`` name that cannot be resolved this early is reported rather
-    than passed through, because passing it through means handing the shell
-    a literal ``{{ tt.working_dir }}`` and calling it success.
+    ``var``, ``env`` and the task-independent ``tt.*`` builtins are available.
+    Anything else is reported rather than passed through, because passing it
+    through means handing the shell a literal ``{{ tt.working_dir }}`` and
+    calling it success.
 
     Args:
     value: One value from an argument spec (default, min, max, a choice, ...)
     variables: Evaluated recipe variables
     builtins: Built-in variable values available here, as
               host_builtin_variables returns them plus tt.task_name
-    where: Names the field in errors, e.g. "Task 'build'"
-    templates: The text of the variables that are filled in here
+    where: Names the field in errors, e.g. "Task 'build', argument 'mode'"
+    templates: The text of the variables that are filled in when they are used
 
     Returns:
-    The rendered value, or the value unchanged if it is not a string or
-    names a namespace this phase cannot resolve
+    The rendered value, or the value unchanged if it is not a string
 
     Raises:
-    ValueError: If the value names a tt builtin that is not available here
+    ValueError: If the value, or a variable it uses, needs a running task
     """
     if not isinstance(value, str):
         return value
 
-    refs = collect_template_refs(value)
-    if any(
-        refs[prefix]
+    refs = expand_variable_refs(collect_template_refs(value), templates or {})
+    unavailable = [
+        f"{prefix}.{name}"
         for prefix in TEMPLATE_PREFIXES
-        if prefix not in _STATIC_RENDERABLE_PREFIXES
-    ):
-        return value
-
-    unavailable = sorted(
-        name for name in refs["tt"] if name not in _STATIC_ALLOWED_TT_NAMES
-    )
+        for name in sorted(refs[prefix])
+        if not _is_known_before_a_task_runs(prefix, name)
+    ]
     if unavailable:
-        offenders = ", ".join(f"tt.{name}" for name in unavailable)
         allowed = ", ".join(
             f"tt.{name}" for name in sorted(_STATIC_ALLOWED_TT_NAMES)
         )
         raise ValueError(
-            f"{where}: {offenders} cannot be used in a description or an "
-            f"argument specification. Descriptions are printed without "
-            f"running anything, and argument values are settled before a "
-            f"task starts, so values that depend on the run are not "
-            f"available yet. Allowed: var.*, env.*, {allowed}."
+            f"{where}: {', '.join(unavailable)} cannot be used here, because the "
+            f"values of arguments are settled before the task starts. Use it in "
+            f"the task's 'cmd' instead. Allowed here: var.*, env.*, {allowed}."
         )
 
     from tasktree.rendering import render
@@ -2647,23 +2634,23 @@ def render_arg_spec(
 
     rendered: dict[str, Any] = {}
     for arg_name, details in arg_spec.items():
+        where_in_task = f"{where}, argument '{arg_name}'"
         if isinstance(details, dict):
             rendered[arg_name] = {
-                key: (
-                    [
-                        render_static_value(item, variables, builtins, where, templates)
-                        for item in value
-                    ]
-                    if isinstance(value, list)
-                    else (
-                        _render_default if key == "default" else render_static_value
-                    )(value, variables, builtins, where, templates)
+                # Whoever takes a default that failed names the argument
+                key: _render_default(value, variables, builtins, where, templates)
+                if key == "default"
+                else map_strings(
+                    value,
+                    lambda text: render_static_value(
+                        text, variables, builtins, where_in_task, templates
+                    ),
                 )
                 for key, value in details.items()
             }
         else:
             rendered[arg_name] = render_static_value(
-                details, variables, builtins, where, templates
+                details, variables, builtins, where_in_task, templates
             )
     return rendered
 
@@ -3474,7 +3461,6 @@ def parse_task_args(
     logger: Logger,
     arg_specs: list[str],
     arg_values: list[str],
-    resolve_specs: Callable[[list[ArgSpec], dict[str, Any]], list[ArgSpec]] | None = None,
 ) -> dict[str, Any]:
     """
     Parse and validate task arguments from command line values.
@@ -3483,12 +3469,6 @@ def parse_task_args(
     logger: Logger interface for output
     arg_specs: Task argument specifications with types and defaults
     arg_values: Raw argument values from command line (positional or named)
-    resolve_specs: Given the parsed specs and the values supplied on the
-    command line, returns the specs with any remaining templates in them
-    resolved. It runs between the two halves of the work because a default
-    may name one of the task's own inputs, and a pattern may name an
-    argument: the values that were *given* have to be known first, and the
-    defaults settled after.
 
     Returns:
     Dictionary mapping argument names to typed, validated values
@@ -3505,8 +3485,5 @@ def parse_task_args(
 
     parsed_specs = [parse_arg_spec(spec) for spec in arg_specs]
     args_dict = _match_given_args(logger, parsed_specs, arg_values)
-
-    if resolve_specs is not None:
-        parsed_specs = resolve_specs(parsed_specs, args_dict)
 
     return _fill_missing_args(logger, parsed_specs, args_dict)

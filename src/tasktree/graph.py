@@ -21,7 +21,7 @@ from tasktree.parser import (
 )
 from tasktree.raw_merge import dep_task_names
 from tasktree.rendering import map_strings, render
-from tasktree.substitution import substitute_arguments
+from tasktree.substitution import dependency_output_path, substitute_arguments
 from tasktree.task_config import build_dependency_arg_config
 
 
@@ -390,9 +390,6 @@ def resolve_dependency_output_references(
     taken in dependency order, since one's outputs can name another's. This is
     also where a reference that cannot work is reported, before anything runs.
 
-    An argument's default is the exception. It is needed as a value before its
-    task is rendered, so the paths are put into its text here.
-
     Args:
     recipe: Recipe containing task definitions
     ordered_tasks: List of (task_name, args) tuples in topological order
@@ -404,11 +401,6 @@ def resolve_dependency_output_references(
     ValueError: If a reference cannot be resolved (missing task, missing
     output, task not in dependencies, a path that cannot be filled in, etc.)
     """
-    from tasktree.substitution import (
-        dependency_output_path,
-        substitute_dependency_outputs,
-    )
-
     resolved_tasks: dict[str, Task] = {}
     resolved_args: dict[str, dict[str, Any]] = {}
 
@@ -445,16 +437,6 @@ def resolve_dependency_output_references(
             )
         task.dependency_outputs = outputs
 
-        for details in _argument_details(task):
-            if isinstance(details.get("default"), str):
-                details["default"] = substitute_dependency_outputs(
-                    details["default"],
-                    task_name,
-                    dep_task_names,
-                    resolved_tasks,
-                    render_output,
-                )
-
         resolved_tasks[task_name] = task
         resolved_args[task_name] = task_args or {}
 
@@ -467,79 +449,6 @@ def _dependency_outputs_used(recipe: Recipe, node: Any) -> list[tuple[str, str]]
     references = sorted(recipe.references(node)["dep"])
     matches = (_DEPENDENCY_OUTPUT.match(reference) for reference in references)
     return [(match[1], match[2]) for match in matches if match]
-
-
-def _argument_details(task: Task) -> list[dict[str, Any]]:
-    """The definitions of a task's arguments, of those that are more than a name."""
-    return [
-        details
-        for arg_spec in task.args or ()
-        if isinstance(arg_spec, dict)
-        for details in arg_spec.values()
-        if isinstance(details, dict)
-    ]
-
-
-def resolve_self_references(
-    recipe: Recipe,
-    ordered_tasks: list[tuple[str, dict[str, Any]]],
-) -> None:
-    """
-    Resolve {{ self.inputs.name }} and {{ self.inputs.0 }} style references.
-
-    This function walks through tasks and resolves self-references to task's own
-    inputs/outputs. Supports both named access ({{ self.inputs.name }}) and
-    positional access ({{ self.inputs.0 }}, {{ self.inputs.1 }}, etc.).
-
-    Only argument defaults are resolved here. They are converted to their
-    declared types while the CLI is still assembling arguments, before any
-    task render, so they cannot wait for the renderer the way cmd and
-    working_dir now do (slice 10c moves them).
-
-    Must be called AFTER resolve_dependency_output_references() so that
-    dependency outputs are already resolved in output paths.
-
-    Args:
-    recipe: Recipe containing task definitions
-    ordered_tasks: List of (task_name, args) tuples in topological order
-
-    Raises:
-    ValueError: If self-reference cannot be resolved (missing name, out of bounds index, etc.)
-
-    Example:
-    If task.cmd contains "{{ self.inputs.src }}" and task has input {src: "*.txt"},
-    it will be resolved to "*.txt" (literal string, no glob expansion).
-    If task.cmd contains "{{ self.inputs.0 }}" and task has inputs ["*.txt", "*.md"],
-    it will be resolved to "*.txt" (first input in YAML order).
-    """
-    from tasktree.substitution import substitute_self_references
-
-    for task_name, task_args in ordered_tasks:
-        task = recipe.tasks.get(task_name)
-        if task is None:
-            continue
-
-        # cmd and working_dir are not resolved here: the executor renders
-        # them with the self namespace in scope, against paths that are
-        # already rendered. Substituting them textually first would inject
-        # an unrendered path into text that is about to be rendered, so a
-        # value containing a template would be executed as one.
-
-        # Resolve self-references in argument defaults
-        if task.args:
-            for arg_spec in task.args:
-                if isinstance(arg_spec, dict):
-                    for arg_name, arg_details in arg_spec.items():
-                        if isinstance(arg_details, dict) and "default" in arg_details:
-                            if isinstance(arg_details["default"], str):
-                                arg_details["default"] = substitute_self_references(
-                                    arg_details["default"],
-                                    task_name,
-                                    task._input_map,
-                                    task._output_map,
-                                    task._indexed_inputs,
-                                    task._indexed_outputs,
-                                )
 
 
 def get_implicit_inputs(

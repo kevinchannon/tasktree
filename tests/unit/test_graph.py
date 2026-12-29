@@ -11,7 +11,6 @@ from tasktree.graph import (
     resolve_dependency_invocation,
     resolve_dependency_output_references,
     resolve_execution_order,
-    resolve_self_references,
 )
 from tasktree.parser import DockerRunner, Recipe, Runner, Task
 
@@ -439,145 +438,6 @@ class TestBuildDependencyTree(unittest.TestCase):
         self.assertEqual(dep_names, {"b", "c"})
 
 
-class TestResolveSelfReferences(unittest.TestCase):
-    """
-    Test resolve_self_references function.
-    """
-
-    def test_leaves_the_command_for_the_renderer(self):
-        """
-        cmd is rendered by the executor with the self namespace in scope,
-        against paths that are already rendered. Substituting it here would
-        inject an unrendered path into text about to be rendered, so a
-        value containing a template would be executed as one.
-        """
-        task = Task(
-            name="copy",
-            cmd="cp {{ self.inputs.src }} {{ self.outputs.dest }}",
-            inputs=[{"src": "input.txt"}],
-            outputs=[{"dest": "output.txt"}],
-        )
-        tasks = {"copy": task}
-        recipe = Recipe(
-            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
-        )
-
-        resolve_self_references(recipe, [("copy", None)])
-
-        self.assertEqual(
-            task.cmd, "cp {{ self.inputs.src }} {{ self.outputs.dest }}"
-        )
-
-    def test_leaves_the_working_dir_for_the_renderer(self):
-        task = Task(
-            name="build",
-            cmd="make",
-            inputs=[{"project": "myproject"}],
-            working_dir="{{ self.inputs.project }}/build",
-        )
-        tasks = {"build": task}
-        recipe = Recipe(
-            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
-        )
-
-        resolve_self_references(recipe, [("build", None)])
-
-        self.assertEqual(task.working_dir, "{{ self.inputs.project }}/build")
-
-    def test_does_not_validate_a_command_it_no_longer_resolves(self):
-        """
-        A bad self-reference in cmd is reported when the task renders, not
-        when the order is resolved, so this pass must not raise on it.
-        """
-        task = Task(
-            name="build",
-            cmd="cp {{ self.inputs.missing }}",
-            inputs=[{"src": "file.txt"}],
-        )
-        tasks = {"build": task}
-        recipe = Recipe(
-            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
-        )
-
-        resolve_self_references(recipe, [("build", None)])
-
-        self.assertEqual(task.cmd, "cp {{ self.inputs.missing }}")
-
-    def test_resolve_self_references_in_arg_defaults(self):
-        """
-        Test that self-references in argument defaults are resolved.
-        """
-        task = Task(
-            name="deploy",
-            cmd="deploy",
-            outputs=[{"artifact": "dist/app.js"}],
-            args=[
-                {"target": {"type": "str", "default": "{{ self.outputs.artifact }}"}}
-            ],
-        )
-        tasks = {"deploy": task}
-        recipe = Recipe(
-            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
-        )
-        ordered_tasks = [("deploy", None)]
-
-        resolve_self_references(recipe, ordered_tasks)
-
-        # Check that the default was resolved
-        self.assertEqual(task.args[0]["target"]["default"], "dist/app.js")
-
-    def test_resolves_every_task_in_the_order(self):
-        """
-        Argument defaults are what this pass still resolves, so they are
-        what shows that it visits each task rather than only the first.
-        """
-        task1 = Task(
-            name="task1",
-            cmd="process",
-            inputs=[{"in1": "file1.txt"}],
-            args=[{"target": {"default": "{{ self.inputs.in1 }}"}}],
-        )
-        task2 = Task(
-            name="task2",
-            cmd="process",
-            inputs=[{"in2": "file2.txt"}],
-            args=[{"target": {"default": "{{ self.inputs.in2 }}"}}],
-        )
-        tasks = {"task1": task1, "task2": task2}
-        recipe = Recipe(
-            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
-        )
-
-        resolve_self_references(recipe, [("task1", None), ("task2", None)])
-
-        self.assertEqual(task1.args[0]["target"]["default"], "file1.txt")
-        self.assertEqual(task2.args[0]["target"]["default"], "file2.txt")
-
-    def test_an_error_in_an_argument_default_still_propagates(self):
-        """
-        Argument defaults are converted to their declared types before any
-        render, so this pass still owns them -- and still owns reporting a
-        bad reference in one.
-        """
-        task = Task(
-            name="build",
-            cmd="build",
-            inputs=[{"src": "file.txt"}],
-            args=[{"target": {"default": "{{ self.inputs.missing }}"}}],
-        )
-        tasks = {"build": task}
-        recipe = Recipe(
-            tasks=tasks, project_root=Path.cwd(), recipe_path=Path("tasktree.yaml")
-        )
-
-        with self.assertRaises(ValueError) as cm:
-            resolve_self_references(recipe, [("build", None)])
-
-        error_msg = str(cm.exception)
-        self.assertIn("missing", error_msg)
-        self.assertIn("src", error_msg)  # Available input should be mentioned
-
-
 class TestDependencyOutputsAreRendered(unittest.TestCase):
     """
     A dependency's output path is data to the task that names it, so it is
@@ -692,22 +552,6 @@ class TestDependencyOutputsAreRendered(unittest.TestCase):
 
         self.assertEqual(
             tasks["package"].dependency_outputs, {"build": {"bundle": "out/rendered/app"}}
-        )
-
-    def test_an_argument_default_is_rendered(self):
-        """The other site that was passing the path along unrendered."""
-        recipe, tasks = self._consumer_recipe(
-            {"args": [{"target": {"default": "{{ dep.build.outputs.bundle }}"}}]}
-        )
-
-        resolve_dependency_output_references(
-            recipe,
-            [("build", None), ("package", None)],
-            render_pattern=lambda pattern, task, args: "out/rendered/app",
-        )
-
-        self.assertEqual(
-            tasks["package"].args[0]["target"]["default"], "out/rendered/app"
         )
 
     def test_a_path_that_cannot_be_rendered_is_reported(self):
