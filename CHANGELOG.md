@@ -113,10 +113,11 @@ says what changes for someone using `tt`.
 
 ### Arguments of dependencies
 
-- **Values passed to a dependency are checked against its `choices`, `min` and
-  `max` (breaking).** `deps: [{build: [nope]}]` ran `build` with a value that
-  `tt build nope` refuses, and a number written without quotes could be outside
-  the range. Such a recipe now stops with an error before any task runs.
+- **Values passed to a dependency are checked against the type, `choices`, `min`
+  and `max` of its arguments (breaking).** `deps: [{build: [nope]}]` ran `build`
+  with a value that `tt build nope` refuses, and a value written without quotes
+  could be outside the range or of the wrong type, such as `1.5` for an `int`.
+  Such a recipe now stops with an error before any task runs.
 - **Only text, numbers and true/false can be passed to a dependency (breaking).**
   For a list, a map or `null`, the command was given Python's text for it, such
   as `None`. A date without quotes caused a crash; the error now says to put it

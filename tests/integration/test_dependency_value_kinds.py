@@ -74,5 +74,14 @@ class TestKindsOfValue(DependencyValueTestCase):
                 self.assertEqual(written, value.strip('"'))
 
 
+class TestTypeOfValue(DependencyValueTestCase):
+    def test_a_value_of_the_wrong_type_is_refused_with_and_without_quotes(self):
+        for value in ("1.5", '"1.5"'):
+            with self.subTest(value=value):
+                self.assert_refused(
+                    "int", f"[{value}]", "argument 'v' of dependency 'build': '1.5'"
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

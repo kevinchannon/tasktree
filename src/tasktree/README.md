@@ -1149,7 +1149,7 @@ tasks:
 - **Named form** (`- task_name: {arg1: val1}`): Arguments mapped by name. Can omit any arg with a default.
 - **Multiple invocations**: Same task with different arguments creates separate graph nodes, each executing independently.
 - **Kinds of value**: Values are text, numbers or true/false. Dates need quotes, as in `- report: ["2026-01-01"]`.
-- **Checked values**: Values must be among the argument's `choices` and within its `min` and `max`, as on the command line. A wrong one is an error before any task runs.
+- **Checked values**: Values must suit the argument's type, be among its `choices` and be within its `min` and `max`, as on the command line. This is so with or without quotes: neither `1.5` nor `"1.5"` can be passed to an `int`. A wrong one is an error before any task runs.
 - **Normalization**: All forms normalized to named arguments with defaults filled before execution.
 - **Cache separation**: `process(debug)` and `process(release)` cache independently.
 
