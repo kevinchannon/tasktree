@@ -40,7 +40,17 @@ tasks:
     args:
       - suite: { choices: [ "unit", "integration", "e2e"] }
       - sync: { type: bool, default: False }
-    inputs: [ "src/**/*.py", "tests/{{ arg.suite }}/*.py" ]
+    inputs:
+      - src/**/*.py
+      - src/tasktree/README.md
+      - schema/*.json
+      - '{pyproject.toml,uv.lock,.python-version}'
+      - tests/{{ arg.suite }}/**/*.{py,yaml,nix,lock}
+      - tests/{*,helpers/*}.py
+      - tests/fixtures/**
+      # Not example/**, which would include what running the example writes
+      - example/{Dockerfile,tasktree.yaml,project-name.txt,source.txt}
+      - example/tasks/*.yaml
     cmd: |
       if [[ "{{ arg.sync | lower }}" != "false" ]]; then
         uv sync --extra dev
