@@ -9,6 +9,13 @@ from tempfile import TemporaryDirectory
 from . import run_tasktree_cli
 from helpers.docker import is_docker_available
 
+DOCKERFILE_FOR_NESTED_CALLS = """
+FROM python:3.11-slim
+WORKDIR /workspace
+RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
+ENV PYTHONPATH=/app/src
+"""
+
 
 class TestNestedInvocationsE2E(unittest.TestCase):
     """End-to-end tests for nested tt invocations via real subprocess execution."""
@@ -217,12 +224,7 @@ class TestDockerNestedInvocationsE2E(unittest.TestCase):
             schema_dir = test_file_dir / "schema"
 
             # Create Dockerfile
-            (project_root / "Dockerfile").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
             # Create recipe
             (project_root / "tasktree.yaml").write_text(f"""
@@ -274,6 +276,52 @@ tasks:
                 state_data = json.load(f)
             self.assertEqual(len(state_data), 2)
 
+    def test_force_reaches_nested_calls_in_a_container(self):
+        """
+        Test that a nested call in a container skips a fresh task, unless the
+        calling task is forced.
+        """
+        repo = Path(__file__).parent.parent.parent
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "source.txt").touch()
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
+            (project_root / "tasktree.yaml").write_text(f"""
+runners:
+  build:
+    type: containerised
+    engine: docker
+    dockerfile: Dockerfile
+    interpreter: bash
+    volumes:
+      - ".:/workspace"
+      - "{repo / "src"}:/app/src:ro"
+      - "{repo / "schema"}:/app/schema:ro"
+
+tasks:
+  child:
+    runner: build
+    inputs: [source.txt]
+    outputs: [child.txt]
+    cmd: |
+      echo child >> ran.log
+      touch child.txt
+
+  parent:
+    runner: build
+    cmd: python3 -m tasktree.cli child
+""")
+
+            def times_child_has_run_after(*args: str) -> int:
+                result = run_tasktree_cli(list(args), cwd=project_root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return len((project_root / "ran.log").read_text().splitlines())
+
+            self.assertEqual(times_child_has_run_after("parent"), 1)
+            self.assertEqual(times_child_has_run_after("parent"), 1)
+            self.assertEqual(times_child_has_run_after("--force", "parent"), 2)
+            self.assertEqual(times_child_has_run_after("--only", "parent"), 3)
+
     def test_real_docker_different_runner_error(self):
         """
         Test that attempting to switch to different Docker runner produces clear error.
@@ -287,19 +335,9 @@ tasks:
             schema_dir = test_file_dir / "schema"
 
             # Create two Dockerfiles
-            (project_root / "Dockerfile.build").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile.build").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
-            (project_root / "Dockerfile.test").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile.test").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
             # Create recipe
             (project_root / "tasktree.yaml").write_text(f"""
@@ -361,12 +399,7 @@ tasks:
             schema_dir = test_file_dir / "schema"
 
             # Create Dockerfile
-            (project_root / "Dockerfile").write_text("""
-FROM python:3.11-slim
-WORKDIR /workspace
-RUN pip install pyyaml jinja2 typer click rich colorama pathspec platformdirs jsonschema
-ENV PYTHONPATH=/app/src
-""")
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
 
             # Create recipe
             (project_root / "tasktree.yaml").write_text(f"""
