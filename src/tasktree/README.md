@@ -1832,6 +1832,24 @@ tasks:
 
 Running `tt parent` twice will skip `child` on the second run if `data.json` is fresh.
 
+### Forcing Nested Calls
+
+When a task is forced, the `tt` calls in its command are forced too. `tt --force parent` runs `parent`, its dependencies, everything that its command calls with `tt`, and their dependencies, whether or not they are up to date.
+
+`tt --only parent` forces the calls in the command as well, because `--only` implies `--force`. It skips the dependencies of `parent` itself, but not those of the tasks that the command calls. To skip those too, write `tt --only child` in the command.
+
+A task that is called more than once runs each time in a forced run.
+
+To leave one call out, clear `TT_FORCE` for it. In a POSIX shell:
+
+```yaml
+tasks:
+  parent:
+    cmd: |
+      TT_FORCE= tt child   # Skipped if it is up to date, even with --force
+      python process.py data.json
+```
+
 ### Use Cases
 
 **Interleaved execution:**
@@ -2027,6 +2045,7 @@ tasks:
 Task Tree sets these environment variables internally for nested invocation support:
 
 - **`TT_CALL_CHAIN`**: Comma-separated list of task names in the current call stack (e.g., `"parent,child,grandchild"`). Used for recursion detection. Empty for top-level invocations.
+- **`TT_FORCE`**: Set to `1` for the command of a task that is forced, with `--force` or `--only`. A `tt` started with `TT_FORCE=1` behaves as if it was given `--force`. Any other value does nothing.
 - **`TT_CONTAINERIZED_RUNNER`**: Name of the current Docker runner (only set when running inside a container). Used to prevent Docker-in-Docker across different runners within the same project. Value is empty string for non-containerized execution.
 - **`TT_PROJECT_ROOT`**: Container path to the project root directory (only set when running inside a container). Used to detect cross-project invocations. Contains the *container path* (not host path) resolved from volume mount specifications.
 
@@ -2590,7 +2609,7 @@ tt --tasks ci.yaml deploy
 ### Execution Control
 
 ```bash
-# Force re-run (ignore freshness checks)
+# Force re-run (ignore freshness checks), including tasks that a command calls with tt
 tt --force build
 tt -f build
 

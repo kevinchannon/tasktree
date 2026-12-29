@@ -145,6 +145,10 @@ class Executor:
     # Environment variable for tracking task call chain (recursion detection)
     TT_CALL_CHAIN_ENV_VAR = "TT_CALL_CHAIN"
 
+    # Environment variable telling the tt calls in a forced task's command that
+    # they are forced too
+    TT_FORCE_ENV_VAR = "TT_FORCE"
+
     # Protected environment variables that cannot be overridden by exported args
     PROTECTED_ENV_VARS = {
         "PATH",
@@ -312,6 +316,7 @@ class Executor:
         exported_env_vars: dict[str, str] | None = None,
         call_chain: str | None = None,
         extra_env: dict[str, str] | None = None,
+        force: bool = False,
     ) -> dict[str, str]:
         """
         Prepare environment with exported arguments and call chain.
@@ -321,6 +326,7 @@ class Executor:
         call_chain: TT_CALL_CHAIN value for recursion detection
         extra_env: Runner-provided environment layered over the host
             environment; exported args and the call chain still win
+        force: Whether the task is forced, and so the tt calls in its command
 
         Returns:
         Environment dict with exported args and call chain merged
@@ -344,6 +350,9 @@ class Executor:
         # Add call chain for recursion detection
         if call_chain is not None:
             env[self.TT_CALL_CHAIN_ENV_VAR] = call_chain
+
+        if force:
+            env[self.TT_FORCE_ENV_VAR] = "1"
 
         return env
 
@@ -765,6 +774,10 @@ class Executor:
 
         return user_inputted_value
 
+    @classmethod
+    def _is_forced_by_calling_task(cls) -> bool:
+        return os.environ.get(cls.TT_FORCE_ENV_VAR) == "1"
+
     def execute_task(
         self,
         task_name: str,
@@ -792,9 +805,7 @@ class Executor:
         if args_dict is None:
             args_dict = {}
 
-        # When only=True, force execution (ignore freshness)
-        if only:
-            force = True
+        force = force or only or self._is_forced_by_calling_task()
 
         # The target can name its dependencies' outputs even if they don't run
         full_order = resolve_execution_order(self.recipe, task_name, args_dict)
@@ -865,7 +876,9 @@ class Executor:
                         f"Warning: Re-running task '{name}' because declared outputs are missing",
                     )
 
-                self._run_task(task, args_dict_for_execution, process_runner)
+                self._run_task(
+                    task, args_dict_for_execution, process_runner, force=force
+                )
 
         return statuses
 
@@ -1008,7 +1021,11 @@ class Executor:
         return True
 
     def _run_task(
-        self, task: Task, args_dict: dict[str, Any], process_runner: ProcessRunner
+        self,
+        task: Task,
+        args_dict: dict[str, Any],
+        process_runner: ProcessRunner,
+        force: bool = False,
     ) -> None:
         """
         Execute a single task.
@@ -1017,6 +1034,7 @@ class Executor:
         task: Task to execute
         args_dict: Arguments to substitute in command
         process_runner: ProcessRunner instance for subprocess execution
+        force: Whether the task is forced, and so the tt calls in its command
 
         Raises:
         ExecutionError: If task execution fails
@@ -1154,6 +1172,7 @@ class Executor:
                 exported_env_vars,
                 updated_chain,
                 extra_env=extra_env,
+                force=force,
             )
 
         # Reload state from disk to capture any updates from nested tt calls
@@ -1236,6 +1255,7 @@ class Executor:
         exported_env_vars: dict[str, str] | None = None,
         call_chain: str | None = None,
         extra_env: dict[str, str] | None = None,
+        force: bool = False,
     ) -> None:
         """
         Execute a command via temporary script file (unified execution path).
@@ -1258,12 +1278,15 @@ class Executor:
         call_chain: TT_CALL_CHAIN value for recursion detection
         extra_env: Runner-provided environment (e.g. a realised Nix devShell)
             layered between the host environment and the exported args
+        force: Whether the task is forced, and so the tt calls in its command
 
         Raises:
         ExecutionError: If command execution fails
         """
         # Prepare environment with exported args and call chain
-        env = self._prepare_env_with_exports(exported_env_vars, call_chain, extra_env)
+        env = self._prepare_env_with_exports(
+            exported_env_vars, call_chain, extra_env, force
+        )
 
         # Create temporary script using context manager. The interpreter is passed
         # explicitly in the subprocess call, so no shebang is needed. The script

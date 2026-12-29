@@ -41,6 +41,8 @@ recipe, or make it do something else. The sections below have the details.
 - `tt --list` shows one row for each import. Use `tt --list <label>` to see the
   tasks inside it.
 - On Windows, wildcards are case-sensitive.
+- `--force` and `--only` also force the `tt` calls in a task's command, so these
+  runs can take longer.
 
 **Many tasks run once more** the first time, because Task Tree now tracks more of
 what they depend on.
@@ -239,6 +241,15 @@ what they depend on.
   are errors when given with a label.
 - **A name that is neither a task nor a label** prints an error followed by the
   top-level list.
+
+### Forced runs
+
+- **`--force` and `--only` now reach the `tt` calls in a task's command.** They
+  skipped tasks that were up to date, so a forced run could leave out most of
+  the work. `--only` still skips the dependencies of the task you name, but not
+  those of the tasks that its command calls. The
+  [user guide](src/tasktree/README.md#forcing-nested-calls) says how to leave a
+  call out.
 
 ### Schema validation
 
