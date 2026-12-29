@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 from rich.markup import escape
@@ -50,8 +50,9 @@ def list_tasks(
     # Command column: fixed width to accommodate the longest task name
     table.add_column("Command", style="bold cyan", no_wrap=True, width=max_name_len)
 
-    # Arguments column: allow wrapping with sensible max width
-    table.add_column("Arguments", style="white", max_width=60)
+    # Arguments column: allow wrapping with sensible max width. A long list of
+    # choices has no spaces to wrap at, and would be cut short if not folded
+    table.add_column("Arguments", style="white", max_width=60, overflow="fold")
 
     # Description column: allow wrapping with sensible max width
     table.add_column("Description", style="white", max_width=80)
@@ -117,6 +118,13 @@ def _task_arguments_or_exit(
         raise typer.Exit(1)
 
 
+def _format_choices(choices: list[Any]) -> str:
+    """
+    The choices as Rich markup, such as {dev|prod}.
+    """
+    return marked(escape(f"{{{'|'.join(map(str, choices))}}}"))
+
+
 def _format_task_arguments(arg_specs: list[str | dict]) -> str:
     """
     Format task arguments for display in list output.
@@ -132,6 +140,7 @@ def _format_task_arguments(arg_specs: list[str | dict]) -> str:
     ["mode=debug", "target=x86_64"] -> "mode:str [=debug] target:str [=x86_64]"
     ["port:int", "debug:bool=false"] -> "port:int debug:bool [=false]"
     [{"timeout": {"type": "int", "default": 30}}] -> "timeout:int [=30]"
+    [{"env": {"choices": ["dev", "prod"]}}] -> "env:str {dev|prod}"
     """
     if not arg_specs:
         return ""
@@ -140,9 +149,12 @@ def _format_task_arguments(arg_specs: list[str | dict]) -> str:
     for spec_str in arg_specs:
         parsed = parse_arg_spec(spec_str)
 
-        # Format: name:type or name:type [=default]
+        # Format: name:type {choice|choice} [=default], the last two if any
         # Argument names in normal intensity, types and defaults in dim
         arg_part = f"{parsed.name}[dim]:{parsed.arg_type}[/dim]"
+
+        if parsed.choices is not None:
+            arg_part += f" [dim]{_format_choices(parsed.choices)}[/dim]"
 
         if parsed.default is not None:
             # Use dim styling for the default value part

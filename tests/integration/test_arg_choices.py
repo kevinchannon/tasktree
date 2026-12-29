@@ -326,7 +326,22 @@ class TestTemplatesInChoices(unittest.TestCase):
             choices="[release, debug]",
         )
         self.assertEqual(result.exit_code, 0, output)
-        self.assertIn("name:str [=release]", output)
+        self.assertIn("name:str {release|debug} [=release]", output)
+
+    def test_listing_shows_the_choices_filled_in(self):
+        result, output, _ = self.run_tt(
+            "--list", default="debug", choices='["{{ var.tag | lower }}", debug]'
+        )
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("name:str {release|debug} [=debug]", output)
+
+    def test_listing_shows_every_one_of_many_choices(self):
+        names = ["release", *(f"region-{n}" for n in range(30))]
+        result, output, _ = self.run_tt(
+            "--list", default="release", choices=f"[{', '.join(names)}]"
+        )
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn(f"{{{'|'.join(names)}}}", output.replace(" ", ""))
 
     def test_listing_explains_a_default_outside_the_filled_in_choices(self):
         result, output, _ = self.run_tt(
@@ -343,7 +358,7 @@ class TestTemplatesInChoices(unittest.TestCase):
             "--list", default="nope", choices='["{{ var.missing }}", debug]'
         )
         self.assertEqual(result.exit_code, 0, output)
-        self.assertIn("name:str [=nope]", output)
+        self.assertIn("name:str {{{ var.missing }}|debug} [=nope]", output)
 
     def test_a_default_outside_the_filled_in_choices_stops_the_run(self):
         for task in ("build", "top"):
