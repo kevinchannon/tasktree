@@ -62,6 +62,49 @@ def copy_tracked_files(destination: Path) -> None:
             shutil.copyfile(source, target)
 
 
+def set_version(repo: Path, version: str) -> None:
+    pyproject = repo / "pyproject.toml"
+    stamped = re.sub(
+        r'^version = ".*"$',
+        f'version = "{version}"',
+        pyproject.read_text(),
+        flags=re.MULTILINE,
+    )
+    pyproject.write_text(stamped)
+
+
+def build_release_sdist(repo: Path, version: str) -> Path:
+    """Follows the steps in release.yml."""
+    copy_tracked_files(repo)
+    set_version(repo, version)
+    subprocess.run(
+        ["uv", "build", "--sdist"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=True,
+    )
+    return repo / "dist" / f"tasktree-{version}.tar.gz"
+
+
+def flake_using(sdist: Path) -> str:
+    return f"""
+{{
+  inputs.tasktree.url = "tarball+file://{sdist}";
+  inputs.nixpkgs.follows = "tasktree/nixpkgs";
+
+  outputs = {{ self, nixpkgs, tasktree }}: {{
+    devShells = builtins.mapAttrs (system: packages: {{
+      default = nixpkgs.legacyPackages.${{system}}.mkShellNoCC {{
+        packages = [ packages.default ];
+      }};
+    }}) tasktree.packages;
+  }};
+}}
+"""
+
+
 def commit_everything(repo: Path) -> str:
     """Returns the commit's hash."""
     git(repo, "init", "--quiet")
@@ -150,22 +193,44 @@ class TestNixPackageVersion(unittest.TestCase):
         self.assertEqual(version, "0.0.0.dev0+local")
 
     def test_real_version_is_reported_as_it_is(self):
-        self._set_version("1.6.0")
+        set_version(self.repo, "1.6.0")
         commit_everything(self.repo)
 
         version = reported_version(f"git+file://{self.repo}")
 
         self.assertEqual(version, "1.6.0")
 
-    def _set_version(self, version: str) -> None:
-        pyproject = self.repo / "pyproject.toml"
-        stamped = re.sub(
-            r'^version = ".*"$',
-            f'version = "{version}"',
-            pyproject.read_text(),
-            flags=re.MULTILINE,
+
+@unittest.skipUnless(is_nix_available(), "Nix with flakes not available")
+@unittest.skipIf(shutil.which("uv") is None, "sdist build needs the uv CLI")
+class TestReleaseSdistAsFlake(unittest.TestCase):
+    """
+    A project adds Tasktree to its flake by using the sdist that is attached to
+    a release, since that is the only place that has the release's version.
+    """
+
+    def test_devshell_provides_the_released_commands(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        sdist = build_release_sdist(root / "tasktree", "1.6.0")
+        project = root / "project"
+        project.mkdir()
+        (project / "flake.nix").write_text(flake_using(sdist))
+
+        result = subprocess.run(
+            ["nix", "develop", f"path:{project}", "--command", "sh", "-c"]
+            + ["command -v tt tt-lsp && tt --version"],
+            capture_output=True,
+            text=True,
+            timeout=600,
         )
-        pyproject.write_text(stamped)
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        tt, tt_lsp, version = result.stdout.splitlines()
+        self.assertRegex(tt, r"^/nix/store/.*/bin/tt$")
+        self.assertRegex(tt_lsp, r"^/nix/store/.*/bin/tt-lsp$")
+        self.assertEqual(version, "task-tree version 1.6.0")
 
 
 if __name__ == "__main__":
