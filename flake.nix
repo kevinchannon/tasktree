@@ -10,7 +10,8 @@
 
       # A release's sdist has its real version in pyproject.toml. Anything else
       # has the placeholder, and names its commit instead: Nix tells a flake its
-      # commit, but not its tag.
+      # commit, but not its tag. Uncommitted changes add "-dirty" to it, which
+      # Python's normal form for a version spells ".dirty".
       placeholder = "0.0.0.dev0+local";
       commit = self.shortRev or self.dirtyShortRev or null;
       version =
