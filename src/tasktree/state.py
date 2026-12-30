@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Set
@@ -48,10 +49,39 @@ def create_state_folder(project_root: Path) -> None:
     having to ask it to.
     """
     state_dir = project_root / STATE_DIR
-    state_dir.mkdir(parents=True, exist_ok=True)
+    _create_folder(state_dir)
     gitignore = state_dir / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
+        _give_to_owner_of_folder(gitignore)
+
+
+def _create_folder(folder: Path) -> None:
+    """
+    Create a folder, and any it is in, for whoever owns the one it goes in.
+    """
+    if folder.exists():
+        return
+    _create_folder(folder.parent)
+    folder.mkdir(exist_ok=True)
+    _give_to_owner_of_folder(folder)
+
+
+def _give_to_owner_of_folder(path: Path) -> None:
+    """
+    Give something root has just created to the owner of the folder it is in.
+
+    A container that runs as root would otherwise leave state in the project
+    that the user cannot write to.
+    """
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    owner = path.parent.stat()
+    try:
+        os.chown(path, owner.st_uid, owner.st_gid)
+    except OSError:
+        # Some filesystems do not allow it, and the task can still run
+        pass
 
 
 def _path_for_recipe_outside_project(recipe: Path) -> Path:
@@ -151,7 +181,7 @@ class StateManager:
         if self.logger:
             self.logger.trace(f"Saving state to '{self.state_path}' ({len(self._state)} task state(s))")
         data = {key: value.to_dict() for key, value in self._state.items()}
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.ensure_file_exists()
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
@@ -159,8 +189,11 @@ class StateManager:
         """
         Create an empty state file if there is none.
         """
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.state_path.exists():
+            return
+        _create_folder(self.state_path.parent)
         self.state_path.touch()
+        _give_to_owner_of_folder(self.state_path)
 
     def get(self, cache_key: str) -> TaskState | None:
         """

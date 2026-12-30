@@ -366,6 +366,46 @@ tasks:
             self.assertTrue((state_dir / "tasktree.yaml.state").exists())
             self.assertTrue((state_dir / "sub" / "other.yaml.state").exists())
 
+    def test_state_created_by_root_in_a_container_can_be_used_on_the_host(self):
+        """
+        Test that a recipe first run by root in a container can then be run on
+        the host. Only Linux can fail this: elsewhere Docker makes the host
+        user the owner of whatever a container writes.
+        """
+        repo = Path(__file__).parent.parent.parent
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
+            (project_root / "tasktree.yaml").write_text(f"""
+runners:
+  build:
+    type: containerised
+    engine: docker
+    dockerfile: Dockerfile
+    interpreter: bash
+    run_as_root: true
+    volumes:
+      - ".:/workspace"
+      - "{repo / "src"}:/app/src:ro"
+      - "{repo / "schema"}:/app/schema:ro"
+
+tasks:
+  parent:
+    runner: build
+    cmd: python3 -m tasktree.cli --tasks sub/other.yaml child
+""")
+            (project_root / "sub").mkdir()
+            (project_root / "sub" / "other.yaml").write_text(
+                "tasks:\n  child:\n    cmd: echo child\n"
+            )
+
+            for args in (["parent"], ["--tasks", "sub/other.yaml", "child"]):
+                result = run_tasktree_cli(args, cwd=project_root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            state_file = project_root / ".tasktree/state/sub/other.yaml.state"
+            self.assertEqual(state_file.stat().st_uid, project_root.stat().st_uid)
+
     def test_real_docker_different_runner_error(self):
         """
         Test that attempting to switch to different Docker runner produces clear error.

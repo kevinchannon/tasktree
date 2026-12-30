@@ -5,6 +5,7 @@ import unittest
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tasktree.state import (
     StateManager,
@@ -169,6 +170,57 @@ class TestStateFileCreation(unittest.TestCase):
         self.state_path.write_text("{}")
         manager.ensure_file_exists()
         self.assertEqual(self.state_path.read_text(), "{}")
+
+
+class TestStateOwnership(unittest.TestCase):
+    """
+    Test who owns the state files and folders that are created.
+    """
+
+    def setUp(self):
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.state_dir = self.root / ".tasktree" / "state"
+
+    def create_state_as(self, uid: int, chown_error: OSError | None = None):
+        with (
+            patch("tasktree.state.os.geteuid", return_value=uid, create=True),
+            patch(
+                "tasktree.state.os.chown", side_effect=chown_error, create=True
+            ) as chown,
+        ):
+            create_state_folder(self.root)
+            StateManager(self.state_dir / "sub" / "x.yaml.state").save()
+            StateManager(self.state_dir / "sub" / "x.yaml.state").save()
+        return chown
+
+    def test_root_gives_what_it_creates_to_the_owner_of_the_project(self):
+        chown = self.create_state_as(0)
+
+        owner = self.root.stat()
+        self.assertEqual(
+            [call.args for call in chown.call_args_list],
+            [
+                (path, owner.st_uid, owner.st_gid)
+                for path in (
+                    self.root / ".tasktree",
+                    self.state_dir,
+                    self.state_dir / ".gitignore",
+                    self.state_dir / "sub",
+                    self.state_dir / "sub" / "x.yaml.state",
+                )
+            ],
+        )
+
+    def test_other_users_keep_what_they_create(self):
+        self.create_state_as(1000).assert_not_called()
+
+    def test_state_is_saved_when_its_owner_cannot_be_changed(self):
+        self.create_state_as(0, PermissionError())
+        self.assertEqual(
+            (self.state_dir / "sub" / "x.yaml.state").read_text(), "{}"
+        )
 
 
 class TestStateManager(unittest.TestCase):
