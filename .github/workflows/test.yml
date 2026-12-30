@@ -56,13 +56,13 @@ jobs:
 
     - name: Run E2E Docker tests
       if: runner.os == 'Linux'
-      run: uv run pytest tests/e2e/ --ignore=tests/e2e/test_nix_runner.py --tb=short
+      run: uv run pytest tests/e2e/ --ignore-glob='*/test_nix_*.py' --tb=short
 
     # Separate step so a Nix evaluation failure is not lost in the general
     # E2E output; also the only E2E coverage on the macOS leg.
     - name: Run E2E Nix tests
       if: runner.os != 'Windows'
-      run: uv run pytest tests/e2e/test_nix_runner.py --tb=short
+      run: uv run pytest tests/e2e/test_nix_*.py --tb=short
 
     - name: Test CLI commands
       run: uv run tt --help
