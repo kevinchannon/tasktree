@@ -369,8 +369,9 @@ tasks:
     def test_state_created_by_root_in_a_container_can_be_used_on_the_host(self):
         """
         Test that a recipe first run by root in a container can then be run on
-        the host. Only Linux can fail this: elsewhere Docker makes the host
-        user the owner of whatever a container writes.
+        the host, which has to write to the state file that root created. Only
+        Linux can fail this: Docker Desktop lets the host user write to whatever
+        a container creates, and the owners it reports are not real.
         """
         repo = Path(__file__).parent.parent.parent
         with TemporaryDirectory() as tmpdir:
@@ -402,9 +403,6 @@ tasks:
             for args in (["parent"], ["--tasks", "sub/other.yaml", "child"]):
                 result = run_tasktree_cli(args, cwd=project_root)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-            state_file = project_root / ".tasktree/state/sub/other.yaml.state"
-            self.assertEqual(state_file.stat().st_uid, project_root.stat().st_uid)
 
     def test_real_docker_different_runner_error(self):
         """
