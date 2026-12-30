@@ -12,6 +12,8 @@ from typing import Any, Optional, Set
 from tasktree.logging import Logger
 
 STATE_DIR = Path(".tasktree") / "state"
+# Where versions up to 1.5.0 kept the state of every recipe in a project
+OLD_STATE_FILE = ".tasktree-state"
 
 
 def state_file_path(recipe_path: Path, project_root: Path) -> Path:
@@ -54,6 +56,32 @@ def create_state_folder(project_root: Path) -> None:
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
         _give_to_owner_of_folder(gitignore)
+
+
+def take_over_old_state(project_root: Path, state_path: Path, logger: Logger) -> None:
+    """
+    Make the state an older version left the state of a recipe that has none.
+
+    The old file is moved, not copied: it does not say which recipe its entries
+    came from, so a second recipe must not take them over too.
+
+    Args:
+    project_root: Root directory of the project
+    state_path: The recipe's state file, as given by state_file_path
+    logger: Logger for diagnostic output
+    """
+    old_state_path = project_root / OLD_STATE_FILE
+    if state_path.exists() or not old_state_path.is_file():
+        return
+    _create_folder(state_path.parent)
+    try:
+        old_state_path.replace(state_path)
+    except OSError as e:
+        # Such as when it is mounted into a container by itself. Without it,
+        # tasks run again, which is always safe
+        logger.debug(f"Cannot take over '{old_state_path}': {e}")
+    else:
+        logger.debug(f"Moved '{old_state_path}' to '{state_path}'")
 
 
 def _create_folder(folder: Path) -> None:

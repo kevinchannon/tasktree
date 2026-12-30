@@ -76,6 +76,19 @@ class TestStatePerRecipe(unittest.TestCase):
         self.assertTrue(self.task_ran("lint"))
         self.assertFalse(self.task_ran("lint"))
 
+    def test_task_is_still_up_to_date_after_upgrading(self):
+        recipe = "tasks:\n  build:\n    inputs: [in.txt]\n    cmd: echo building\n"
+        self.write_recipe("tasktree.yaml", recipe)
+        self.write_recipe("other.yaml", recipe)
+        self.assertTrue(self.task_ran("build"))
+        # The entries are as older versions wrote them; only the place differs
+        old_state = self.root / ".tasktree-state"
+        (self.root / ".tasktree/state/tasktree.yaml.state").rename(old_state)
+
+        self.assertFalse(self.task_ran("build"))
+        self.assertFalse(old_state.exists())
+        self.assertTrue(self.task_ran("--tasks", "other.yaml", "build"))
+
     def test_state_folder_is_ignored_by_git(self):
         self.write_recipe("tasktree.yaml", "tasks:\n  build:\n    cmd: echo building\n")
         self.task_ran("build")

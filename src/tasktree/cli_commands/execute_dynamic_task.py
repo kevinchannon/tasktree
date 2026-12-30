@@ -18,7 +18,12 @@ from tasktree.graph import (
 from tasktree.logging import Logger
 from tasktree.parser import LoadedRecipe, get_recipe, parse_task_args
 from tasktree.process_runner import TaskOutputTypes, make_process_runner
-from tasktree.state import StateManager, create_state_folder, state_file_path
+from tasktree.state import (
+    StateManager,
+    create_state_folder,
+    state_file_path,
+    take_over_old_state,
+)
 
 
 def execute_dynamic_task(
@@ -107,9 +112,9 @@ def execute_dynamic_task(
         raise typer.Exit(1)
 
     create_state_folder(recipe.project_root)
-    state = StateManager(
-        state_file_path(recipe.recipe_path, recipe.project_root), logger
-    )
+    state_path = state_file_path(recipe.recipe_path, recipe.project_root)
+    take_over_old_state(recipe.project_root, state_path, logger)
+    state = StateManager(state_path, logger)
     state.load()
     executor = Executor(recipe, state, logger, make_process_runner)
 

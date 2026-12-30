@@ -12,7 +12,9 @@ from tasktree.state import (
     TaskState,
     create_state_folder,
     state_file_path,
+    take_over_old_state,
 )
+from helpers.logging import logger_stub
 
 
 class TestStateFilePath(unittest.TestCase):
@@ -170,6 +172,43 @@ class TestStateFileCreation(unittest.TestCase):
         self.state_path.write_text("{}")
         manager.ensure_file_exists()
         self.assertEqual(self.state_path.read_text(), "{}")
+
+
+class TestTakeOverOldState(unittest.TestCase):
+    """
+    Test what happens to the state file of an older version.
+    """
+
+    def setUp(self):
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.old = self.root / ".tasktree-state"
+        self.new = self.root / ".tasktree" / "state" / "tasktree.yaml.state"
+
+    def test_moves_it_to_a_recipe_without_state(self):
+        self.old.write_text("old")
+        take_over_old_state(self.root, self.new, logger_stub)
+        self.assertEqual(self.new.read_text(), "old")
+        self.assertFalse(self.old.exists())
+
+    def test_leaves_it_when_the_recipe_has_state(self):
+        self.old.write_text("old")
+        self.new.parent.mkdir(parents=True)
+        self.new.write_text("new")
+        take_over_old_state(self.root, self.new, logger_stub)
+        self.assertEqual(self.new.read_text(), "new")
+        self.assertEqual(self.old.read_text(), "old")
+
+    def test_does_nothing_without_one(self):
+        take_over_old_state(self.root, self.new, logger_stub)
+        self.assertFalse(self.new.exists())
+
+    def test_carries_on_when_it_cannot_be_moved(self):
+        self.old.write_text("old")
+        with patch.object(Path, "replace", side_effect=OSError("busy")):
+            take_over_old_state(self.root, self.new, logger_stub)
+        self.assertFalse(self.new.exists())
 
 
 class TestStateOwnership(unittest.TestCase):
