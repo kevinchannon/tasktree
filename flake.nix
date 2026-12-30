@@ -7,6 +7,17 @@
     let
       inherit (nixpkgs) lib;
       project = (lib.importTOML ./pyproject.toml).project;
+
+      # A release's sdist has its real version in pyproject.toml. Anything else
+      # has the placeholder, and names its commit instead: Nix tells a flake its
+      # commit, but not its tag.
+      placeholder = "0.0.0.dev0+local";
+      commit = self.shortRev or self.dirtyShortRev or null;
+      version =
+        if project.version == placeholder && commit != null
+        then "0.0.0.dev0+g${lib.replaceStrings [ "-" ] [ "." ] commit}"
+        else project.version;
+
       # nixpkgs no longer supports x86_64-darwin
       forAllSystems = f: lib.genAttrs
         [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ]
@@ -15,20 +26,15 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.python3Packages.buildPythonApplication {
           pname = project.name;
-          version = project.version;
+          inherit version;
           pyproject = true;
+          src = ./.;
 
-          # Only what the wheel is built from, so that a change to anything
-          # else, such as a test, does not cause a rebuild
-          src = lib.fileset.toSource {
-            root = ./.;
-            fileset = lib.fileset.unions [
-              ./LICENSE
-              ./pyproject.toml
-              ./schema/tasktree-schema.json
-              ./src
-            ];
-          };
+          # tt reports the version that its wheel was built with
+          postPatch = ''
+            substituteInPlace pyproject.toml \
+              --replace-fail 'version = "${project.version}"' 'version = "${version}"'
+          '';
 
           build-system = [ pkgs.python3Packages.hatchling ];
 

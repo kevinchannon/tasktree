@@ -5,9 +5,12 @@ Requires Nix with flakes usable; skipped otherwise (CI installs Nix on the
 Linux and macOS legs, so the skip condition is exercised there).
 """
 
+import re
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from helpers.nix import is_nix_available
 
@@ -33,6 +36,40 @@ def build_flake(flake: str) -> Path:
     if result.returncode != 0:
         raise RuntimeError(f"nix build failed: {result.stderr}")
     return Path(result.stdout.strip())
+
+
+def reported_version(flake: str) -> str:
+    tt = build_flake(flake) / "bin" / "tt"
+    result = subprocess.run(
+        [str(tt), "--version"], capture_output=True, text=True, timeout=30, check=True
+    )
+    return result.stdout.strip().removeprefix("task-tree version ")
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+def copy_tracked_files(destination: Path) -> None:
+    for name in git(REPO_ROOT, "ls-files", "-z").split("\0"):
+        source = REPO_ROOT / name
+        if source.is_file():
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
+def commit_everything(repo: Path) -> str:
+    """Returns the commit's hash."""
+    git(repo, "init", "--quiet")
+    git(repo, "add", "--all")
+    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    signing = ["-c", "commit.gpgsign=false"]
+    git(repo, *identity, *signing, "commit", "--quiet", "--message", "Test")
+    return git(repo, "rev-parse", "HEAD")
 
 
 @unittest.skipUnless(is_nix_available(), "Nix with flakes not available")
@@ -73,6 +110,61 @@ class TestNixPackage(unittest.TestCase):
             text=True,
             timeout=30,
         )
+
+
+@unittest.skipUnless(is_nix_available(), "Nix with flakes not available")
+class TestNixPackageVersion(unittest.TestCase):
+    """
+    pyproject.toml has a placeholder version, except in a release's sdist. Nix
+    tells a flake its commit but not its tag, so the commit is the most that a
+    build from the repo can say about itself.
+    """
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # Nix does not accept a path that goes through a symlink, as macOS's does
+        self.repo = Path(tmp.name).resolve()
+        copy_tracked_files(self.repo)
+
+    def test_build_from_a_commit_names_the_commit(self):
+        commit = commit_everything(self.repo)
+
+        version = reported_version(f"git+file://{self.repo}")
+
+        self.assertEqual(version, f"0.0.0.dev0+g{commit[:7]}")
+
+    def test_build_with_uncommitted_changes_says_so(self):
+        commit = commit_everything(self.repo)
+        with (self.repo / "README.md").open("a") as readme:
+            readme.write("A change\n")
+
+        version = reported_version(f"git+file://{self.repo}")
+
+        self.assertEqual(version, f"0.0.0.dev0+g{commit[:7]}.dirty")
+
+    def test_build_without_a_commit_keeps_the_placeholder(self):
+        version = reported_version(f"path:{self.repo}")
+
+        self.assertEqual(version, "0.0.0.dev0+local")
+
+    def test_real_version_is_reported_as_it_is(self):
+        self._set_version("1.6.0")
+        commit_everything(self.repo)
+
+        version = reported_version(f"git+file://{self.repo}")
+
+        self.assertEqual(version, "1.6.0")
+
+    def _set_version(self, version: str) -> None:
+        pyproject = self.repo / "pyproject.toml"
+        stamped = re.sub(
+            r'^version = ".*"$',
+            f'version = "{version}"',
+            pyproject.read_text(),
+            flags=re.MULTILINE,
+        )
+        pyproject.write_text(stamped)
 
 
 if __name__ == "__main__":
