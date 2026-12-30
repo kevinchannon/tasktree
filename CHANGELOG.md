@@ -3,7 +3,7 @@
 User-visible changes. GitHub releases list the merged pull requests; this file
 says what changes for someone using `tt`.
 
-## Unreleased
+## 1.6.0
 
 ### Before you upgrade
 
