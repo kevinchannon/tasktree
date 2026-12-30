@@ -84,7 +84,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/recipe_schema.py`** (~310 lines): Schema loading, deriving the merged-tree schema from the authored file schema, and turning `jsonschema` errors into recipe-relative messages
 - **`src/tasktree/hasher.py`** (~220 lines): Task hashing for incremental execution, cache key generation, runner definition hashing
 - **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
-- **`src/tasktree/state.py`** (~210 lines): State file management (.tasktree-state), task execution state tracking, name-aware pruning
+- **`src/tasktree/state.py`** (~320 lines): Where each recipe's state file goes (`.tasktree/state/`), taking over the `.tasktree-state` of older versions, task execution state tracking, name-aware pruning
 - **`src/tasktree/types.py`** (~180 lines): Custom Click parameter types for argument validation (hostname, email, IP, IPv4, IPv6, datetime)
 - **`src/tasktree/nix.py`** (~170 lines): Nix devShell realisation for `type: nix` runners
 - **`src/tasktree/temp_script.py`** (~150 lines): Writes a task's command to a temporary script for the interpreter to run
@@ -187,7 +187,10 @@ This project uses `uv` for dependency management (indicated by `uv.lock` file). 
 
 ## State Management
 
-The application uses a `.tasktree-state` file at the project root to track:
+Each recipe has its own state file in `.tasktree/state/` at the project root,
+which mirrors the recipe's path (`sub/x.yaml` has `sub/x.yaml.state`). The
+folder ignores itself in git; the rest of `.tasktree/` is free for files that
+should be committed. State files track:
 - When tasks last ran
 - Timestamps of input files at execution time
 - Task hashes based on command, outputs, working directory, arguments, and runner definitions

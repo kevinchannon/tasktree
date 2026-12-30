@@ -319,9 +319,15 @@ tasks:
     # Automatically tracks dist/app as an input
 ```
 
-### Single State File
+### Where State Is Kept
 
-All state lives in `.tasktree-state` at your project root. Stale entries are automatically pruned—no manual cleanup needed.
+State lives in `.tasktree/state/` at your project root, with a file for each recipe that you run. Recipes that share a project root do not affect each other's state. Stale entries are automatically pruned—no manual cleanup needed.
+
+- **Git** ignores the folder without any help from you: Task Tree puts a `.gitignore` in it.
+- **Docker** does not. If a Dockerfile copies the whole project, as `COPY . .` does, add `.tasktree/state` to your `.dockerignore`. Otherwise the image changes whenever a task runs, and tasks that use it are never up to date.
+- **Moving or renaming a recipe** gives it new state, so its tasks run once more.
+
+Versions up to 1.5.0 kept the state of every recipe in one file, `.tasktree-state`. The first recipe that you run after upgrading takes that file over. The tasks of any other recipe run once more.
 
 ## Task Definition
 
@@ -2056,7 +2062,7 @@ tasks:
 
 - **Sequential execution**: Nested calls must run sequentially. Parallel invocations (e.g., using `&`) are not supported.
 - **Docker-in-Docker**: Switching between different containerized runners is not supported.
-- **File permissions**: In Docker containers, the state file lives in the project root, which is bind-mounted from the host. If the container runs as a different user (via Docker USER directive), ensure the user has read/write permissions on the state file. Consider using user mapping (`docker run --user`) to maintain consistent UIDs.
+- **File permissions**: In Docker containers, the state files live in the project root, which is bind-mounted from the host. If the container runs as a different user (via Docker USER directive), ensure the user has read/write permissions on `.tasktree/state/`. Consider using user mapping (`docker run --user`) to maintain consistent UIDs.
 
 **⚠️ Warning**: Do not use shell backgrounding (`&`) with nested calls. Running nested tasks in parallel (e.g., `tt task1 & tt task2`) will cause state file corruption.
 
@@ -2066,7 +2072,7 @@ tasks:
 - For Docker tasks, `tt` must be installed inside the container image.
 - Nested invocations work with all task features: arguments, dependencies, inputs/outputs, etc.
 - State file access is sequential - no locking or concurrency handling is needed.
-- The state file (`.tasktree-state`) lives in the project root. Because the project root is bind-mounted into the container, nested `tt` calls read and write the very same state file with no special container-specific mount.
+- State files live in `.tasktree/state/` in the project root. Because the project root is bind-mounted into the container, nested `tt` calls read and write the very same files with no special container-specific mount. Those that a container creates as root are given to the owner of the project, so you can still use them on the host.
 
 ### Environment Variables (Internal)
 
@@ -2311,7 +2317,7 @@ Task Tree provides system-provided variables that tasks can reference using `{{ 
 
 | Variable | Description | Example Value |
 |----------|-------------|---------------|
-| `{{ tt.project_root }}` | Absolute path to project root (where `.tasktree-state` lives) | `/home/user/myproject` |
+| `{{ tt.project_root }}` | Absolute path to project root (where `.tasktree/` lives) | `/home/user/myproject` |
 | `{{ tt.recipe_dir }}` | Absolute path to directory containing the recipe file | `/home/user/myproject` or `/home/user/myproject/subdir` |
 | `{{ tt.task_name }}` | Name of currently executing task | `build` |
 | `{{ tt.working_dir }}` | Absolute path to task's effective working directory | `/home/user/myproject/src` |
@@ -2372,7 +2378,7 @@ tasks:
 
 - **Timestamp consistency**: The same timestamp is used throughout a single task execution (all references to `{{ tt.timestamp }}` and `{{ tt.timestamp_unix }}` within one task will have identical values)
 - **Working directory**: `{{ tt.working_dir }}` is the folder that the task runs in, from its own `working_dir` and [its runner's](#execution-runners), or the project root if neither is set. For a containerised runner it is a folder on the host, and leaves out the runner's `working_dir`
-- **Recipe vs Project**: `{{ tt.recipe_dir }}` points to where the recipe file is located, while `{{ tt.project_root }}` points to where the `.tasktree-state` file is (usually the same, but can differ)
+- **Recipe vs Project**: `{{ tt.recipe_dir }}` points to where the recipe file is located, while `{{ tt.project_root }}` points to where the `.tasktree/` folder is (usually the same, but can differ)
 - **Username fallback**: If `os.getlogin()` fails, `{{ tt.user_name }}` falls back to `$USER` or `$USERNAME` environment variables, or `"unknown"` if neither is set
 - **`{{ tt.uid }}` / `{{ tt.gid }}` are POSIX only**: `os.getuid()`/`os.getgid()` don't exist on Windows, so these variables are not defined there — referencing them fails rather than rendering an empty value, unless you [give a default](#when-a-name-does-not-exist). In a runner field that surfaces as the usual "built-in variable not defined" error; in a task `cmd` it surfaces as the template engine's undefined-variable error for the task. They exist primarily to pass the host UID/GID as Docker build args; see [Containerised Runners (Docker)](#containerised-runners-docker)
 
@@ -2632,7 +2638,7 @@ tt --tasks ci.yaml deploy
 - Task Tree searches **upward** from the current directory to find recipe files
 - **Standard recipe files** (`.yaml`/`.yml`) are always preferred over `*.tasks` files
 - `*.tasks` files are typically used for imports and are only used as main recipes if no standard files exist
-- The `.tasktree-state` file is created in the directory containing the recipe file
+- The project root, where state is kept, is the directory containing the recipe file that was found. With `--tasks`, it is the current directory
 
 ### Execution Control
 
@@ -2703,7 +2709,7 @@ tt --docs > tasktree-guide.md
 ### State Management
 
 ```bash
-# Remove state file (reset task cache)
+# Remove the state of all recipes in the project (reset task cache)
 tt --clean
 ```
 

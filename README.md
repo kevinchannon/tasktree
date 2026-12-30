@@ -160,7 +160,7 @@ uv run tt clean         # Remove build artifacts
 
 ### State Management
 
-- State stored in `.tasktree-state` JSON file at project root
+- State stored in `.tasktree/state/` at the project root, as a JSON file for each recipe
 - Tasks identified by hash of their definition (command, outputs, working_dir, args, runner)
 - State tracks task execution timestamp and input file timestamps
 - Automatic cleanup of stale state entries
@@ -180,7 +180,7 @@ A task runs if:
 See [Containerised Runners (Docker)](src/tasktree/README.md#containerised-runners-docker) in the user guide for full usage documentation.
 
 - Builds images from Dockerfiles, or runs an existing image from any registry
-- Auto-mounts the project root (including the state file) at its own resolved host path
+- Auto-mounts the project root (including the state files) at its own resolved host path
 - User mapping (run as host UID:GID by default)
 - Volume mounts and port mappings
 - Build arguments and environment variables
