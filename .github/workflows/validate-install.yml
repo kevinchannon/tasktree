@@ -21,13 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            platform: Ubuntu
-          - os: macos-latest
-            platform: macOS
-          - os: windows-latest
-            platform: Windows
+        # GitHub is short of macOS runners, and a job that waits 15 minutes for one
+        # fails the run. macOS is off until the repository variable MACOS_CI is
+        # 'true': gh variable set MACOS_CI --body true
+        # See https://github.com/actions/runner-images/issues/15291
+        os: ${{ fromJSON(vars.MACOS_CI == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
 
     steps:
       - name: Checkout repository
@@ -105,7 +103,7 @@ jobs:
         run: tt windows-task
 
       - name: Verify installation
-        run: echo "✓ tasktree successfully installed via uv on ${{ matrix.platform }}"
+        run: echo "✓ tasktree successfully installed via uv on ${{ runner.os }}"
 
   validate-centos:
     # Only run if the release workflow succeeded
