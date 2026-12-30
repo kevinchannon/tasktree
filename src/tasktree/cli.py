@@ -196,7 +196,7 @@ def main(
         None, "--init", "-i", help="Create a blank tasktree.yaml"
     ),
     clean: Optional[bool] = typer.Option(
-        None, "--clean", "-c", help="Remove state file (reset task cache)"
+        None, "--clean", "-c", help="Remove the state of all recipes (reset task cache)"
     ),
     force: Optional[bool] = typer.Option(
         None, "--force", "-f", help="Force re-run all tasks (ignore freshness)"

@@ -41,7 +41,7 @@ class TestMissingOutputsIntegration(unittest.TestCase):
                 project_root=project_root,
                 recipe_path=project_root / "tasktree.yaml",
             )
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             state_manager.load()
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
@@ -95,7 +95,7 @@ class TestMissingOutputsIntegration(unittest.TestCase):
                 project_root=project_root,
                 recipe_path=project_root / "tasktree.yaml",
             )
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             state_manager.load()
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 

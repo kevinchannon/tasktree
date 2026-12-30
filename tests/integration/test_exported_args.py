@@ -28,7 +28,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_basic", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -48,7 +48,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_with_defaults", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -85,7 +85,7 @@ class TestExportedArgs(unittest.TestCase):
             self.assertEqual(args_dict["port"], "8080")
 
             # Execute with args_dict from CLI
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
             statuses = executor.execute_task("test", TaskOutputTypes.ALL, args_dict)
@@ -101,7 +101,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_not_substitutable", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -123,7 +123,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_mixed", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -146,7 +146,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_case_preserved", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -164,7 +164,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_with_spaces", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -209,7 +209,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_multiline", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -232,7 +232,7 @@ class TestExportedArgs(unittest.TestCase):
                 copy_fixture_files("exported_args_override_env", Path(tmpdir))
 
                 recipe = parse_recipe(recipe_path)
-                state = StateManager(recipe.project_root)
+                state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
                 state.load()
                 executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -257,7 +257,7 @@ class TestExportedArgs(unittest.TestCase):
             copy_fixture_files("exported_args_protected_var", Path(tmpdir))
 
             recipe = parse_recipe(recipe_path)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 

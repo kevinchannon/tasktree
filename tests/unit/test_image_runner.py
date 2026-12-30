@@ -108,7 +108,7 @@ class TestImageRunnerTemplates(unittest.TestCase):
             recipe_path.write_text(yaml.safe_dump(recipe))
             parsed = parse_recipe(recipe_path, root_task="t")
             executor = Executor(
-                parsed, StateManager(Path(tmpdir)), logger_stub, make_process_runner
+                parsed, StateManager(Path(tmpdir) / ".tasktree-state"), logger_stub, make_process_runner
             )
             return executor.task_hash(parsed.tasks["t"])
 
@@ -173,7 +173,7 @@ class TestImageRunnerTemplates(unittest.TestCase):
             recipe = parse_recipe(root / "tasktree.yaml")
             recipe.evaluate_variables("t")
             executor = Executor(
-                recipe, StateManager(root), logger_stub, make_process_runner
+                recipe, StateManager(root / ".tasktree-state"), logger_stub, make_process_runner
             )
 
             rendered = executor._substitute_builtin_in_runner(
@@ -293,7 +293,7 @@ class TestImageRunnerTemplates(unittest.TestCase):
                 tasks={}, project_root=root, recipe_path=root / "tasktree.yaml"
             )
             executor = Executor(
-                recipe, StateManager(root), logger_stub, make_process_runner
+                recipe, StateManager(root / ".tasktree-state"), logger_stub, make_process_runner
             )
             runner = _image_runner(image="{{ env.REGISTRY }}/{{ tt.task_name }}")
 

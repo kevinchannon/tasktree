@@ -178,7 +178,7 @@ class TestRerunsWhenAVariableChanges(unittest.TestCase):
             ("section", {"interpreter": "py"}, {"interpreters": {"py": interpreter}}),
         ):
             with self.subTest(interpreter_defined_in=where):
-                for name in ("runs.txt", ".tasktree-state"):
+                for name in ("runs.txt", ".tasktree/state/tasktree.yaml.state"):
                     (self.root / name).unlink(missing_ok=True)
                 self.assertEqual(self._runs(task, "hello", **recipe), 1)
                 self.assertEqual(self._runs(task, "hello", **recipe), 1)

@@ -4,11 +4,120 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Set
 
 from tasktree.logging import Logger
+
+STATE_DIR = Path(".tasktree") / "state"
+# Where versions up to 1.5.0 kept the state of every recipe in a project
+OLD_STATE_FILE = ".tasktree-state"
+
+
+def state_file_path(recipe_path: Path, project_root: Path) -> Path:
+    """
+    The file that holds a recipe's state.
+
+    It mirrors the recipe's path in the project, so that recipes with the same
+    name in different folders do not share state.
+
+    Args:
+    recipe_path: The recipe file, relative to the current folder or absolute
+    project_root: Root directory of the project
+
+    Returns:
+    Absolute path of the state file, which may not exist yet
+    """
+    # Only the folder is resolved: a recipe that is a symlink has the
+    # {{ tt.recipe_dir }} of the link, so it needs state separate from its target's
+    recipe = recipe_path.parent.resolve() / recipe_path.name
+    root = project_root.resolve()
+
+    if recipe.is_relative_to(root):
+        mirrored = recipe.relative_to(root)
+    else:
+        mirrored = _path_for_recipe_outside_project(recipe)
+
+    # The suffix keeps an input such as **/*.yaml from matching the state file,
+    # which changes on every run
+    return root / STATE_DIR / mirrored.with_name(f"{mirrored.name}.state")
+
+
+def create_state_folder(project_root: Path) -> None:
+    """
+    Create the folder for state files, which git ignores without the user
+    having to ask it to.
+    """
+    state_dir = project_root / STATE_DIR
+    _create_folder(state_dir)
+    gitignore = state_dir / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*\n", encoding="utf-8")
+        _give_to_owner_of_folder(gitignore)
+
+
+def take_over_old_state(project_root: Path, state_path: Path, logger: Logger) -> None:
+    """
+    Make the state an older version left the state of a recipe that has none.
+
+    The old file is moved, not copied: it does not say which recipe its entries
+    came from, so a second recipe must not take them over too.
+
+    Args:
+    project_root: Root directory of the project
+    state_path: The recipe's state file, as given by state_file_path
+    logger: Logger for diagnostic output
+    """
+    old_state_path = project_root / OLD_STATE_FILE
+    if state_path.exists() or not old_state_path.is_file():
+        return
+    _create_folder(state_path.parent)
+    try:
+        old_state_path.replace(state_path)
+    except OSError as e:
+        # Such as when it is mounted into a container by itself. Without it,
+        # tasks run again, which is always safe
+        logger.debug(f"Cannot take over '{old_state_path}': {e}")
+    else:
+        logger.debug(f"Moved '{old_state_path}' to '{state_path}'")
+
+
+def _create_folder(folder: Path) -> None:
+    """
+    Create a folder, and any it is in, for whoever owns the one it goes in.
+    """
+    if folder.exists():
+        return
+    _create_folder(folder.parent)
+    folder.mkdir(exist_ok=True)
+    _give_to_owner_of_folder(folder)
+
+
+def _give_to_owner_of_folder(path: Path) -> None:
+    """
+    Give something root has just created to the owner of the folder it is in.
+
+    A container that runs as root would otherwise leave state in the project
+    that the user cannot write to.
+    """
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    owner = path.parent.stat()
+    try:
+        os.chown(path, owner.st_uid, owner.st_gid)
+    except OSError:
+        # Some filesystems do not allow it, and the task can still run
+        pass
+
+
+def _path_for_recipe_outside_project(recipe: Path) -> Path:
+    """
+    A path for a recipe that has no place in the project to mirror.
+    """
+    folder_hash = hashlib.sha256(recipe.parent.as_posix().encode()).hexdigest()[:16]
+    return Path("outside") / f"{folder_hash}-{recipe.name}"
 
 
 @dataclass
@@ -51,27 +160,19 @@ class TaskState:
 
 class StateManager:
     """
-    Manages the .tasktree-state file.
+    Manages a recipe's state file.
     """
 
-    STATE_FILE = ".tasktree-state"
-
-    def __init__(self, project_root: Path, logger: Optional[Logger] = None):
+    def __init__(self, state_path: Path, logger: Optional[Logger] = None):
         """
         Initialize state manager.
 
         Args:
-        project_root: Root directory of the project
+        state_path: The recipe's state file, as given by state_file_path
         logger: Optional logger for diagnostic output
         """
         self.logger = logger
-
-        # The state file is always co-located with the recipe in the project root.
-        # Inside a containerised runner the project root is bind-mounted (at its own
-        # path by default), so nested `tt` calls find the very same state file here
-        # without any special container-specific path handling.
-        self.project_root = project_root
-        self.state_path = project_root / self.STATE_FILE
+        self.state_path = state_path
 
         self._state: dict[str, TaskState] = {}
         self._loaded = False
@@ -108,8 +209,19 @@ class StateManager:
         if self.logger:
             self.logger.trace(f"Saving state to '{self.state_path}' ({len(self._state)} task state(s))")
         data = {key: value.to_dict() for key, value in self._state.items()}
+        self.ensure_file_exists()
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
+
+    def ensure_file_exists(self) -> None:
+        """
+        Create an empty state file if there is none.
+        """
+        if self.state_path.exists():
+            return
+        _create_folder(self.state_path.parent)
+        self.state_path.touch()
+        _give_to_owner_of_folder(self.state_path)
 
     def get(self, cache_key: str) -> TaskState | None:
         """

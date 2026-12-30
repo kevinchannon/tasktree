@@ -3,6 +3,32 @@
 User-visible changes. GitHub releases list the merged pull requests; this file
 says what changes for someone using `tt`.
 
+## Unreleased
+
+### Before you upgrade
+
+- **State has moved** from `.tasktree-state` to `.tasktree/state/`, with a file
+  for each recipe. The first recipe that you run takes over the old file, so its
+  tasks stay up to date. The tasks of any other recipe in the project run once
+  more.
+- **Check your `.dockerignore`.** If it lists `.tasktree-state`, add
+  `.tasktree/state`. Otherwise an image built with `COPY . .` changes whenever a
+  task runs, and its tasks are never up to date.
+- **Your `.gitignore` needs no change.** The new folder has one of its own, and
+  you can remove `.tasktree-state` from yours.
+
+### Several recipes in one project
+
+- **Running a recipe with `--tasks` no longer discards the state of the
+  others**, which made their tasks run again although nothing had changed.
+- **A task is no longer skipped because another recipe has an identical one**
+  that is up to date. The two can do different things, such as when they use
+  `{{ tt.recipe_dir }}`.
+- **`--clean` works with `--tasks`** for a recipe in another folder. It looked
+  for the state in the recipe's folder, and removed nothing.
+- **`--clean` removes the state of every recipe** in the project, including a
+  `.tasktree-state` from an older version.
+
 ## 1.5.0
 
 ### Before you upgrade

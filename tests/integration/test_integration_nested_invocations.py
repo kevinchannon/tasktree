@@ -56,7 +56,7 @@ class TestNestedInvocations(unittest.TestCase):
                 self.assertEqual(parent_txt.read_text().strip(), "parent output")
 
                 # Verify state file exists and contains both tasks
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 self.assertTrue(state_file.exists())
 
                 with open(state_file, "r") as f:
@@ -147,7 +147,7 @@ class TestNestedInvocations(unittest.TestCase):
                 self.assertEqual(parent_txt.read_text().strip(), "parent done")
 
                 # Verify state has all 4 tasks
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 with open(state_file, "r") as f:
                     state = json.load(f)
 
@@ -230,7 +230,7 @@ class TestNestedInvocations(unittest.TestCase):
                 self.assertEqual(d_txt.read_text().strip(), "d")
 
                 # Verify state has all 4 tasks
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 with open(state_file, "r") as f:
                     state = json.load(f)
 
@@ -419,7 +419,7 @@ tasks:
                 self.assertTrue(parent_txt.exists())
 
                 # Verify state has both tasks
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 with open(state_file, "r") as f:
                     state = json.load(f)
                 self.assertEqual(len(state), 2)
@@ -699,7 +699,7 @@ tasks:
                 self.assertEqual(result.exit_code, 0)
 
                 # Verify state file exists on host
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 self.assertTrue(state_file.exists())
 
                 # Verify state has entry for task
@@ -782,7 +782,7 @@ tasks:
                 self.assertTrue(parent_txt.exists())
 
                 # Verify state has all 3 tasks
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 with open(state_file, "r") as f:
                     state = json.load(f)
                 self.assertEqual(len(state), 3)

@@ -63,7 +63,7 @@ tasks:
             self.assertEqual(parent_output.read_text().strip(), "parent executed")
 
             # Verify state file exists and has correct structure
-            state_file = project_root / ".tasktree-state"
+            state_file = project_root / ".tasktree/state/tasktree.yaml.state"
             self.assertTrue(state_file.exists(), "State file not created")
 
             with open(state_file, "r") as f:
@@ -182,7 +182,7 @@ tasks:
             self.assertTrue((project_root / "parent.txt").exists())
 
             # Verify state file correctness
-            state_file = project_root / ".tasktree-state"
+            state_file = project_root / ".tasktree/state/tasktree.yaml.state"
             with open(state_file, "r") as f:
                 state_data = json.load(f)
 
@@ -271,7 +271,7 @@ tasks:
             self.assertTrue(parent_txt.exists())
 
             # Verify state has both entries
-            state_file = project_root / ".tasktree-state"
+            state_file = project_root / ".tasktree/state/tasktree.yaml.state"
             with open(state_file, "r") as f:
                 state_data = json.load(f)
             self.assertEqual(len(state_data), 2)
@@ -321,6 +321,88 @@ tasks:
             self.assertEqual(times_child_has_run_after("parent"), 1)
             self.assertEqual(times_child_has_run_after("--force", "parent"), 2)
             self.assertEqual(times_child_has_run_after("--only", "parent"), 3)
+
+    def test_other_recipe_run_in_a_container_keeps_its_state_on_the_host(self):
+        """
+        Test that a nested call that runs another recipe in a container finds
+        its task up to date the next time.
+        """
+        repo = Path(__file__).parent.parent.parent
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "source.txt").touch()
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
+            (project_root / "tasktree.yaml").write_text(f"""
+runners:
+  build:
+    type: containerised
+    engine: docker
+    dockerfile: Dockerfile
+    interpreter: bash
+    volumes:
+      - ".:/workspace"
+      - "{repo / "src"}:/app/src:ro"
+      - "{repo / "schema"}:/app/schema:ro"
+
+tasks:
+  parent:
+    runner: build
+    cmd: python3 -m tasktree.cli --tasks sub/other.yaml child
+""")
+            (project_root / "sub").mkdir()
+            (project_root / "sub" / "other.yaml").write_text("""
+tasks:
+  child:
+    inputs: [source.txt]
+    cmd: echo child >> ran.log
+""")
+
+            for _ in range(2):
+                result = run_tasktree_cli(["parent"], cwd=project_root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            self.assertEqual((project_root / "ran.log").read_text(), "child\n")
+            state_dir = project_root / ".tasktree" / "state"
+            self.assertTrue((state_dir / "tasktree.yaml.state").exists())
+            self.assertTrue((state_dir / "sub" / "other.yaml.state").exists())
+
+    def test_state_created_by_root_in_a_container_can_be_used_on_the_host(self):
+        """
+        Test that a recipe first run by root in a container can then be run on
+        the host, which has to write to the state file that root created. Only
+        Linux can fail this: Docker Desktop lets the host user write to whatever
+        a container creates, and the owners it reports are not real.
+        """
+        repo = Path(__file__).parent.parent.parent
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "Dockerfile").write_text(DOCKERFILE_FOR_NESTED_CALLS)
+            (project_root / "tasktree.yaml").write_text(f"""
+runners:
+  build:
+    type: containerised
+    engine: docker
+    dockerfile: Dockerfile
+    interpreter: bash
+    run_as_root: true
+    volumes:
+      - ".:/workspace"
+      - "{repo / "src"}:/app/src:ro"
+      - "{repo / "schema"}:/app/schema:ro"
+
+tasks:
+  parent:
+    runner: build
+    cmd: python3 -m tasktree.cli --tasks sub/other.yaml child
+""")
+            (project_root / "sub").mkdir()
+            (project_root / "sub" / "other.yaml").write_text(
+                "tasks:\n  child:\n    cmd: echo child\n"
+            )
+
+            for args in (["parent"], ["--tasks", "sub/other.yaml", "child"]):
+                result = run_tasktree_cli(args, cwd=project_root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_real_docker_different_runner_error(self):
         """

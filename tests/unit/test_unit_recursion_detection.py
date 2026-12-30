@@ -49,7 +49,7 @@ class TestCallChainParsing(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -150,7 +150,7 @@ class TestDirectRecursion(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -198,7 +198,7 @@ class TestIndirectRecursion(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -280,7 +280,7 @@ class TestDeepChainNoCycle(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -319,7 +319,7 @@ class TestErrorMessageFormatting(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -396,7 +396,7 @@ class TestSameTaskDifferentArgs(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -473,7 +473,7 @@ class TestComplexBranchingTopology(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -584,7 +584,7 @@ class TestFullyQualifiedTaskNames(unittest.TestCase):
         self.process_runner = make_process_runner(
             output_type=TaskOutputTypes.ON_ERR, logger=logger_stub
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
     def tearDown(self):
         """Clean up test fixtures."""

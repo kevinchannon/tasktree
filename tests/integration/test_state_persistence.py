@@ -54,7 +54,7 @@ class TestStatePersistence(unittest.TestCase):
                 self.assertIn("completed successfully", strip_ansi_codes(result.stdout))
 
                 # Verify state file was created
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 self.assertTrue(state_file.exists())
 
                 # Verify output was created
@@ -138,7 +138,7 @@ class TestStatePersistence(unittest.TestCase):
                 self.assertEqual(result.exit_code, 0)
 
                 # Verify state file exists
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 self.assertTrue(state_file.exists())
 
                 # Second run - task should skip (fresh)

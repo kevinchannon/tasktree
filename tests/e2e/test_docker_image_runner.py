@@ -187,7 +187,9 @@ tasks:
     def test_docker_reports_what_is_wrong_with_an_image(self):
         for image, said in (
             ("Bad Name", "invalid reference format"),
-            ("localhost:9/tasktree/absent:1", "localhost:9"),
+            # Not localhost: Docker Desktop tries its IPv6 address, which takes
+            # 30 seconds to fail
+            ("127.0.0.1:9/tasktree/absent:1", "127.0.0.1:9"),
         ):
             with self.subTest(image=image):
                 self._write_recipe(image)

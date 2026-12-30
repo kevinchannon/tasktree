@@ -24,7 +24,7 @@ class TestStateManagementCore(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Initial state setup
             state_manager.load()
@@ -32,14 +32,14 @@ class TestStateManagementCore(unittest.TestCase):
             state_manager.save()
 
             # Simulate parent loading state
-            state_manager_parent = StateManager(project_root)
+            state_manager_parent = StateManager(project_root / ".tasktree-state")
             state_manager_parent.load()
 
             # Verify parent has initial state
             self.assertEqual(state_manager_parent.get("task_a").last_run, 100.0)
 
             # Simulate nested call modifying state (writes task_b)
-            state_manager_child = StateManager(project_root)
+            state_manager_child = StateManager(project_root / ".tasktree-state")
             state_manager_child.load()
             state_manager_child.set("task_b", TaskState(last_run=200.0, input_state={}))
             state_manager_child.save()
@@ -58,7 +58,7 @@ class TestStateManagementCore(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Create state with 3 tasks
             state_manager.load()
@@ -73,7 +73,7 @@ class TestStateManagementCore(unittest.TestCase):
             state_manager.save()
 
             # Reload and verify
-            state_manager_verify = StateManager(project_root)
+            state_manager_verify = StateManager(project_root / ".tasktree-state")
             state_manager_verify.load()
             self.assertEqual(state_manager_verify.get("task_a").last_run, 100.0)
             self.assertEqual(state_manager_verify.get("task_b").last_run, 250.0)
@@ -85,7 +85,7 @@ class TestStateManagementCore(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Create initial state
             state_manager.load()
@@ -113,7 +113,7 @@ class TestStateManagementCore(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Start with empty state (no file exists)
             state_manager.load()
@@ -136,12 +136,12 @@ class TestStateManagementCore(unittest.TestCase):
             project_root = Path(tmpdir)
 
             # Parent loads state
-            parent_state = StateManager(project_root)
+            parent_state = StateManager(project_root / ".tasktree-state")
             parent_state.load()
             parent_state.set("parent", TaskState(last_run=100.0, input_state={}))
 
             # Simulate child process writing state (before parent saves)
-            child_state = StateManager(project_root)
+            child_state = StateManager(project_root / ".tasktree-state")
             child_state.load()
             child_state.set("child", TaskState(last_run=200.0, input_state={}))
             child_state.save()
@@ -152,7 +152,7 @@ class TestStateManagementCore(unittest.TestCase):
             parent_state.save()
 
             # Verify final state has both entries
-            verify_state = StateManager(project_root)
+            verify_state = StateManager(project_root / ".tasktree-state")
             verify_state.load()
             self.assertEqual(verify_state.get("parent").last_run, 150.0)
             self.assertEqual(verify_state.get("child").last_run, 200.0)
@@ -200,7 +200,7 @@ class TestEdgeCases(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Task B already ran and has state
             state_manager.load()
@@ -208,7 +208,7 @@ class TestEdgeCases(unittest.TestCase):
             state_manager.save()
 
             # Task A loads state (would call tt B)
-            state_manager_a = StateManager(project_root)
+            state_manager_a = StateManager(project_root / ".tasktree-state")
             state_manager_a.load()
 
             # Verify task B's state exists (would allow skip decision)
@@ -222,7 +222,7 @@ class TestEdgeCases(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Simulate child running
             state_manager.load()
@@ -235,7 +235,7 @@ class TestEdgeCases(unittest.TestCase):
             state_manager.save()
 
             # Verify both exist
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertIsNotNone(verify.get("parent"))
             self.assertIsNotNone(verify.get("child"))
@@ -249,7 +249,7 @@ class TestEdgeCases(unittest.TestCase):
             state_path = project_root / ".tasktree-state"
 
             # Parent loads state (empty)
-            parent_state = StateManager(project_root)
+            parent_state = StateManager(project_root / ".tasktree-state")
             parent_state.load()
 
             # Delete state file (simulates corruption or deletion)
@@ -257,7 +257,7 @@ class TestEdgeCases(unittest.TestCase):
                 state_path.unlink()
 
             # Child creates new state file
-            child_state = StateManager(project_root)
+            child_state = StateManager(project_root / ".tasktree-state")
             child_state.load()
             child_state.set("child", TaskState(last_run=100.0, input_state={}))
             child_state.save()
@@ -268,7 +268,7 @@ class TestEdgeCases(unittest.TestCase):
             parent_state.save()
 
             # Verify final state has both
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertIsNotNone(verify.get("parent"))
             self.assertIsNotNone(verify.get("child"))
@@ -285,7 +285,7 @@ class TestEdgeCases(unittest.TestCase):
             state_path.write_text("{invalid json")
 
             # State manager should handle gracefully
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()  # Should not raise, should start with empty state
 
             # Should be able to write valid state
@@ -293,7 +293,7 @@ class TestEdgeCases(unittest.TestCase):
             state_manager.save()
 
             # Verify recovery
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertEqual(verify.get("task_a").last_run, 100.0)
 
@@ -304,7 +304,7 @@ class TestEdgeCases(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # First run
             state_manager.load()
@@ -317,7 +317,7 @@ class TestEdgeCases(unittest.TestCase):
             state_manager.save()
 
             # Verify state was updated
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertEqual(verify.get("no_output").last_run, 200.0)
 
@@ -330,14 +330,14 @@ class TestEdgeCases(unittest.TestCase):
             project_root = Path(tmpdir)
 
             # First run: both tasks run
-            first_run = StateManager(project_root)
+            first_run = StateManager(project_root / ".tasktree-state")
             first_run.load()
             first_run.set("parent", TaskState(last_run=100.0, input_state={}))
             first_run.set("child", TaskState(last_run=100.0, input_state={"out.txt": 100.0}))
             first_run.save()
 
             # Second run: parent would run (no outputs), child might skip
-            second_run = StateManager(project_root)
+            second_run = StateManager(project_root / ".tasktree-state")
             second_run.load()
             # Parent always updates (no outputs means always runs)
             second_run.set("parent", TaskState(last_run=200.0, input_state={}))
@@ -345,7 +345,7 @@ class TestEdgeCases(unittest.TestCase):
             second_run.save()
 
             # Verify parent updated, child preserved
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertEqual(verify.get("parent").last_run, 200.0)
             self.assertEqual(verify.get("child").last_run, 100.0)
@@ -357,7 +357,7 @@ class TestEdgeCases(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Initial state
             state_manager.load()
@@ -379,7 +379,7 @@ class TestEdgeCases(unittest.TestCase):
             state_manager.save()
 
             # Verify all entries exist
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertEqual(verify.get("child1").last_run, 100.0)
             self.assertEqual(verify.get("child2").last_run, 200.0)
@@ -394,20 +394,20 @@ class TestEdgeCases(unittest.TestCase):
             project_root = Path(tmpdir)
 
             # Cycle 1: Create initial state
-            state1 = StateManager(project_root)
+            state1 = StateManager(project_root / ".tasktree-state")
             state1.load()
             state1.set("task1", TaskState(last_run=100.0, input_state={}))
             state1.save()
 
             # Cycle 2: Add another task
-            state2 = StateManager(project_root)
+            state2 = StateManager(project_root / ".tasktree-state")
             state2.load()
             self.assertIsNotNone(state2.get("task1"))  # Previous entry preserved
             state2.set("task2", TaskState(last_run=200.0, input_state={}))
             state2.save()
 
             # Cycle 3: Add third task
-            state3 = StateManager(project_root)
+            state3 = StateManager(project_root / ".tasktree-state")
             state3.load()
             self.assertIsNotNone(state3.get("task1"))  # First entry still preserved
             self.assertIsNotNone(state3.get("task2"))  # Second entry still preserved
@@ -415,7 +415,7 @@ class TestEdgeCases(unittest.TestCase):
             state3.save()
 
             # Final verification
-            verify = StateManager(project_root)
+            verify = StateManager(project_root / ".tasktree-state")
             verify.load()
             self.assertEqual(verify.get("task1").last_run, 100.0)
             self.assertEqual(verify.get("task2").last_run, 200.0)
@@ -435,7 +435,7 @@ class TestStateHashOptimization(unittest.TestCase):
             state_file = project_root / ".tasktree-state"
 
             # Create initial state
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
             state_manager.set("task_a", TaskState(last_run=100.0, input_state={}))
             state_manager.save()
@@ -458,7 +458,7 @@ class TestStateHashOptimization(unittest.TestCase):
             project_root = Path(tmpdir)
 
             # Create initial state
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
             state_manager.set("task_a", TaskState(last_run=100.0, input_state={}))
             state_manager.save()
@@ -467,7 +467,7 @@ class TestStateHashOptimization(unittest.TestCase):
             initial_hash = state_manager.get_hash()
 
             # Modify state file contents (simulate nested call)
-            state_manager2 = StateManager(project_root)
+            state_manager2 = StateManager(project_root / ".tasktree-state")
             state_manager2.load()
             state_manager2.set("task_b", TaskState(last_run=200.0, input_state={}))
             state_manager2.save()
@@ -484,7 +484,7 @@ class TestStateHashOptimization(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # State file doesn't exist yet
             hash_value = state_manager.get_hash()
@@ -520,7 +520,7 @@ class TestStateHashOptimization(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             # Load state initially so set() won't trigger a load
             state_manager.load()
 
@@ -550,21 +550,6 @@ class TestStateHashOptimization(unittest.TestCase):
 
 class TestDockerEnvironmentSupport(unittest.TestCase):
     """Tests for Phase 2: Docker environment support for nested invocations."""
-
-    def test_state_manager_path_is_colocated_with_project_root(self):
-        """
-        The state file is always co-located with the recipe in the project root.
-        Inside a container the project root is bind-mounted, so nested `tt` calls
-        find the same file there with no special container path handling.
-        """
-        with TemporaryDirectory() as tmpdir:
-            project_root = Path(tmpdir)
-
-            with patch.dict("os.environ", {}, clear=True):
-                state_manager = StateManager(project_root)
-                expected_path = project_root / ".tasktree-state"
-                self.assertEqual(state_manager.state_path, expected_path)
-                self.assertEqual(state_manager.project_root, project_root)
 
     def test_same_docker_runner_uses_shell_execution(self):
         """
@@ -602,7 +587,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -661,7 +646,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -716,7 +701,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -766,7 +751,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -817,7 +802,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -872,7 +857,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -928,7 +913,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -988,7 +973,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -1044,7 +1029,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -1111,7 +1096,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                         variables={},
                     )
 
-                    state_manager = StateManager(project_root)
+                    state_manager = StateManager(project_root / ".tasktree-state")
                     state_manager.load()
 
                     executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
@@ -1163,7 +1148,7 @@ class TestDockerEnvironmentSupport(unittest.TestCase):
                 variables={},
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)

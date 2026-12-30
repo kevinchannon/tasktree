@@ -76,7 +76,7 @@ class TestTemplatesInWorkingDir(WorkingDirTestCase):
                     self.assertEqual(self.tasks_run("main"), [])
                     self.write("sub/in.txt", "second")
                     self.assertEqual(self.tasks_run("main"), ["main"])
-                    (self.root / ".tasktree-state").unlink()
+                    (self.root / ".tasktree/state/tasktree.yaml.state").unlink()
 
 
 class TestDependencyInAnotherFolder(WorkingDirTestCase):
@@ -109,7 +109,7 @@ class TestDependencyInAnotherFolder(WorkingDirTestCase):
                     self.assertEqual(self.tasks_run("main"), [])
                     self.write(f"{folder}/in.txt", "two")
                     self.assertEqual(self.tasks_run("main"), ["first", "main"])
-                    (self.root / ".tasktree-state").unlink()
+                    (self.root / ".tasktree/state/tasktree.yaml.state").unlink()
 
 
 if __name__ == "__main__":

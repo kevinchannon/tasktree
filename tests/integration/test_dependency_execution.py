@@ -212,7 +212,7 @@ class TestDependencyExecution(unittest.TestCase):
             # First run: establish baseline
             # This creates build-artifact.txt and package.tar.gz
             parsed_recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             executor = Executor(
                 parsed_recipe, state_manager, logger_stub, make_process_runner
             )
@@ -302,7 +302,7 @@ class TestDependencyExecution(unittest.TestCase):
 
             # First run: establish baseline
             parsed_recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             executor = Executor(
                 parsed_recipe, state_manager, logger_stub, make_process_runner
             )
