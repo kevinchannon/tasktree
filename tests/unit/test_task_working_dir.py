@@ -37,7 +37,7 @@ class TestTaskWorkingDir(unittest.TestCase):
             recipe_path=self.root / "tasktree.yaml",
         )
         return Executor(
-            recipe, StateManager(self.root, logger_stub), logger_stub, make_process_runner
+            recipe, StateManager(self.root / ".tasktree-state", logger_stub), logger_stub, make_process_runner
         )
 
     def test_a_timestamp_is_the_same_as_in_the_command(self):

@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tasktree.state import StateManager, TaskState, state_file_path
+from tasktree.state import (
+    StateManager,
+    TaskState,
+    create_state_folder,
+    state_file_path,
+)
 
 
 class TestStateFilePath(unittest.TestCase):
@@ -87,6 +92,22 @@ class TestStateFilePath(unittest.TestCase):
         )
 
 
+class TestCreateStateFolder(unittest.TestCase):
+    """
+    Test creating the folder for state files.
+    """
+
+    def test_keeps_an_existing_gitignore(self):
+        with TemporaryDirectory() as tmpdir:
+            create_state_folder(Path(tmpdir))
+            gitignore = Path(tmpdir) / ".tasktree" / "state" / ".gitignore"
+            self.assertEqual(gitignore.read_text(), "*\n")
+
+            gitignore.write_text("changed")
+            create_state_folder(Path(tmpdir))
+            self.assertEqual(gitignore.read_text(), "changed")
+
+
 class TestTaskState(unittest.TestCase):
     """
     """
@@ -126,6 +147,30 @@ class TestTaskState(unittest.TestCase):
         self.assertEqual(TaskState.from_dict(data).task_name, "")
 
 
+class TestStateFileCreation(unittest.TestCase):
+    """
+    Test that the state file's folder does not have to exist beforehand.
+    """
+
+    def setUp(self):
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.state_path = Path(temp_dir.name) / "sub" / "x.yaml.state"
+
+    def test_save_creates_the_folder(self):
+        StateManager(self.state_path).save()
+        self.assertEqual(self.state_path.read_text(), "{}")
+
+    def test_ensure_file_exists_creates_it_and_keeps_its_contents(self):
+        manager = StateManager(self.state_path)
+        manager.ensure_file_exists()
+        self.assertEqual(self.state_path.read_text(), "")
+
+        self.state_path.write_text("{}")
+        manager.ensure_file_exists()
+        self.assertEqual(self.state_path.read_text(), "{}")
+
+
 class TestStateManager(unittest.TestCase):
     """
     """
@@ -136,7 +181,7 @@ class TestStateManager(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Set some state
             state = TaskState(
@@ -146,7 +191,7 @@ class TestStateManager(unittest.TestCase):
             state_manager.save()
 
             # Create new state manager and load
-            new_state_manager = StateManager(project_root)
+            new_state_manager = StateManager(project_root / ".tasktree-state")
             new_state_manager.load()
             loaded_state = new_state_manager.get("abc12345")
 
@@ -160,7 +205,7 @@ class TestStateManager(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Set state for multiple tasks
             state_manager.set("abc12345", TaskState(last_run=1234567890.0))
@@ -182,7 +227,7 @@ class TestStateManager(unittest.TestCase):
         Test the name-aware pruning rule.
         """
         with TemporaryDirectory() as tmpdir:
-            state_manager = StateManager(Path(tmpdir))
+            state_manager = StateManager(Path(tmpdir) / ".tasktree-state")
 
             state_manager.set(
                 "aaa11111", TaskState(last_run=1.0, task_name="deleted-task")
@@ -221,7 +266,7 @@ class TestStateManager(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Set some state
             state_manager.set("abc12345", TaskState(last_run=1234567890.0))
@@ -248,7 +293,7 @@ class TestStateErrors(unittest.TestCase):
             state_file.write_text("{ invalid json content }")
 
             # StateManager should handle this gracefully and start with empty state
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             state_manager.load()
 
             # Should have empty state (corrupted file ignored)
@@ -259,7 +304,7 @@ class TestStateErrors(unittest.TestCase):
             state_manager.save()
 
             # Should be able to load the new state
-            state_manager2 = StateManager(project_root)
+            state_manager2 = StateManager(project_root / ".tasktree-state")
             state_manager2.load()
             self.assertIsNotNone(state_manager2.get("new_key"))
 
@@ -277,7 +322,7 @@ class TestStateWrittenByAnOlderVersion(unittest.TestCase):
         (tmpdir / ".tasktree-state").write_text(
             json.dumps({cache_key: {"last_run": 1.0, "input_state": {"a.txt": 2.0}}})
         )
-        manager = StateManager(tmpdir)
+        manager = StateManager(tmpdir / ".tasktree-state")
         manager.load()
         return manager
 

@@ -46,7 +46,7 @@ class StatePruningTestCase(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
 
     def state_entries(self) -> dict:
-        with open(self.project_root / ".tasktree-state", "r") as f:
+        with open(self.project_root / ".tasktree/state/tasktree.yaml.state", "r") as f:
             return json.load(f)
 
     def state_task_names(self) -> set:

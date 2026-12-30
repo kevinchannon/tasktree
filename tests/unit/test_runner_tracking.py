@@ -215,7 +215,7 @@ class TestCheckRunnerChanged(unittest.TestCase):
             recipe_path=self.project_root / "tasktree.yaml",
             runners={"test": self.runner},
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
 
         self.executor = Executor(
             self.recipe, self.state_manager, logger_stub, make_process_runner
@@ -349,7 +349,7 @@ class TestCheckRunnerChangedDocker(unittest.TestCase):
             recipe_path=self.project_root / "tasktree.yaml",
             runners={"builder": self.runner},
         )
-        self.state_manager = StateManager(self.project_root)
+        self.state_manager = StateManager(self.project_root / ".tasktree-state")
         self.executor = Executor(
             self.recipe, self.state_manager, logger_stub, make_process_runner
         )

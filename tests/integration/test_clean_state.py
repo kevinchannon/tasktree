@@ -48,7 +48,7 @@ class TestCleanState(unittest.TestCase):
                 self.assertEqual(result.exit_code, 0)
 
                 # Verify state file was created
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 self.assertTrue(state_file.exists())
 
                 result = self.runner.invoke(app, ["--clean"], env=self.env)
@@ -69,7 +69,7 @@ class TestCleanState(unittest.TestCase):
             copy_fixture_files("clean_when_no_state_file", project_root)
 
             # State file doesn't exist yet
-            state_file = project_root / ".tasktree-state"
+            state_file = project_root / ".tasktree/state/tasktree.yaml.state"
             self.assertFalse(state_file.exists())
 
             original_cwd = os.getcwd()

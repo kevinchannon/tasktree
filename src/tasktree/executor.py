@@ -1512,11 +1512,10 @@ class Executor:
             docker_env_vars[self.TT_FORCE_ENV_VAR] = "1"
 
         # The state file lives in the project root, which is bind-mounted into the
-        # container, so nested `tt` calls read/write the same .tasktree-state with no
+        # container, so nested `tt` calls read/write the same state file with no
         # special mount. Ensure it exists so the bind mount (the repo) already
         # contains it before the container starts.
-        if not self.state.state_path.exists():
-            self.state.state_path.touch()
+        self.state.ensure_file_exists()
 
         # Create modified environment with merged env vars using dataclass replace
         modified_env = replace(env, env_vars=docker_env_vars)

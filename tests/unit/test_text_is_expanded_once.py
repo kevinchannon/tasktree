@@ -43,7 +43,7 @@ class FilledInCommandTestCase(unittest.TestCase):
         recipe = parse_recipe(self.root / "tasktree.yaml", root_task=task_name)
         recipe.evaluate_variables(task_name)
         executor = Executor(
-            recipe, StateManager(self.root, logger_stub), logger_stub, make_process_runner
+            recipe, StateManager(self.root / ".tasktree-state", logger_stub), logger_stub, make_process_runner
         )
         with patch.object(executor, "_run_command_as_script") as run:
             executor.execute_task(task_name, TaskOutputTypes.ALL, {"who": "ada"})
@@ -341,7 +341,7 @@ class TestVariablesFilledInWhereTheyAreUsed(FilledInCommandTestCase):
             recipe_path=self.root / "tasktree.yaml",
         )
         executor = Executor(
-            recipe, StateManager(self.root, logger_stub), logger_stub, make_process_runner
+            recipe, StateManager(self.root / ".tasktree-state", logger_stub), logger_stub, make_process_runner
         )
         hashes = set()
         for path in ("a.txt", "b.txt"):

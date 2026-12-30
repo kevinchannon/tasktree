@@ -97,7 +97,7 @@ class TestExampleRecipe(unittest.TestCase):
                 0,
                 f"First transform failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
             )
-            state_file = project_root / ".tasktree-state"
+            state_file = project_root / ".tasktree/state/tasktree.yaml.state"
             self.assertTrue(state_file.exists(), "state file not created after first run")
 
             # Clear state

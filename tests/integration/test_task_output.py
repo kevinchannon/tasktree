@@ -137,7 +137,7 @@ class TestStdoutOnlyProcessRunnerIntegration(unittest.TestCase):
             recipe = parse_recipe(recipe_file)
 
             # Create state manager and executor
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             state_manager.load()
             executor = Executor(
                 recipe,
@@ -190,7 +190,7 @@ class TestStdoutOnlyProcessRunnerIntegration(unittest.TestCase):
             recipe = parse_recipe(recipe_file)
 
             # Create state manager and executor
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             state_manager.load()
             executor = Executor(
                 recipe,
@@ -225,7 +225,7 @@ class TestStdoutOnlyProcessRunnerIntegration(unittest.TestCase):
             recipe = parse_recipe(recipe_file)
 
             # Create state manager and executor
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree/state/tasktree.yaml.state")
             state_manager.load()
             executor = Executor(
                 recipe,

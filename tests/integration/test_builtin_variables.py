@@ -44,7 +44,7 @@ class TestBuiltinVariables(unittest.TestCase):
 
         # Parse recipe and execute task
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("test-vars", TaskOutputTypes.ALL)
@@ -93,7 +93,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_timestamps", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("test-timestamp", TaskOutputTypes.ALL)
@@ -117,7 +117,7 @@ class TestBuiltinVariables(unittest.TestCase):
         subdir.mkdir()
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("test-workdir", TaskOutputTypes.ALL)
@@ -133,7 +133,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_multiline", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("test-multiline", TaskOutputTypes.ALL)
@@ -153,7 +153,7 @@ class TestBuiltinVariables(unittest.TestCase):
 
         # Parse with explicit project_root (current directory)
         recipe = parse_recipe(recipe_path, project_root=Path(self.test_dir))
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("test-recipe-dir", TaskOutputTypes.ALL)
@@ -176,7 +176,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_mixed_vars", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task(
@@ -204,7 +204,7 @@ class TestBuiltinVariables(unittest.TestCase):
         task_dir.mkdir()
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("build-task", TaskOutputTypes.ALL)
@@ -231,7 +231,7 @@ class TestBuiltinVariables(unittest.TestCase):
 
         # Parse recipe
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
 
         # Mock the docker subprocess calls to capture the command
@@ -336,7 +336,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_uid_gid", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         executor.execute_task("test-vars", TaskOutputTypes.ALL)
@@ -367,7 +367,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_uid_gid", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -395,7 +395,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_uid_gid_runner_field", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -422,7 +422,7 @@ class TestBuiltinVariables(unittest.TestCase):
         copy_fixture_files("builtin_vars_uid_gid", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
 
         docker_build_command = None
@@ -477,7 +477,7 @@ class TestBuiltinVariables(unittest.TestCase):
 
             # Parse recipe
             recipe = parse_recipe(self.recipe_file)
-            state = StateManager(recipe.project_root)
+            state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
             state.load()
             executor = Executor(recipe, state, logger_stub, make_process_runner)
 
@@ -566,7 +566,7 @@ class TestBuiltinVariables(unittest.TestCase):
 
         # Parse recipe
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
 

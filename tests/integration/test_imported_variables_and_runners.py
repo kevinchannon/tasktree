@@ -43,7 +43,7 @@ class TestMultiLevelImportVariablesAndRunners(unittest.TestCase):
                 self.assertIn("hello from level3", stripped)
 
                 # Clear state so tasks re-run
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 if state_file.exists():
                     state_file.unlink()
 
@@ -120,7 +120,7 @@ class TestMultiLevelImportVariablesAndRunners(unittest.TestCase):
                 self.assertIn("from base", stripped)
 
                 # Clear state
-                state_file = project_root / ".tasktree-state"
+                state_file = project_root / ".tasktree/state/tasktree.yaml.state"
                 if state_file.exists():
                     state_file.unlink()
 

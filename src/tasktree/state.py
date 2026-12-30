@@ -23,6 +23,9 @@ def state_file_path(recipe_path: Path, project_root: Path) -> Path:
     Args:
     recipe_path: The recipe file, relative to the current folder or absolute
     project_root: Root directory of the project
+
+    Returns:
+    Absolute path of the state file, which may not exist yet
     """
     # Only the folder is resolved: a recipe that is a symlink has the
     # {{ tt.recipe_dir }} of the link, so it needs state separate from its target's
@@ -37,6 +40,18 @@ def state_file_path(recipe_path: Path, project_root: Path) -> Path:
     # The suffix keeps an input such as **/*.yaml from matching the state file,
     # which changes on every run
     return root / STATE_DIR / mirrored.with_name(f"{mirrored.name}.state")
+
+
+def create_state_folder(project_root: Path) -> None:
+    """
+    Create the folder for state files, which git ignores without the user
+    having to ask it to.
+    """
+    state_dir = project_root / STATE_DIR
+    state_dir.mkdir(parents=True, exist_ok=True)
+    gitignore = state_dir / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*\n", encoding="utf-8")
 
 
 def _path_for_recipe_outside_project(recipe: Path) -> Path:
@@ -87,27 +102,19 @@ class TaskState:
 
 class StateManager:
     """
-    Manages the .tasktree-state file.
+    Manages a recipe's state file.
     """
 
-    STATE_FILE = ".tasktree-state"
-
-    def __init__(self, project_root: Path, logger: Optional[Logger] = None):
+    def __init__(self, state_path: Path, logger: Optional[Logger] = None):
         """
         Initialize state manager.
 
         Args:
-        project_root: Root directory of the project
+        state_path: The recipe's state file, as given by state_file_path
         logger: Optional logger for diagnostic output
         """
         self.logger = logger
-
-        # The state file is always co-located with the recipe in the project root.
-        # Inside a containerised runner the project root is bind-mounted (at its own
-        # path by default), so nested `tt` calls find the very same state file here
-        # without any special container-specific path handling.
-        self.project_root = project_root
-        self.state_path = project_root / self.STATE_FILE
+        self.state_path = state_path
 
         self._state: dict[str, TaskState] = {}
         self._loaded = False
@@ -144,8 +151,16 @@ class StateManager:
         if self.logger:
             self.logger.trace(f"Saving state to '{self.state_path}' ({len(self._state)} task state(s))")
         data = {key: value.to_dict() for key, value in self._state.items()}
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
+
+    def ensure_file_exists(self) -> None:
+        """
+        Create an empty state file if there is none.
+        """
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.touch()
 
     def get(self, cache_key: str) -> TaskState | None:
         """

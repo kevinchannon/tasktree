@@ -44,7 +44,7 @@ class TestWindowsPowershellRunner(unittest.TestCase):
         copy_fixture_files("powershell_runner", Path(self.test_dir))
 
         recipe = parse_recipe(self.recipe_file)
-        state = StateManager(recipe.project_root)
+        state = StateManager(recipe.project_root / ".tasktree/state/tasktree.yaml.state")
         state.load()
         executor = Executor(recipe, state, logger_stub, make_process_runner)
         statuses = executor.execute_task("one", TaskOutputTypes.ALL)

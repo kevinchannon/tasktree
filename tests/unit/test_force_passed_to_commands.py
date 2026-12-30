@@ -31,7 +31,7 @@ class ForceTestCase(unittest.TestCase):
             variables={},
         )
         self.executor = Executor(
-            recipe, StateManager(root), logger_stub, make_process_runner
+            recipe, StateManager(root / ".tasktree-state"), logger_stub, make_process_runner
         )
 
 

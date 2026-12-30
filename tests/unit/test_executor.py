@@ -41,7 +41,7 @@ class TestTaskStatus(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "build": Task(name="build", cmd="cargo build", outputs=["target/bin"])
             }
@@ -68,7 +68,7 @@ class TestTaskStatus(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="cargo test")}
             recipe = Recipe(
                 tasks=tasks,
@@ -101,7 +101,7 @@ class TestTaskStatus(unittest.TestCase):
             output_file.write_text("output")
 
             # Create state with old mtime
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -154,7 +154,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"build": Task(name="build", cmd="cargo build")}
             recipe = Recipe(
                 tasks=tasks,
@@ -185,7 +185,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "lint": Task(name="lint", cmd="cargo clippy"),
                 "build": Task(name="build", cmd="cargo build", deps=["lint"]),
@@ -214,7 +214,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "deploy": Task(
                     name="deploy",
@@ -254,7 +254,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="echo hello")}
             recipe = Recipe(
                 tasks=tasks,
@@ -296,7 +296,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="echo hello")}
             recipe = Recipe(
                 tasks=tasks,
@@ -326,7 +326,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="echo hello\necho world")}
             recipe = Recipe(
                 tasks=tasks,
@@ -366,7 +366,7 @@ class TestExecutor(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="echo hello\necho world")}
             recipe = Recipe(
                 tasks=tasks,
@@ -438,7 +438,7 @@ class TestExecutor(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="Write-Output hello")}
             recipe = Recipe(
                 tasks=tasks,
@@ -479,7 +479,7 @@ class TestResolveInterpreter(unittest.TestCase):
             default_runner=default_runner,
         )
         return Executor(
-            recipe, StateManager(project_root), logger_stub, make_process_runner
+            recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
         )
 
     def test_cli_override_takes_highest_precedence(self):
@@ -566,7 +566,7 @@ class TestResolveEnvironment(unittest.TestCase):
             default_interpreter=default_interpreter,
         )
         return Executor(
-            recipe, StateManager(project_root), logger_stub, make_process_runner
+            recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
         )
 
     def _docker_executor(self, interpreters=None):
@@ -742,7 +742,7 @@ class TestShebangWarning(unittest.TestCase):
             recipe_path=project_root / "tasktree.yaml",
         )
         logger = MagicMock()
-        ex = Executor(recipe, StateManager(project_root), logger, make_process_runner)
+        ex = Executor(recipe, StateManager(project_root / ".tasktree-state"), logger, make_process_runner)
         return ex, logger
 
     @unittest.skipIf(platform.system() == "Windows", "Unix-only: mismatch warning test")
@@ -820,7 +820,7 @@ class TestMissingOutputs(unittest.TestCase):
             output_file.write_text("output")
 
             # Create state
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -865,7 +865,7 @@ class TestMissingOutputs(unittest.TestCase):
             # Do NOT create output file - it's missing
 
             # Create state (task ran before)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -910,7 +910,7 @@ class TestMissingOutputs(unittest.TestCase):
             output1.write_text("output1")
             # output2.txt is missing
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -948,7 +948,7 @@ class TestMissingOutputs(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             task = Task(
                 name="build",
@@ -976,7 +976,7 @@ class TestMissingOutputs(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             task = Task(name="test", cmd="echo test")  # No inputs
 
@@ -1009,7 +1009,7 @@ class TestMissingOutputs(unittest.TestCase):
             output_file = subdir / "output.txt"
             output_file.write_text("output")
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -1054,7 +1054,7 @@ class TestMissingOutputs(unittest.TestCase):
             dist_dir = project_root / "dist"
             dist_dir.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -1110,7 +1110,7 @@ tasks:
             from tasktree.state import StateManager
 
             recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             with self.assertRaises(ExecutionError) as cm:
@@ -1137,7 +1137,7 @@ tasks:
             from tasktree.state import StateManager
 
             recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             with self.assertRaises((ExecutionError, FileNotFoundError, OSError)):
@@ -1162,7 +1162,7 @@ tasks:
             from tasktree.state import StateManager
 
             recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             with self.assertRaises(ExecutionError):
@@ -1194,7 +1194,7 @@ tasks:
             from tasktree.state import StateManager
 
             recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             with self.assertRaises((ExecutionError, PermissionError, OSError)):
@@ -1220,7 +1220,7 @@ tasks:
             from tasktree.state import StateManager
 
             recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             with self.assertRaises(ExecutionError) as cm:
@@ -1255,7 +1255,7 @@ tasks:
             from tasktree.state import StateManager
 
             recipe = parse_recipe(recipe_path)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Should not raise - tt.task_name is allowed in working_dir
@@ -1281,7 +1281,7 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             original_mtime = input_file.stat().st_mtime
 
             # Create state with old mtime
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             task = Task(name="build", cmd="cat input.txt", inputs=["input.txt"])
 
             # Create cached state with original mtime
@@ -1327,7 +1327,7 @@ class TestExecutorPrivateMethods(unittest.TestCase):
                 recipe_path=project_root / "tasktree.yaml",
                 runners={"shell": runner},
             )
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Cached state records an older mtime, simulating dep output that changed since last run
@@ -1347,7 +1347,7 @@ class TestExecutorPrivateMethods(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Task declares outputs but files don't exist
             task = Task(
@@ -1376,7 +1376,7 @@ class TestExecutorPrivateMethods(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             bin_dir = project_root / "bin"
             bin_dir.mkdir()
@@ -1429,7 +1429,7 @@ class TestExecutorPrivateMethods(unittest.TestCase):
                 project_root=project_root,
                 recipe_path=project_root / "tasktree.yaml",
             )
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Cached state records exe1 and exe2 from a previous run where both existed
@@ -1456,7 +1456,7 @@ class TestExecutorPrivateMethods(unittest.TestCase):
                 recipe_path=project_root / "tasktree.yaml",
             )
             executor = Executor(
-                recipe, StateManager(project_root), logger_stub, make_process_runner
+                recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
             )
             process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
             executor._update_state(task, {}, process_runner)
@@ -1485,7 +1485,7 @@ class TestUidGidBuiltinVariables(unittest.TestCase):
             project_root=project_root,
             recipe_path=project_root / "tasktree.yaml",
         )
-        state_manager = StateManager(project_root)
+        state_manager = StateManager(project_root / ".tasktree-state")
         return Executor(recipe, state_manager, logger_stub, make_process_runner)
 
     @unittest.skipIf(
@@ -1540,7 +1540,7 @@ class TestOnlyMode(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "lint": Task(name="lint", cmd="echo linting"),
                 "build": Task(name="build", cmd="echo building", deps=["lint"]),
@@ -1575,7 +1575,7 @@ class TestOnlyMode(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "lint": Task(name="lint", cmd="echo linting"),
                 "build": Task(name="build", cmd="echo building", deps=["lint"]),
@@ -1617,7 +1617,7 @@ class TestOnlyMode(unittest.TestCase):
             output_file.write_text("output")
 
             # Create state
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             from tasktree.hasher import hash_task, make_cache_key
 
             task = Task(
@@ -1676,7 +1676,7 @@ class TestMultilineExecution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Use relative path for output
             multiline_cmd = """echo "line1" > output.txt
@@ -1734,7 +1734,7 @@ class TestNixTaskExecution(unittest.TestCase):
                 runners={"nix": runner},
             )
             executor = Executor(
-                recipe, StateManager(project_root), logger_stub, make_process_runner
+                recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
             )
 
             executor.execute_task("probe", TaskOutputTypes.ALL)
@@ -1761,7 +1761,7 @@ class TestNixTaskExecution(unittest.TestCase):
                 recipe_path=project_root / "tasktree.yaml",
             )
             executor = Executor(
-                recipe, StateManager(project_root), logger_stub, make_process_runner
+                recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
             )
 
             executor.execute_task("plain", TaskOutputTypes.ALL)
@@ -1782,7 +1782,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Create runners
             from tasktree.parser import Runner
@@ -1815,7 +1815,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             from tasktree.parser import Runner
 
@@ -1845,7 +1845,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             from tasktree.parser import Runner
 
@@ -1872,7 +1872,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             tasks = {"build": Task(name="build", cmd="echo hello")}
             recipe = Recipe(
@@ -1893,7 +1893,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             from tasktree.parser import Runner
 
@@ -1928,7 +1928,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # No runners defined, task has no runner
             tasks = {"build": Task(name="build", cmd="echo hello")}
@@ -1949,7 +1949,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             tasks = {"build": Task(name="build", cmd="echo hello")}
             recipe = Recipe(
@@ -1977,7 +1977,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             from tasktree.parser import Runner
 
@@ -2041,7 +2041,7 @@ class TestRunnerResolution(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 # Create task with env placeholder
                 tasks = {
@@ -2082,7 +2082,7 @@ class TestRunnerResolution(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 # Create subdirectory
                 (project_root / "mydir").mkdir()
@@ -2123,7 +2123,7 @@ class TestRunnerResolution(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             tasks = {
                 "test": Task(
@@ -2161,7 +2161,7 @@ class TestTaskOutputParameter(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {"test": Task(name="test", cmd="echo test")}
             recipe = Recipe(
                 tasks=tasks,
@@ -2192,7 +2192,7 @@ class TestTaskOutputParameter(unittest.TestCase):
     def test_task_specific_task_output_types_is_respected(self):
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "test": Task(
                     name="test", cmd="echo test", task_output=TaskOutputTypes.ERR
@@ -2223,7 +2223,7 @@ class TestTaskOutputParameter(unittest.TestCase):
     def test_task_cli_task_output_types_overrides_specific_value_is_respected(self):
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             tasks = {
                 "test": Task(
                     name="test", cmd="echo test", task_output=TaskOutputTypes.ERR
@@ -2263,7 +2263,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             task = Task(name="test", cmd="echo test")
             recipe = Recipe(
@@ -2292,7 +2292,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 recipe = Recipe(
                     tasks={},
@@ -2347,7 +2347,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 recipe = Recipe(
                     tasks={},
@@ -2415,7 +2415,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         )
 
         filled = Executor(
-            recipe, StateManager(Path("/project")), logger_stub, make_process_runner
+            recipe, StateManager(Path("/project") / ".tasktree-state"), logger_stub, make_process_runner
         )._substitute_builtin_in_runner(runner, {})
 
         self.assertEqual(
@@ -2442,7 +2442,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 recipe = Recipe(
                     tasks={},
@@ -2489,7 +2489,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             recipe = Recipe(
                 tasks={},
@@ -2524,7 +2524,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 recipe = Recipe(
                     tasks={},
@@ -2575,7 +2575,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             recipe = Recipe(
                 tasks={},
@@ -2610,7 +2610,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 recipe = Recipe(
                     tasks={},
@@ -2652,7 +2652,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             recipe = Recipe(
                 tasks={},
@@ -2687,7 +2687,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         try:
             with TemporaryDirectory() as tmpdir:
                 project_root = Path(tmpdir)
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
 
                 recipe = Recipe(
                     tasks={},
@@ -2729,7 +2729,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             recipe = Recipe(
                 tasks={},
@@ -2766,7 +2766,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
 
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             recipe = Recipe(
                 tasks={},
@@ -2801,7 +2801,7 @@ class TestExecutorProcessRunner(unittest.TestCase):
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             recipe = Recipe(
                 tasks={},
@@ -2845,7 +2845,7 @@ class TestGetSessionDefaultRunner(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -2868,7 +2868,7 @@ class TestGetSessionDefaultRunner(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -2890,7 +2890,7 @@ class TestGetSessionDefaultRunner(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -2924,7 +2924,7 @@ runners:
 """
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -2947,7 +2947,7 @@ runners:
         # Create a temporary directory without a config file
         with tempfile.TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -2973,7 +2973,7 @@ runners:
             config_path = project_root / ".tasktree-config.yml"
             config_path.write_text("invalid: yaml: content:")
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3011,7 +3011,7 @@ runners:
             subdir = project_root / "subdir" / "nested"
             subdir.mkdir(parents=True)
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3048,7 +3048,7 @@ runners:
 
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3095,7 +3095,7 @@ runners:
 """
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3133,7 +3133,7 @@ runners:
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3165,7 +3165,7 @@ runners:
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3204,7 +3204,7 @@ runners:
 
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3244,7 +3244,7 @@ runners:
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3297,7 +3297,7 @@ runners:
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3333,7 +3333,7 @@ runners:
                 project_root = Path(tmpdir) / "project"
                 project_root.mkdir(exist_ok=True)
 
-                state_manager = StateManager(project_root)
+                state_manager = StateManager(project_root / ".tasktree-state")
                 recipe = Recipe(
                     tasks={},
                     project_root=project_root,
@@ -3365,7 +3365,7 @@ runners:
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3397,7 +3397,7 @@ runners:
             project_root = Path(tmpdir) / "project"
             project_root.mkdir()
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3431,7 +3431,7 @@ runners:
             config_path = project_root / ".tasktree-config.yml"
             config_path.write_text("invalid: yaml: content:")
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3473,7 +3473,7 @@ runners:
 """
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3509,7 +3509,7 @@ runners:
 """
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3551,7 +3551,7 @@ runners:
 """
             )
 
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
             recipe = Recipe(
                 tasks={},
                 project_root=project_root,
@@ -3591,7 +3591,7 @@ class TestPinnedRunnerValidation(unittest.TestCase):
         """Test that pinned task without runner raises ValueError."""
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Create task with pin_runner but no runner
             task = Task(name="build", cmd="make", pin_runner=True, runner="")
@@ -3615,7 +3615,7 @@ class TestPinnedRunnerValidation(unittest.TestCase):
         """Test that pinned task with runner does not raise error."""
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Create task with both pin_runner and runner
             task = Task(name="build", cmd="make", pin_runner=True, runner="docker")
@@ -3636,7 +3636,7 @@ class TestPinnedRunnerValidation(unittest.TestCase):
         """Test that non-pinned task without runner uses default runner."""
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            state_manager = StateManager(project_root)
+            state_manager = StateManager(project_root / ".tasktree-state")
 
             # Create task without pin_runner or runner
             task = Task(name="build", cmd="make", pin_runner=False, runner="")
@@ -3694,7 +3694,7 @@ class TestPatternRendering(unittest.TestCase):
         )
         recipe.evaluated_variables = variables or {}
         return Executor(
-            recipe, StateManager(project_root), logger_stub, make_process_runner
+            recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
         )
 
     def test_renders_a_filter_the_regex_pass_could_not_express(self):
@@ -3809,7 +3809,7 @@ class TestSelfNamespaceRendering(unittest.TestCase):
         )
         recipe.evaluated_variables = variables or {}
         return Executor(
-            recipe, StateManager(project_root), logger_stub, make_process_runner
+            recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
         )
 
     def _render(self, executor: Executor, task: Task, text: str) -> str:
