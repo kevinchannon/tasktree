@@ -29,6 +29,12 @@ says what changes for someone using `tt`.
 - **`--clean` removes the state of every recipe** in the project, including a
   `.tasktree-state` from an older version.
 
+### Installing with Nix
+
+- **Each release can be used as a Nix flake**, to provide `tt` and `tt-lsp` in a
+  project's devShell, or to run `tt` without installing it. The user guide says
+  how.
+
 ## 1.5.0
 
 ### Before you upgrade
