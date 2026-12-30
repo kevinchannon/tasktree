@@ -3,7 +3,7 @@
 User-visible changes. GitHub releases list the merged pull requests; this file
 says what changes for someone using `tt`.
 
-## Unreleased
+## 1.5.0
 
 ### Before you upgrade
 
@@ -274,12 +274,11 @@ what they depend on.
   They never worked; they were silently accepted.
 - **Every task that references a `var.*` or `env.*` value re-runs once** after
   upgrade, because those values are now part of its hash. One-time.
-- **A change to a referenced environment variable now re-runs a task.** v1.3.2
-  never noticed. Only *referenced* variables count — inherited environment
-  still does not trigger a re-run. The corollary, raised in review and now in
-  `src/tasktree/README.md`: referencing a value that changes every run
-  (`{{ env.CI_JOB_ID }}`) makes the task run every time, and the way to use
-  such a value without that is to read it inside the command instead.
+- **A change to a referenced environment variable now re-runs a task.** It used
+  to go unnoticed. Only variables that the recipe refers to count; a change to
+  any other does not re-run a task. Referring to a value that changes every run,
+  such as `{{ env.CI_JOB_ID }}`, makes the task run every time. To avoid that,
+  read the value inside the command instead, as `$CI_JOB_ID`.
 - **A task with a variable in an output path re-runs once** after upgrade: its
   hash now holds the unrendered template plus the value behind it.
 - **A dependency named as a bare string now gets its argument defaults**, so
