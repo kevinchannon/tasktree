@@ -820,7 +820,21 @@ uid=501 gid=20(dialout) groups=20(dialout)
 HOME=/
 ```
 
-The fix belongs in the image, not in TaskTree: give the Dockerfile a build-arg-driven user creation step, guarded so it's skipped when the base image already ships that UID (e.g. `ubuntu`, `node`, `postgres` images commonly ship UID 1000):
+Most of these tools only need `$HOME` to be a folder they can write to. Set it on the runner, which works for both `image` and `dockerfile` runners:
+
+```yaml
+runners:
+  py:
+    type: containerised
+    engine: docker
+    image: python:3.12-slim
+    env_vars: { HOME: /tmp }
+    volumes: ["./.cache/pip:/tmp/.cache/pip"]    # Optional: keeps pip's cache
+```
+
+Without a volume, whatever is written there is lost when the container exits. Create the host folder of a volume before you run the task, because Docker may otherwise create it as root.
+
+Setting `HOME` does not give the user a name, so `whoami` still fails, as do tools that look the user up in `passwd` instead of using `$HOME`, such as `ssh`. If you need those, add the user to the image. Give the Dockerfile a build-arg-driven user creation step, guarded so it's skipped when the base image already ships that UID (e.g. `ubuntu`, `node`, `postgres` images commonly ship UID 1000):
 
 ```dockerfile
 ARG UID=1000
