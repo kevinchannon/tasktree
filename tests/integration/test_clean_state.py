@@ -5,6 +5,7 @@ import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from typer.testing import CliRunner
 
@@ -126,6 +127,29 @@ class TestWhatCleanRemoves(unittest.TestCase):
         other.touch()
         self.tt("--clean")
         self.assertTrue(other.exists())
+
+    @unittest.skipIf(os.name == "nt", "Symlinks need extra rights on Windows")
+    def test_removes_a_link_but_not_the_folder_it_points_to(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "kept.txt").touch()
+        state_dir = self.root / ".tasktree" / "state"
+        state_dir.parent.mkdir()
+        state_dir.symlink_to(elsewhere, target_is_directory=True)
+        self.assertIn("Removed", self.tt("--clean"))
+        self.assertFalse(state_dir.is_symlink())
+        self.assertTrue((elsewhere / "kept.txt").exists())
+
+    def test_says_why_state_cannot_be_removed(self):
+        self.tt("build")
+        with patch(
+            "tasktree.cli_commands.clean_state.shutil.rmtree",
+            side_effect=PermissionError(13, "Permission denied", "[x].state"),
+        ):
+            result = CliRunner().invoke(app, ["--clean"], env={"NO_COLOR": "1"})
+        self.assertEqual(result.exit_code, 1)
+        self.assertIsInstance(result.exception, SystemExit)
+        self.assertIn("Permission denied: '[x].state'", " ".join(result.output.split()))
 
 
 if __name__ == "__main__":

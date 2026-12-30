@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 import typer
+from rich.markup import escape
 
 from tasktree.cli_commands import get_action_success_string
 from tasktree.logging import Logger
@@ -28,11 +29,16 @@ def clean_state(logger: Logger, tasks_file: Optional[str] = None) -> None:
     recipe_path, project_root = located
     project_root = project_root or recipe_path.parent
 
-    removed = [
-        path
-        for path in (project_root / STATE_DIR, project_root / OLD_STATE_FILE)
-        if _remove(path)
-    ]
+    try:
+        removed = [
+            path
+            for path in (project_root / STATE_DIR, project_root / OLD_STATE_FILE)
+            if _remove(path)
+        ]
+    except OSError as e:
+        logger.error(f"[red]Could not remove all of the state: {escape(str(e))}[/red]")
+        raise typer.Exit(1)
+
     if not removed:
         logger.info(f"[yellow]No state found in {project_root}[/yellow]")
         return
@@ -44,9 +50,12 @@ def clean_state(logger: Logger, tasks_file: Optional[str] = None) -> None:
 
 def _remove(path: Path) -> bool:
     """
-    Remove a file or folder, and return whether there was one.
+    Remove a file or folder, and return whether there was one. Only the link
+    is removed if it is one, as what it points to may not be ours.
     """
-    if path.is_dir():
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_dir():
         shutil.rmtree(path)
     elif path.exists():
         path.unlink()
