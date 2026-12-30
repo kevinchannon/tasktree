@@ -175,6 +175,46 @@ pipx install --python python3.12 tasktree
 pipx install --python /path/to/python3.12 tasktree
 ```
 
+### With Nix
+
+From version 1.6.0, each release can be used as a [Nix flake](https://nix.dev/concepts/flakes.html), on Linux and on Macs with Apple silicon. To provide `tt` in a project's devShell, add the release to the project's `flake.nix`:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    tasktree = {
+      url = "https://github.com/kevinchannon/tasktree/releases/download/v1.6.0/tasktree-1.6.0.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { nixpkgs, tasktree, ... }:
+    let
+      system = "x86_64-linux"; # Or aarch64-linux, or aarch64-darwin for a Mac
+      pkgs = nixpkgs.legacyPackages.${system};
+    in {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [ tasktree.packages.${system}.default ];
+      };
+    };
+}
+```
+
+This also provides `tt-lsp`, the language server.
+
+To upgrade, change the version in the URL, where it appears twice. `nix flake update` does not move to a new release. The URL is that of the `.tar.gz` file on the [release's page](https://github.com/kevinchannon/tasktree/releases).
+
+If the build says that a dependency is missing or is the wrong version, your `nixpkgs` may be too old. Update it, or remove the `follows` line to use the one that Task Tree is tested with.
+
+To run Task Tree without installing it:
+
+```bash
+nix run https://github.com/kevinchannon/tasktree/releases/download/v1.6.0/tasktree-1.6.0.tar.gz -- --list
+```
+
+For the latest unreleased version, use `github:kevinchannon/tasktree` as the URL. `tt --version` then shows the commit in place of a release's version.
+
 ### From Source
 
 For the latest unreleased version from GitHub:

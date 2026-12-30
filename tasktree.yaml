@@ -44,7 +44,7 @@ tasks:
       - src/**/*.py
       - src/tasktree/README.md
       - schema/*.json
-      - '{pyproject.toml,uv.lock,.python-version}'
+      - '{pyproject.toml,uv.lock,.python-version,flake.nix,flake.lock,LICENSE}'
       - tests/{{ arg.suite }}/**/*.{py,yaml,nix,lock}
       - tests/{*,helpers/*}.py
       - tests/fixtures/**
