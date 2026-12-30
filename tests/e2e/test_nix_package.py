@@ -90,6 +90,7 @@ class TestNixPackage(unittest.TestCase):
         self.assertIn("task-tree version", result.stdout)
 
     def test_tt_finds_the_recipe_schema(self):
+        """The schema is outside the package, so the wheel must carry a copy."""
         result = self._run("tt", "--schema")
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
