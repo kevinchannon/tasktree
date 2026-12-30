@@ -148,6 +148,44 @@ tasks:
                 f"File owned by UID {uid}, expected 0 (root) when run_as_root: true",
             )
 
+    def test_setting_home_gives_the_host_user_somewhere_to_write(self):
+        """
+        Test that a tool can write to its home directory, and that a volume below
+        it keeps what was written, when the image does not know the host user.
+        """
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            # Docker would create a missing folder as root
+            kept = project_root / "pip-config"
+            kept.mkdir()
+
+            (project_root / "tasktree.yaml").write_text("""
+runners:
+  py:
+    type: containerised
+    engine: docker
+    image: python:3.11-slim
+    env_vars: { HOME: /tmp }
+    volumes: ["./pip-config:/tmp/.config/pip"]
+
+tasks:
+  configure:
+    runner: py
+    cmd: |
+      set -e
+      echo setting > "$HOME/.toolrc"
+      pip config set global.timeout 42
+""")
+
+            result = run_tasktree_cli(["configure"], cwd=project_root, timeout=180)
+
+            self.assertEqual(
+                result.returncode,
+                0,
+                f"CLI failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
+            )
+            self.assertIn("timeout = 42", (kept / "pip.conf").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
