@@ -10,34 +10,46 @@ import typer
 
 from tasktree.cli_commands import get_action_success_string
 from tasktree.logging import Logger
-from tasktree.parser import find_recipe_file
-from tasktree.state import STATE_DIR
+from tasktree.parser import locate_recipe
+from tasktree.state import OLD_STATE_FILE, STATE_DIR
 
 
 def clean_state(logger: Logger, tasks_file: Optional[str] = None) -> None:
     """
-    Remove the .tasktree/state folder to reset task execution state.
+    Remove the state of every recipe in the project, including what an older
+    version left.
     """
-    if tasks_file:
-        recipe_path = Path(tasks_file)
-        if not recipe_path.exists():
-            logger.error(f"[red]Recipe file not found: {tasks_file}[/red]")
-            raise typer.Exit(1)
-    else:
-        recipe_path = find_recipe_file()
-        if recipe_path is None:
-            logger.warn("[yellow]No recipe file found[/yellow]")
-            logger.info("State file location depends on recipe file location")
-            raise typer.Exit(1)
+    located = locate_recipe(logger, tasks_file)
+    if located is None:
+        logger.warn("[yellow]No recipe file found[/yellow]")
+        logger.info("State file location depends on recipe file location")
+        raise typer.Exit(1)
 
-    project_root = recipe_path.parent
-    state_path = project_root / STATE_DIR
+    recipe_path, project_root = located
+    project_root = project_root or recipe_path.parent
 
-    if state_path.exists():
-        shutil.rmtree(state_path)
-        logger.info(
-            f"[green]{get_action_success_string()} Removed {state_path}[/green]",
-        )
-        logger.info("All tasks will run fresh on next execution")
+    removed = [
+        path
+        for path in (project_root / STATE_DIR, project_root / OLD_STATE_FILE)
+        if _remove(path)
+    ]
+    if not removed:
+        logger.info(f"[yellow]No state found in {project_root}[/yellow]")
+        return
+
+    for path in removed:
+        logger.info(f"[green]{get_action_success_string()} Removed {path}[/green]")
+    logger.info("All tasks will run fresh on next execution")
+
+
+def _remove(path: Path) -> bool:
+    """
+    Remove a file or folder, and return whether there was one.
+    """
+    if path.is_dir():
+        shutil.rmtree(path)
+    elif path.exists():
+        path.unlink()
     else:
-        logger.info(f"[yellow]No state file found at {state_path}[/yellow]")
+        return False
+    return True

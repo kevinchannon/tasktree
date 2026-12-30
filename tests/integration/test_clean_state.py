@@ -34,7 +34,7 @@ class TestCleanState(unittest.TestCase):
 
     def test_clean_removes_state_file(self):
         """
-        Test that --clean removes the .tasktree-state file.
+        Test that --clean removes the state file.
         """
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
@@ -77,9 +77,55 @@ class TestCleanState(unittest.TestCase):
                 os.chdir(project_root)
                 result = self.runner.invoke(app, ["--clean"], env=self.env)
                 self.assertEqual(result.exit_code, 0)
-                self.assertIn("No state file found", strip_ansi_codes(result.stdout))
+                self.assertIn("No state found", strip_ansi_codes(result.stdout))
             finally:
                 os.chdir(original_cwd)
+
+
+class TestWhatCleanRemoves(unittest.TestCase):
+    """
+    Test which files --clean removes, and which it leaves.
+    """
+
+    def setUp(self):
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        recipe = "tasks:\n  build:\n    cmd: echo building\n"
+        (self.root / "tasktree.yaml").write_text(recipe)
+        (self.root / "sub").mkdir()
+        (self.root / "sub" / "x.yaml").write_text(recipe)
+
+    def tt(self, *args: str) -> str:
+        result = CliRunner().invoke(app, list(args), env={"NO_COLOR": "1"})
+        self.assertEqual(result.exit_code, 0, result.output)
+        return result.output
+
+    def test_removes_the_state_of_every_recipe(self):
+        self.tt("build")
+        self.tt("--tasks", "sub/x.yaml", "build")
+        self.tt("--clean")
+        self.assertFalse((self.root / ".tasktree/state").exists())
+
+    def test_finds_the_state_of_a_recipe_named_with_tasks(self):
+        self.tt("--tasks", "sub/x.yaml", "build")
+        self.tt("--tasks", "sub/x.yaml", "--clean")
+        self.assertFalse((self.root / ".tasktree/state").exists())
+
+    def test_removes_the_state_of_an_older_version(self):
+        old_state = self.root / ".tasktree-state"
+        old_state.write_text("{}")
+        self.assertIn("Removed", self.tt("--clean"))
+        self.assertFalse(old_state.exists())
+
+    def test_leaves_other_files_in_the_tasktree_folder(self):
+        self.tt("build")
+        other = self.root / ".tasktree" / "other.yml"
+        other.touch()
+        self.tt("--clean")
+        self.assertTrue(other.exists())
 
 
 if __name__ == "__main__":

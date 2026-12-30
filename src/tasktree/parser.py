@@ -3219,7 +3219,7 @@ def _parse_named_dependency_args(
     return DependencyInvocation(task_name=task_name, args=normalized_args)
 
 
-def _locate_recipe(
+def locate_recipe(
     logger: Logger, recipe_file: Optional[str]
 ) -> Optional[tuple[Path, Optional[Path]]]:
     """
@@ -3279,7 +3279,7 @@ def load_recipe(
     Returns:
     The merged recipe, or None if there is no recipe file
     """
-    located = _locate_recipe(logger, recipe_file)
+    located = locate_recipe(logger, recipe_file)
     if located is None:
         return None
     path, project_root = located
