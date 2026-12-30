@@ -10,6 +10,42 @@ from typing import Any, Optional, Set
 
 from tasktree.logging import Logger
 
+STATE_DIR = Path(".tasktree") / "state"
+
+
+def state_file_path(recipe_path: Path, project_root: Path) -> Path:
+    """
+    The file that holds a recipe's state.
+
+    It mirrors the recipe's path in the project, so that recipes with the same
+    name in different folders do not share state.
+
+    Args:
+    recipe_path: The recipe file, relative to the current folder or absolute
+    project_root: Root directory of the project
+    """
+    # Only the folder is resolved: a recipe that is a symlink has the
+    # {{ tt.recipe_dir }} of the link, so it needs state separate from its target's
+    recipe = recipe_path.parent.resolve() / recipe_path.name
+    root = project_root.resolve()
+
+    if recipe.is_relative_to(root):
+        mirrored = recipe.relative_to(root)
+    else:
+        mirrored = _path_for_recipe_outside_project(recipe)
+
+    # The suffix keeps an input such as **/*.yaml from matching the state file,
+    # which changes on every run
+    return root / STATE_DIR / mirrored.with_name(f"{mirrored.name}.state")
+
+
+def _path_for_recipe_outside_project(recipe: Path) -> Path:
+    """
+    A path for a recipe that has no place in the project to mirror.
+    """
+    folder_hash = hashlib.sha256(recipe.parent.as_posix().encode()).hexdigest()[:16]
+    return Path("outside") / f"{folder_hash}-{recipe.name}"
+
 
 @dataclass
 class TaskState:

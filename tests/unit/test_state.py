@@ -1,11 +1,90 @@
 """Tests for state module."""
 
+import os
 import unittest
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tasktree.state import StateManager, TaskState
+from tasktree.state import StateManager, TaskState, state_file_path
+
+
+class TestStateFilePath(unittest.TestCase):
+    """
+    Test where each recipe's state is kept.
+    """
+
+    def setUp(self):
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.parent = Path(temp_dir.name).resolve()
+        self.root = self.parent / "project"
+        self.state_dir = self.root / ".tasktree" / "state"
+        self.root.mkdir()
+
+    def test_recipe_in_project_root(self):
+        self.assertEqual(
+            state_file_path(self.root / "tasktree.yaml", self.root),
+            self.state_dir / "tasktree.yaml.state",
+        )
+
+    def test_recipe_in_subfolder_mirrors_its_path(self):
+        self.assertEqual(
+            state_file_path(self.root / "a" / "x.tasks", self.root),
+            self.state_dir / "a" / "x.tasks.state",
+        )
+
+    def test_equivalent_paths_give_the_same_file(self):
+        original_dir = Path.cwd()
+        self.addCleanup(os.chdir, original_dir)
+        (self.root / "sub").mkdir()
+        os.chdir(self.root)
+
+        expected = self.state_dir / "other.yaml.state"
+        for recipe in ("other.yaml", "./other.yaml", "sub/../other.yaml"):
+            with self.subTest(recipe=recipe):
+                self.assertEqual(state_file_path(Path(recipe), Path.cwd()), expected)
+        self.assertEqual(
+            state_file_path(self.root / "other.yaml", Path(".")), expected
+        )
+
+    def test_recipes_outside_the_project_are_kept_apart(self):
+        first = state_file_path(self.parent / "one" / "x.yaml", self.root)
+        second = state_file_path(self.parent / "two" / "x.yaml", self.root)
+
+        for path in (first, second):
+            self.assertEqual(path.parent, self.state_dir / "outside")
+            self.assertRegex(path.name, r"^[0-9a-f]{16}-x\.yaml\.state$")
+        self.assertNotEqual(first, second)
+
+    def test_equivalent_paths_outside_the_project_give_the_same_file(self):
+        self.assertEqual(
+            state_file_path(self.root / ".." / "x.yaml", self.root),
+            state_file_path(self.parent / "x.yaml", self.root),
+        )
+
+    @unittest.skipIf(os.name == "nt", "creating symlinks needs privileges on Windows")
+    def test_symlinked_recipe_is_kept_apart_from_its_target(self):
+        for folder in ("a", "b"):
+            (self.root / folder).mkdir()
+        target = self.root / "a" / "x.yaml"
+        target.touch()
+        link = self.root / "b" / "x.yaml"
+        link.symlink_to(target)
+
+        self.assertEqual(
+            state_file_path(link, self.root), self.state_dir / "b" / "x.yaml.state"
+        )
+
+    @unittest.skipIf(os.name == "nt", "creating symlinks needs privileges on Windows")
+    def test_project_reached_through_a_symlink_gives_the_same_file(self):
+        link = self.parent / "link"
+        link.symlink_to(self.root, target_is_directory=True)
+
+        self.assertEqual(
+            state_file_path(link / "x.yaml", link),
+            state_file_path(self.root / "x.yaml", self.root),
+        )
 
 
 class TestTaskState(unittest.TestCase):
