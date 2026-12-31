@@ -26,6 +26,16 @@ jobs:
         # 'true': gh variable set MACOS_CI --body true
         # See https://github.com/actions/runner-images/issues/15291
         os: ${{ fromJSON(vars.MACOS_CI == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
+        # The oldest and newest versions that test.yml tests. validate-centos
+        # covers one between them.
+        python-version: ['3.11', '3.14']
+        # GitHub rarely has two macOS runners free, as test.yml explains
+        exclude:
+        - os: macos-latest
+          python-version: '3.11'
+    env:
+      # uv chooses its own Python, whatever setup-python installed
+      UV_PYTHON: ${{ matrix.python-version }}
 
     steps:
       - name: Checkout repository
@@ -37,10 +47,10 @@ jobs:
           echo "Waiting 90 seconds for PyPI to propagate the new package..."
           sleep 90
 
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
@@ -74,6 +84,10 @@ jobs:
           echo "::error::tasktree $VERSION did not become installable on PyPI in time"
           exit 1
 
+      - name: Check that tt was installed with Python ${{ matrix.python-version }}
+        shell: bash
+        run: uv tool list --show-python | grep -F "[CPython $UV_PYTHON."
+
       - name: Get installed tt version
         working-directory: example
         run: tt --version
@@ -103,7 +117,7 @@ jobs:
         run: tt windows-task
 
       - name: Verify installation
-        run: echo "✓ tasktree successfully installed via uv on ${{ runner.os }}"
+        run: echo "✓ tasktree successfully installed via uv on ${{ runner.os }} with Python ${{ matrix.python-version }}"
 
   validate-centos:
     # Only run if the release workflow succeeded
