@@ -353,5 +353,159 @@ some_other_key: value
                 os.chdir(original_cwd)
 
 
+_SHELL, _SHELL_EXT = (
+    ("cmd.exe /c", ".bat") if sys.platform == "win32" else ("bash", ".sh")
+)
+
+
+def _shell_config(body: str = "", preamble: str = "") -> str:
+    """A config file's default runner, on this platform's shell."""
+    preamble = f"      preamble: '{preamble}'\n" if preamble else ""
+    return (
+        "runners:\n  default:\n"
+        f"    interpreter:\n      cmd: {_SHELL}\n      ext: {_SHELL_EXT}\n{preamble}{body}"
+    )
+
+
+class TestConfigRunnerUsesRecipeVariables(unittest.TestCase):
+    """
+    A config file's runner can use the recipe's variables, whether or not the
+    task being run mentions them.
+    """
+
+    VARIABLES = "variables:\n  tag: from-the-recipe\n"
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        # The developer's own config files must not take part
+        for level in ("user", "machine"):
+            patcher = patch(
+                f"tasktree.config.get_{level}_config_path",
+                return_value=self.root / f"no-{level}-config.yml",
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_task(self, config: str, recipe: str, *args: str) -> tuple[int, str]:
+        (self.root / ".tasktree-config.yml").write_text(config, encoding="utf-8")
+        (self.root / "tasktree.yaml").write_text(recipe, encoding="utf-8")
+        result = CliRunner().invoke(app, list(args), env={"NO_COLOR": "1"})
+        return result.exit_code, strip_ansi_codes(result.output)
+
+    def test_whether_or_not_the_task_mentions_the_variable(self):
+        recipe = (
+            self.VARIABLES
+            + "tasks:\n"
+            + "  a:\n    cmd: echo hi\n"
+            + "  b:\n    cmd: echo hi {{ var.tag }}\n"
+        )
+        config = _shell_config(preamble="echo preamble {{ var.tag }}")
+        for task in ("a", "b"):
+            with self.subTest(task=task):
+                code, output = self.run_task(config, recipe, task)
+                self.assertEqual(code, 0, output)
+                self.assertIn("preamble from-the-recipe", output)
+
+    def test_in_the_runners_working_dir(self):
+        (self.root / "from-the-recipe").mkdir()
+        show = "cd" if sys.platform == "win32" else "pwd"
+        code, output = self.run_task(
+            _shell_config('    working_dir: "{{ var.tag }}"\n'),
+            self.VARIABLES + f"tasks:\n  a:\n    cmd: {show}\n",
+            "a",
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("from-the-recipe", output)
+
+    def test_when_only_a_dependency_uses_the_runner(self):
+        code, output = self.run_task(
+            _shell_config(preamble="echo preamble {{ var.tag }}"),
+            self.VARIABLES
+            + "runners:\n"
+            + f"  own: {{ interpreter: {{ cmd: {_SHELL}, ext: {_SHELL_EXT} }} }}\n"
+            + "tasks:\n"
+            + "  a:\n    runner: own\n    deps: [b]\n    cmd: echo hi\n"
+            + "  b:\n    cmd: echo hi\n",
+            "a",
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("preamble from-the-recipe", output)
+
+    def test_when_the_task_is_imported(self):
+        (self.root / "sub.yaml").write_text(
+            "tasks:\n  a:\n    cmd: echo hi\n", encoding="utf-8"
+        )
+        code, output = self.run_task(
+            _shell_config(preamble="echo preamble {{ var.tag }}"),
+            self.VARIABLES + "imports: [{ file: sub.yaml, as: sub }]\n",
+            "sub.a",
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("preamble from-the-recipe", output)
+
+    def test_when_a_task_takes_only_the_runners_interpreter(self):
+        code, output = self.run_task(
+            _shell_config(preamble="echo preamble {{ var.tag }}"),
+            self.VARIABLES
+            + "runners:\n  own: { working_dir: . }\n"
+            + "tasks:\n  a:\n    runner: own\n    cmd: echo hi\n",
+            "a",
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("preamble from-the-recipe", output)
+
+    def test_a_variable_is_not_evaluated_for_a_runner_no_task_uses(self):
+        recipe = (
+            "variables:\n  tag: { eval: echo evaluated> evaluated.txt }\n"
+            "runners:\n"
+            f"  own: {{ interpreter: {{ cmd: {_SHELL}, ext: {_SHELL_EXT} }} }}\n"
+            "tasks:\n"
+            "  uses-own:\n    runner: own\n    cmd: echo hi\n"
+            "  uses-config:\n    cmd: echo hi\n"
+        )
+        config = _shell_config(preamble="echo preamble {{ var.tag }}")
+        marker = self.root / "evaluated.txt"
+
+        code, output = self.run_task(config, recipe, "uses-own")
+        self.assertEqual(code, 0, output)
+        self.assertFalse(marker.exists())
+
+        # Shows that the check above can fail
+        code, output = self.run_task(config, recipe, "uses-config")
+        self.assertEqual(code, 0, output)
+        self.assertTrue(marker.exists())
+
+    def test_a_variable_the_recipe_does_not_define_is_an_error(self):
+        code, output = self.run_task(
+            _shell_config(preamble="echo preamble {{ var.missing }}"),
+            self.VARIABLES + "tasks:\n  a:\n    cmd: echo hi\n",
+            "a",
+        )
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("missing", output)
+
+    def test_a_mistake_in_the_config_is_reported_once(self):
+        code, output = self.run_task(
+            _shell_config("    no_such_field: x\n"),
+            "tasks:\n  a:\n    cmd: echo hi\n",
+            "a",
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("Failed to load project config"), 1, output)
+
+    def test_an_unknown_task_does_not_read_the_config(self):
+        code, output = self.run_task(
+            _shell_config("    no_such_field: x\n"),
+            "tasks:\n  a:\n    cmd: echo hi\n",
+            "nope",
+        )
+        self.assertNotEqual(code, 0, output)
+        self.assertNotIn("Failed to load project config", output)
+
+
 if __name__ == "__main__":
     unittest.main()

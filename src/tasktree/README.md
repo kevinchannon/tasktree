@@ -989,6 +989,7 @@ runners:
 - The runner **must** be named `default` in config files
 - Project config overrides user config, which overrides machine config
 - Config files are optional; missing configs are not errors
+- The runner can use the variables of the recipe being run, such as `image: "alpine:{{ var.tag }}"`. A task that uses the runner fails if its recipe does not define them, so this suits a project config best
 - Relative paths in configs (e.g., dockerfile paths) are resolved relative to the project root at execution time
 - Invalid configs are handled gracefully:
   - A warning message is displayed with the error details

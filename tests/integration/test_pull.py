@@ -576,6 +576,7 @@ runners:
             (self.RUNNERS, "cmd: x, private: true", True),
             (self.RUNNERS, "cmd: x, runner: box", False),
             (self.RUNNERS, "cmd: x, runner: { interpreter: sh }", False),
+            (self.RUNNERS, "cmd: x, runner: {}", False),
             (box_is_default, "cmd: x", False),
             (box_is_default, "cmd: x, interpreter: py", True),
             (box_is_default, "cmd: x, interpreter: py, runner: box", False),

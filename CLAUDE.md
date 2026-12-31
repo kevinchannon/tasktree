@@ -54,6 +54,9 @@ The rule that matters: a test must NEVER be silently skipped or made to uncondit
 ### Test as we go!
 We do not plan to implement all the code (maybe even with unit tests) and then write a bunch of integration tests. We PLAN END-TO-END incremental changes. This will involve writing high-level test of the functionality as early as possible, to ensure that the new feature is progressing as expected.
 
+### Run the full test pyramid before pushing to main
+The unit, integration and e2e tests must all pass before a push to `main`. This matters less on a branch with a pull request, where CI runs them: the tests affected by the change are enough before pushing there.
+
 ### Try to be efficient with token usage
 Your sponsor is not made of money! Try to minimise token useage, so that we can maximise the effectiveness of Claude Code on a features per token basis. Obviously, if a thing needs doing and it takes a bunch of tokens, that's just the way it is. Just try to consider/avoid profligacy!
 
@@ -80,6 +83,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/docker.py`** (~490 lines): Docker image building and container execution, user mapping, volume mounts, build args
 - **`src/tasktree/process_runner.py`** (~410 lines): Subprocess execution and task output modes
 - **`src/tasktree/config.py`** (~300 lines): Machine-level configuration loading — a second entry point for runner construction, which validates its runner against the recipe schema's runner definition
+- **`src/tasktree/config_fallback.py`** (~100 lines): Which tasks fall back to a config file's runner, or to its interpreter, decided on the merged recipe before it is built
 - **`src/tasktree/task_config.py`** (~310 lines): Assembles a render context from the namespaces available to a field (`var`, `arg`, `env`, `tt`, `dep`, `self`), each raising an actionable error for a name it does not hold
 - **`src/tasktree/recipe_schema.py`** (~310 lines): Schema loading, deriving the merged-tree schema from the authored file schema, and turning `jsonschema` errors into recipe-relative messages
 - **`src/tasktree/hasher.py`** (~220 lines): Task hashing for incremental execution, cache key generation, runner definition hashing
