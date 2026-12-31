@@ -2395,6 +2395,16 @@ def _schema_validate(merged_data: dict, recipe_path: Path) -> None:
         raise ValueError(schema_error_message(error, recipe_path))
 
 
+def check_runner_definition(name: str, config: Any, recipe_path: Path) -> None:
+    """
+    Check one runner against the recipe schema, whatever else is in the recipe.
+
+    Raises:
+    ValueError: If the definition does not match the schema
+    """
+    _schema_validate({"runners": {name: config}}, recipe_path)
+
+
 def _materialise_inline_definitions(
     tasks: dict[str, Task],
     runners: dict[str, Runner],

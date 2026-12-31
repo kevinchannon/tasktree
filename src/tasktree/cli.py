@@ -19,6 +19,7 @@ from tasktree.cli_commands.clean_state import clean_state
 from tasktree.cli_commands.execute_dynamic_task import execute_dynamic_task
 from tasktree.cli_commands.init_recipe import init_recipe
 from tasktree.cli_commands.list_tasks import list_tasks
+from tasktree.cli_commands.pull_images import pull_images
 from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.console_logger import ConsoleLogger
@@ -198,6 +199,9 @@ def main(
     clean: Optional[bool] = typer.Option(
         None, "--clean", "-c", help="Remove the state of all recipes (reset task cache)"
     ),
+    pull: Optional[bool] = typer.Option(
+        None, "--pull", help="Pull the images that the recipe's runners use"
+    ),
     force: Optional[bool] = typer.Option(
         None, "--force", "-f", help="Force re-run all tasks (ignore freshness)"
     ),
@@ -291,6 +295,13 @@ def main(
 
     if clean:
         clean_state(logger, tasks_file)
+        raise typer.Exit()
+
+    if pull:
+        if task_args:
+            logger.error("[red]--pull does not take arguments[/red]")
+            raise typer.Exit(1)
+        pull_images(logger, tasks_file)
         raise typer.Exit()
 
     loaded = load_recipe(logger, tasks_file) if task_args else None

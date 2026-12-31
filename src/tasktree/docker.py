@@ -10,6 +10,7 @@ import os
 import platform
 import subprocess
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -60,6 +61,67 @@ def _build_environment() -> dict[str, str]:
 
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
+
+
+def check_image_name(env: DockerImageRunner) -> None:
+    """
+    Raise DockerError if what a runner gives as its image cannot be one.
+    """
+    # A template can render to anything, and docker would read a leading
+    # dash as one of its own options
+    if not env.image.strip() or env.image.startswith("-"):
+        raise DockerError(f"Runner '{env.name}': '{env.image}' is not an image name")
+
+
+@dataclass(frozen=True)
+class PulledImage:
+    """
+    What a pull did to an image. The IDs are Docker's own, in full.
+    """
+
+    name: str  # In full, with the registry and tag
+    old_id: str  # Empty if the image was not present
+    new_id: str
+
+
+def pull_image(image: str, platform_name: str = "") -> PulledImage:
+    """
+    Pull an image, whether or not there is a newer one.
+
+    Raises:
+    DockerError: If the image cannot be pulled, with Docker's own reason
+    """
+    try:
+        old_id = _id_if_present(image, platform_name)
+        pulled = subprocess.run(
+            ["docker", "pull", *_platform_args(platform_name), image],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as e:
+        raise DockerError("Docker is not installed, or is not on the PATH") from e
+    except subprocess.CalledProcessError as e:
+        raise DockerError(f"Failed to pull {image}: {e.stderr.strip()}") from e
+
+    return PulledImage(
+        name=_last_line(pulled.stdout) or image,
+        old_id=old_id,
+        new_id=DockerManager.image_id(image, platform_name),
+    )
+
+
+def _id_if_present(image: str, platform_name: str) -> str:
+    # Any other reason for a failed lookup makes the pull fail too, and Docker
+    # then reports it
+    try:
+        return _run_docker_inspect(image, platform_name)
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def _last_line(text: str) -> str:
+    return text.strip().rpartition("\n")[2].strip()
 
 
 class DockerManager:
@@ -125,7 +187,7 @@ class DockerManager:
 
         if isinstance(env, DockerImageRunner):
             # Nothing to prepare: 'docker run' pulls a missing image itself
-            self._check_image_name(env)
+            check_image_name(env)
             return env.image, ""
 
         image_tag = self._build_image(env, process_runner)
@@ -207,15 +269,6 @@ class DockerManager:
         # Tags are shared by the whole machine, so a tag made from the runner's
         # name alone would let projects overwrite each other's images
         return f"tt-env-{env.name}-{project_tag_suffix(self._project_root)}"
-
-    @staticmethod
-    def _check_image_name(env: DockerImageRunner) -> None:
-        # A template can render to anything, and docker would read a leading
-        # dash as one of its own options
-        if not env.image.strip() or env.image.startswith("-"):
-            raise DockerError(
-                f"Runner '{env.name}': '{env.image}' is not an image name"
-            )
 
     def run_in_container(
         self,

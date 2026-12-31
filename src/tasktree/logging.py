@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import enum
 from abc import abstractmethod
+from contextlib import AbstractContextManager, nullcontext
 
 
 class LogLevel(enum.Enum):
@@ -69,6 +70,13 @@ class Logger:
         RuntimeError: If attempting to pop the base (initial) log level
         """
         pass
+
+    def status(self, message: str) -> AbstractContextManager:
+        """
+        Show a message for as long as the returned context lasts, where there
+        is a terminal to show it in.
+        """
+        return nullcontext()
 
     def fatal(self, *args, **kwargs):
         """
