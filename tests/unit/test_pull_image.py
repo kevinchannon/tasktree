@@ -42,12 +42,14 @@ class _FakeDocker:
         pull_error: str = "",
         config=None,
         pull_output: str = PULL_OUTPUT,
+        old_architecture: str = "arm64",
     ):
         self.commands = []
         self._id = OLD_ID if present else ""
         self._pull_error = pull_error
         self._pull_output = pull_output
         self._config = config
+        self._architecture = old_architecture
 
     def __enter__(self):
         self._patches = [
@@ -66,7 +68,12 @@ class _FakeDocker:
         self.commands.append(cmd)
         if not self._id:
             raise subprocess.CalledProcessError(1, cmd, stderr="No such image")
-        return Mock(stdout=json.dumps({"Id": self._id, "Config": self._config}))
+        details = {
+            "Id": self._id,
+            "Config": self._config,
+            "Architecture": self._architecture,
+        }
+        return Mock(stdout=json.dumps(details))
 
     def _pull(self, cmd, stderr, **_kwargs):
         self.commands.append(cmd)
@@ -77,6 +84,7 @@ class _FakeDocker:
         stderr.write(self._pull_error)
         if not self._pull_error:
             self._id = NEW_ID
+            self._architecture = "arm64"
         return process
 
 
@@ -108,6 +116,12 @@ class TestPullImage(unittest.TestCase):
     def test_an_image_that_was_not_present_has_no_old_content(self):
         with _FakeDocker(present=False):
             self.assertIsNone(pull_image("python:3.12-slim").old)
+
+    def test_a_platform_that_is_known_but_not_downloaded_is_not_present(self):
+        with _FakeDocker(old_architecture=""):
+            pulled = pull_image("python:3.12-slim", "linux/s390x")
+
+        self.assertEqual((pulled.old, pulled.new), (None, ImageContent(NEW_ID)))
 
     def test_the_platform_reaches_every_command(self):
         with _FakeDocker() as docker:

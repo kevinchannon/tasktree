@@ -14,7 +14,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from tasktree.interpreter import Interpreter
 from tasktree.parser import DockerImageRunner
@@ -158,14 +158,28 @@ def _content_if_present(image: str, platform_name: str) -> ImageContent | None:
     # Any other reason for a failed lookup makes the pull fail too, and Docker
     # then reports it
     try:
-        return _image_content(image, platform_name)
+        details = _image_details(image, platform_name)
     except subprocess.CalledProcessError:
         return None
+    return _content(details) if _is_downloaded(details) else None
 
 
 def _image_content(image: str, platform_name: str) -> ImageContent:
+    return _content(_image_details(image, platform_name))
+
+
+def _image_details(image: str, platform_name: str) -> dict[str, Any]:
     # Read as JSON because a template fails on an image that has no labels
-    details = json.loads(_run_docker_inspect(image, platform_name, "{{json .}}"))
+    return json.loads(_run_docker_inspect(image, platform_name, "{{json .}}"))
+
+
+def _is_downloaded(details: dict[str, Any]) -> bool:
+    # The containerd image store knows of every platform that an image is for
+    # once it has one of them. It gives the others an ID, but no architecture.
+    return details.get("Architecture") != ""
+
+
+def _content(details: dict[str, Any]) -> ImageContent:
     labels = (details.get("Config") or {}).get("Labels") or {}
     return ImageContent(details["Id"], labels.get(_VERSION_LABEL, ""))
 
