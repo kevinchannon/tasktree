@@ -2,6 +2,7 @@
 Which variables are evaluated for the runner that a config file gives.
 """
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,10 +79,12 @@ class TestFallbackRunner(unittest.TestCase):
 
     def test_its_eval_variable_keeps_the_recipes_default_runner(self):
         """An 'eval:' runs in the default runner's shell, so that must survive."""
+        windows = sys.platform == "win32"
+        shell = '{ cmd: "cmd.exe /c", ext: .bat }' if windows else "bash"
         path = self.write_recipe(
             "variables:\n  v: { eval: echo hi }\n"
             "runners:\n  default: main\n"
-            "  main: { interpreter: bash }\n  other: { working_dir: . }\n"
+            f"  main: {{ interpreter: {shell} }}\n  other: {{ working_dir: . }}\n"
             "tasks:\n  t:\n    runner: other\n    cmd: echo hi\n"
         )
         recipe = parse_recipe(
