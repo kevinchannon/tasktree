@@ -309,8 +309,11 @@ def main(
         raise typer.Exit()
 
     if pull:
-        runner_name = _optional_name(logger, "--pull-runners", "runner", task_args)
-        update = check_runners if check else pull_runners
+        # An option after a name is taken as one more argument, for a task's sake
+        names = [arg for arg in task_args or [] if arg != "--check"]
+        runner_name = _optional_name(logger, "--pull-runners", "runner", names)
+        only_check = check or "--check" in (task_args or [])
+        update = check_runners if only_check else pull_runners
         update(logger, tasks_file, runner_name)
         raise typer.Exit()
 
