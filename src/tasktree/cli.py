@@ -19,7 +19,7 @@ from tasktree.cli_commands.clean_state import clean_state
 from tasktree.cli_commands.execute_dynamic_task import execute_dynamic_task
 from tasktree.cli_commands.init_recipe import init_recipe
 from tasktree.cli_commands.list_tasks import list_tasks
-from tasktree.cli_commands.pull_images import pull_images
+from tasktree.cli_commands.pull_runners import pull_runners
 from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.console_logger import ConsoleLogger
@@ -203,7 +203,7 @@ def main(
     ),
     pull: Optional[bool] = typer.Option(
         None,
-        "--pull",
+        "--pull-runners",
         help="Pull the images that the recipe's runners use; follow with a runner to pull only its image",
     ),
     force: Optional[bool] = typer.Option(
@@ -303,8 +303,8 @@ def main(
         raise typer.Exit()
 
     if pull:
-        runner_name = _optional_name(logger, "--pull", "runner", task_args)
-        pull_images(logger, tasks_file, runner_name)
+        runner_name = _optional_name(logger, "--pull-runners", "runner", task_args)
+        pull_runners(logger, tasks_file, runner_name)
         raise typer.Exit()
 
     loaded = load_recipe(logger, tasks_file) if task_args else None

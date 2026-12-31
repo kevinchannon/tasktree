@@ -1,4 +1,4 @@
-"""Integration tests for 'tt --pull', with Docker replaced."""
+"""Integration tests for 'tt --pull-runners', with Docker replaced."""
 
 import os
 import re
@@ -48,8 +48,8 @@ class PullTestCase(unittest.TestCase):
 
     def _pull(self, recipe: str, *args: str, **docker):
         Path("tasktree.yaml").write_text(recipe, encoding="utf-8")
-        with patch("tasktree.cli_commands.pull_images.pull_image", **docker) as pull:
-            result = CliRunner().invoke(app, ["--pull", *args])
+        with patch("tasktree.cli_commands.pull_runners.pull_image", **docker) as pull:
+            result = CliRunner().invoke(app, ["--pull-runners", *args])
         return result, [call.args for call in pull.call_args_list]
 
 
@@ -101,7 +101,7 @@ class TestPull(PullTestCase):
                 self.assertEqual(pulled, [])
 
     def test_no_recipe_is_an_error(self):
-        result = CliRunner().invoke(app, ["--pull"])
+        result = CliRunner().invoke(app, ["--pull-runners"])
 
         self.assertEqual(result.exit_code, 1)
         self.assertIn("No recipe file found", result.output)
@@ -189,6 +189,24 @@ runners:
                 self.assertEqual(pulled, [])
 
 
+    def test_a_nix_runner_says_how_to_update_it(self):
+        recipe = """
+runners:
+  dev: { type: nix, flake: . }
+  shell: { interpreter: bash }
+"""
+        for args in ([], ["dev"]):
+            with self.subTest(args=args):
+                result, pulled = self._pull(recipe, *args)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(
+                    result.stdout,
+                    "Runner 'dev'  Nix flake. Run 'nix flake update' to update it\n",
+                )
+                self.assertEqual(pulled, [])
+
+
 class TestPullOneRunner(PullTestCase):
     def test_pulls_only_that_runners_image(self):
         result, pulled = self._pull(RECIPE, "arm", return_value=PULLED)
@@ -219,7 +237,7 @@ class TestPullOneRunner(PullTestCase):
         result, pulled = self._pull(RECIPE, "py", "arm")
 
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("--pull takes at most one runner", result.output)
+        self.assertIn("--pull-runners takes at most one runner", result.output)
         self.assertEqual(pulled, [])
 
 

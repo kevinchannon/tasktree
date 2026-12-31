@@ -16,6 +16,7 @@ from tasktree.docker import (
 )
 from tasktree.logging import Logger
 from tasktree.parser import (
+    NIX_RUNNER_TYPE,
     DockerImageRunner,
     LoadedRecipe,
     check_runner_definition,
@@ -26,7 +27,7 @@ from tasktree.parser import (
 SHORT_HASH_LENGTH = 8
 
 
-def pull_images(
+def pull_runners(
     logger: Logger, tasks_file: Optional[str] = None, runner_name: str = ""
 ) -> None:
     """
@@ -48,7 +49,7 @@ def pull_images(
         _print_error(logger, e)
         raise typer.Exit(1)
 
-    if runner_name and not _uses_an_image(definitions[runner_name]):
+    if runner_name and _runs_on_the_host(definitions[runner_name]):
         _print_line(
             logger,
             f"Runner '{runner_name}' does not use a container image. Nothing pulled",
@@ -66,20 +67,20 @@ def _pull_each(
     Returns:
     Whether all went well. A failure is reported, and does not stop the rest
     """
-    built_locally = {
-        name: f"Runner '{name}'"
+    not_pulled = {
+        name: reason
         for name, config in definitions.items()
-        if _is_built_locally(config)
+        if (reason := _why_not_pulled(config))
     }
     runners, errors = _image_runners(loaded, definitions)
-    width = _name_width(runners.values(), built_locally.values())
+    width = _name_width(runners.values(), map(_row_name, not_pulled))
     all_well = True
     seen = set()
 
     for name in definitions:
         try:
-            if name in built_locally:
-                _print_row(logger, built_locally[name], "Locally defined", width)
+            if name in not_pulled:
+                _print_row(logger, _row_name(name), not_pulled[name], width)
             elif name in errors:
                 raise errors[name]
             elif name in runners:
@@ -163,12 +164,24 @@ def _fill_in(
     return filled, errors
 
 
-def _uses_an_image(config: Any) -> bool:
-    return isinstance(config, dict) and ("image" in config or "dockerfile" in config)
+def _runs_on_the_host(config: Any) -> bool:
+    return isinstance(config, dict) and not config.get("type")
 
 
-def _is_built_locally(config: Any) -> bool:
-    return isinstance(config, dict) and "dockerfile" in config
+def _why_not_pulled(config: Any) -> str:
+    """
+    Why there is nothing to pull for a runner that a user might expect it for.
+    """
+    if not isinstance(config, dict):
+        return ""
+    if config.get("type") == NIX_RUNNER_TYPE:
+        # Its flake.lock is a pin, in a file that is usually committed
+        return "Nix flake. Run 'nix flake update' to update it"
+    return "Locally defined" if "dockerfile" in config else ""
+
+
+def _row_name(runner_name: str) -> str:
+    return f"Runner '{runner_name}'"
 
 
 def _name_width(runners: Iterable[DockerImageRunner], others: Iterable[str]) -> int:

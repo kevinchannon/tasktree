@@ -1,4 +1,4 @@
-"""E2E test of 'tt --pull' against real Docker and a real registry."""
+"""E2E test of 'tt --pull-runners' against real Docker and a real registry."""
 
 import subprocess
 import unittest
@@ -30,7 +30,7 @@ runners:
     engine: docker
     image: {image}
 """)
-        return run_tasktree_cli(["--pull"], cwd=self.project, timeout=180)
+        return run_tasktree_cli(["--pull-runners"], cwd=self.project, timeout=180)
 
     def test_reports_the_full_name_and_the_id_docker_has_afterwards(self):
         result = self._pull("alpine:latest")
