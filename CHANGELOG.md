@@ -23,6 +23,11 @@ says what changes for someone using `tt`.
   has bytes that are not valid UTF-8. Two such files could be taken for one, so
   that a task was skipped although its input had changed.
 
+### Python versions
+
+- **Python 3.14 is now tested**, along with 3.11, which is still the oldest
+  version that Task Tree supports.
+
 ## 1.6.0
 
 ### Before you upgrade
