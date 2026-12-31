@@ -42,6 +42,10 @@ jobs:
     - name: Install dependencies
       run: uv sync --extra dev
 
+    - name: Check that uv uses Python ${{ matrix.python-version }}
+      shell: bash
+      run: uv run python --version | grep -F "Python $UV_PYTHON."
+
     - name: Pre-pull Docker images for E2E tests
       if: runner.os == 'Linux'
       run: docker pull alpine:latest
