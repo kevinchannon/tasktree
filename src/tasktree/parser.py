@@ -3411,6 +3411,7 @@ def get_recipe(
     keep_interpreters: Iterable[str] = (),
     for_display: bool = False,
     loaded: Optional[LoadedRecipe] = None,
+    fallback_runner: Runner | None = None,
 ) -> Optional[Recipe]:
     """
     Get parsed recipe or None if not found.
@@ -3428,6 +3429,8 @@ def get_recipe(
     for_display: The command only prints (see parse_recipe)
     loaded: The recipe already loaded by load_recipe, used in place of
     recipe_file
+    fallback_runner: The runner from a config file, if a task falls back to it
+    (see parse_recipe)
     """
     if loaded is None:
         loaded = load_recipe(logger, recipe_file)
@@ -3444,6 +3447,7 @@ def get_recipe(
             keep_interpreters=keep_interpreters,
             for_display=for_display,
             merged=loaded.merged,
+            fallback_runner=fallback_runner,
         )
     except Exception as e:
         logger.error(f"[red]Error parsing recipe: {e}[/red]")

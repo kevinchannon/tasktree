@@ -12,7 +12,7 @@ import sys
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, Callable, Container, Iterable
 
@@ -183,6 +183,7 @@ class Executor:
         state_manager: StateManager,
         logger: Logger,
         process_runner_factory: Callable[[TaskOutputTypes, Logger], ProcessRunner],
+        find_config_runner: Callable[[Path], Runner | None] | None = None,
     ):
         """
         Initialize executor.
@@ -192,11 +193,17 @@ class Executor:
         state_manager: State manager for tracking task execution
         logger_fn: Logger function for output (matches Console.print signature)
         process_runner_factory: Factory function for creating ProcessRunner instances
+        find_config_runner: Finds the default runner that a config file gives a
+            directory, for a caller that has already looked. Reads the config
+            files if not given
         """
         self.recipe = recipe
         self.state = state_manager
         self.logger = logger
         self._process_runner_factory = process_runner_factory
+        self._find_config_runner = find_config_runner or partial(
+            find_default_runner, logger
+        )
         self.docker_manager = docker_module.DockerManager(recipe.project_root, logger)
         self.nix_manager = nix_module.NixManager(recipe.project_root, logger)
 
@@ -401,7 +408,7 @@ class Executor:
             occur during task execution, not during config loading.
 
         """
-        runner = find_default_runner(self.logger, start_dir or Path.cwd())
+        runner = self._find_config_runner(start_dir or Path.cwd())
         if runner:
             return runner
 

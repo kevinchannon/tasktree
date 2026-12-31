@@ -11,11 +11,37 @@ from __future__ import annotations
 from typing import Any
 
 from tasktree.parser import CONTAINERISED_RUNNER_TYPE, NIX_RUNNER_TYPE
+from tasktree.raw_merge import collect_reachable_task_names
 
-__all__ = ["any_task_uses_config_runner", "falls_back_to_config_runner"]
+__all__ = [
+    "any_task_uses_config_runner",
+    "falls_back_to_config_runner",
+    "run_uses_config_runner",
+]
 
 # These have an interpreter of their own to fall back to
 _TYPES_WITH_A_DEFAULT_INTERPRETER = (CONTAINERISED_RUNNER_TYPE, NIX_RUNNER_TYPE)
+
+
+def run_uses_config_runner(
+    data: dict[str, Any],
+    root_task: str,
+    runner_override: str = "",
+    interpreter_override: str = "",
+) -> bool:
+    """
+    Whether running a task needs a config file's runner, or just its
+    interpreter, for the task itself or for anything it depends on.
+    """
+    tasks = _section(data, "tasks")
+    if root_task not in tasks:
+        return False
+    reachable = collect_reachable_task_names(tasks, root_task)
+    return any_task_uses_config_runner(
+        {**data, "tasks": {k: v for k, v in tasks.items() if k in reachable}},
+        runner_override,
+        interpreter_override,
+    )
 
 
 def any_task_uses_config_runner(

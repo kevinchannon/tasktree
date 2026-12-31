@@ -12,7 +12,7 @@ from unittest.mock import patch
 import yaml
 
 from helpers.logging import logger_stub
-from tasktree.config_fallback import any_task_uses_config_runner
+from tasktree.config_fallback import any_task_uses_config_runner, run_uses_config_runner
 from tasktree.executor import Executor
 from tasktree.parser import HostRunner, Interpreter, parse_recipe
 from tasktree.process_runner import make_process_runner
@@ -79,6 +79,31 @@ class TestAnyTaskUsesConfigRunner(unittest.TestCase):
 
     def test_a_recipe_without_tasks_does_not(self):
         self.assertFalse(any_task_uses_config_runner({"tasks": None}))
+
+    def test_a_task_that_is_not_a_mapping_does_not(self):
+        self.assertFalse(any_task_uses_config_runner({"tasks": {"t": "echo hi"}}))
+
+
+class TestRunUsesConfigRunner(unittest.TestCase):
+    DATA = {
+        "runners": {"own": {"interpreter": "bash"}},
+        "tasks": {
+            "alone": {"runner": "own", "cmd": "echo hi"},
+            "with_dep": {"runner": "own", "deps": ["plain"], "cmd": "echo hi"},
+            "plain": {"cmd": "echo hi"},
+        },
+    }
+
+    def test_only_the_tasks_that_run_count(self):
+        self.assertFalse(run_uses_config_runner(self.DATA, "alone"))
+        self.assertTrue(run_uses_config_runner(self.DATA, "with_dep"))
+
+    def test_the_overrides_count(self):
+        self.assertFalse(run_uses_config_runner(self.DATA, "plain", "own"))
+
+    def test_a_task_that_is_not_in_the_recipe_does_not(self):
+        self.assertFalse(run_uses_config_runner(self.DATA, "missing"))
+        self.assertFalse(run_uses_config_runner({"tasks": None}, "missing"))
 
 
 class TestAgreesWithTheExecutor(unittest.TestCase):
