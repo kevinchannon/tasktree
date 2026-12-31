@@ -5,6 +5,13 @@ says what changes for someone using `tt`.
 
 ## Unreleased
 
+### Updating runner images
+
+- **`tt --pull-runners` pulls the images that a recipe's runners use**, and says
+  what changed. Follow it with a runner's name to pull only that one.
+- **`tt --check-runner-updates` reports which images have an update**, and pulls
+  nothing. It needs Docker's `buildx` plugin.
+
 ### Containerised tasks
 
 - **Checking whether a task is up to date is faster.** It starts one container

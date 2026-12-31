@@ -6,12 +6,16 @@ Provides Docker image building and container execution capabilities.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import subprocess
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from tasktree.interpreter import Interpreter
 from tasktree.parser import DockerImageRunner
@@ -25,6 +29,8 @@ if TYPE_CHECKING:
 
 # The exit code of 'docker run' when the command is not in the image
 _DOCKER_COMMAND_NOT_FOUND = 127
+
+_VERSION_LABEL = "org.opencontainers.image.version"
 
 
 class DockerError(Exception):
@@ -60,6 +66,326 @@ def _build_environment() -> dict[str, str]:
 
 def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
+
+
+def check_image_name(image: str, where: str) -> None:
+    """
+    Raise DockerError if what is given as an image in some place cannot be one.
+    """
+    # A template can render to anything, and docker would read a leading
+    # dash as one of its own options
+    if not image.strip() or image.startswith("-"):
+        raise DockerError(f"{where}: '{image}' is not an image name")
+
+
+def with_default_tag(image: str) -> str:
+    """
+    An image name with the tag that Docker takes it to have if it gives none.
+    """
+    has_tag = ":" in image.rpartition("/")[2]
+    return image if has_tag or "@" in image else f"{image}:latest"
+
+
+def likely_full_name(image: str) -> str:
+    """
+    What Docker will probably call an image in full, for laying out a table
+    before Docker has said.
+
+    Do not show it, or decide by it what to pull: only Docker knows the name,
+    and what stands in for Docker, such as Podman, can be set up with another
+    default registry.
+    """
+    first, slash, _ = image.partition("/")
+    has_registry = slash and ("." in first or ":" in first or first == "localhost")
+    if not has_registry:
+        image = f"docker.io/{image}" if slash else f"docker.io/library/{image}"
+    return with_default_tag(image)
+
+
+@dataclass(frozen=True)
+class ImageContent:
+    """
+    What an image name stands for at some moment.
+    """
+
+    id: str  # Docker's own, in full
+    version: str = ""  # From the image's label, if it has one
+
+
+@dataclass(frozen=True)
+class PulledImage:
+    """
+    What a pull did to an image.
+    """
+
+    name: str  # In full, with the registry and tag
+    old: ImageContent | None  # None if the image was not present
+    new: ImageContent
+
+
+@contextmanager
+def _failures_as_docker_errors(what_failed: str) -> Iterator[None]:
+    try:
+        yield
+    except FileNotFoundError as e:
+        raise DockerError("Docker is not installed, or is not on the PATH") from e
+    except OSError as e:
+        raise DockerError(f"{what_failed}: {e}") from e
+    except subprocess.CalledProcessError as e:
+        raise DockerError(f"{what_failed}: {e.stderr.strip()}") from e
+
+
+def pull_image(
+    image: str,
+    platform_name: str = "",
+    on_progress: Callable[[int, int], None] = lambda done, total: None,
+) -> PulledImage:
+    """
+    Pull an image, whether or not there is a newer one.
+
+    Args:
+    image: Image name, as Docker is to be given it
+    platform_name: Which of a multi-platform image's variants to pull
+    on_progress: Told how many layers are done, and how many there are
+
+    Raises:
+    DockerError: If the image cannot be pulled, with Docker's own reason
+    """
+    with _failures_as_docker_errors(f"Failed to pull {image}"):
+        old = _content_if_present(image, platform_name)
+        name = _run_docker_pull(image, platform_name, on_progress)
+        new = _image_content(image, platform_name)
+
+    return PulledImage(
+        name=name or image,
+        old=old,
+        new=new,
+    )
+
+
+@dataclass(frozen=True)
+class CheckedImage:
+    """
+    How an image compares with the one in its registry. The IDs are registry
+    digests, which Docker's own IDs are not unless it uses the containerd store.
+    """
+
+    name: str  # In full, with the registry and tag
+    present: ImageContent | None  # None if the image is not present
+    latest: ImageContent
+
+
+def check_image(image: str, platform_name: str = "") -> CheckedImage:
+    """
+    Compare an image with the one in its registry, without pulling it.
+
+    Raises:
+    DockerError: If either cannot be looked up, with Docker's own reason
+    """
+    with _failures_as_docker_errors(f"Failed to check {image}"):
+        name, latest_digest = _look_up_in_registry(image)
+        details = _details_if_downloaded(image, platform_name)
+        if details is None:
+            _require_docker_daemon()
+        present = _as_registry_content(details, latest_digest) if details else None
+        up_to_date = present is not None and present.id == latest_digest
+        # Only looked up when it is needed: it takes requests for every platform
+        # of the image, and registries such as Docker Hub limit those
+        version = present.version if up_to_date else _version_in_registry(image)
+
+    return CheckedImage(name, present, ImageContent(latest_digest, version))
+
+
+def local_image_version(image: str, platform_name: str = "") -> str:
+    """
+    The version in an image's label, or "" if it is not known or not present.
+    """
+    try:
+        content = _content_if_present(image, platform_name)
+    except (OSError, DockerError):
+        return ""
+    return content.version if content else ""
+
+
+def _look_up_in_registry(image: str) -> tuple[str, str]:
+    """
+    The full name of an image, and the digest that its registry has for it now.
+    """
+    # Not with a --format, as that gives the name only as it is given here
+    fields: dict[str, str] = {}
+    for line in _inspect_in_registry(image).splitlines():
+        field_name, _, value = line.partition(":")
+        # The first is the image itself. Its platforms follow, indented
+        fields.setdefault(field_name, value.strip())
+    digest = fields.get("Digest", "")
+    if not digest:
+        raise DockerError(f"Failed to check {image}: Docker did not give its digest")
+    return fields.get("Name") or image, digest
+
+
+def _version_in_registry(image: str) -> str:
+    """
+    The version in the label of an image in its registry, or "" if it has none,
+    or if it is not the same for all platforms.
+    """
+    try:
+        output = _inspect_in_registry(image, "--format", "{{json .Image}}")
+        details = _as_dict(json.loads(output))
+    except (subprocess.CalledProcessError, ValueError):
+        return ""  # Not worth failing a check for that has its answer
+    # An image for one platform is given by itself, and others by platform
+    variants = [details] if "config" in details else list(details.values())
+    versions = {_version(_as_dict(variant).get("config")) for variant in variants}
+    return versions.pop() if len(versions) == 1 else ""
+
+
+def _inspect_in_registry(image: str, *options: str) -> str:
+    return subprocess.run(
+        ["docker", "buildx", "imagetools", "inspect", *options, image],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def _require_docker_daemon() -> None:
+    """
+    Raise CalledProcessError if the reason for a failed lookup is that there is
+    no Docker daemon to ask, rather than that it does not have the image.
+    """
+    subprocess.run(
+        ["docker", "version", "--format", "{{.Server.Version}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _as_registry_content(details: dict[str, Any], latest_digest: str) -> ImageContent:
+    # An image can have several digests, if a tag was moved without changing it
+    digests = [
+        name.partition("@")[2] for name in details.get("RepoDigests") or []
+    ]
+    content = _content(details)
+    if latest_digest in digests:
+        return ImageContent(latest_digest, content.version)
+    return ImageContent(digests[0], content.version) if digests else content
+
+
+def _content_if_present(image: str, platform_name: str) -> ImageContent | None:
+    # Any other reason for a failed lookup makes the pull fail too, and Docker
+    # then reports it
+    details = _details_if_downloaded(image, platform_name)
+    return _content(details) if details else None
+
+
+def _details_if_downloaded(image: str, platform_name: str) -> dict[str, Any] | None:
+    try:
+        details = _image_details(image, platform_name)
+    except subprocess.CalledProcessError:
+        return None
+    # The containerd image store knows of every platform that an image is for
+    # once it has one of them. It gives the others an ID, but no architecture.
+    return details if details.get("Architecture") != "" else None
+
+
+def _image_content(image: str, platform_name: str) -> ImageContent:
+    return _content(_image_details(image, platform_name))
+
+
+def _image_details(image: str, platform_name: str) -> dict[str, Any]:
+    # Read as JSON because a template fails on an image that has no labels
+    output = _run_docker_inspect(image, platform_name, "{{json .}}")
+    try:
+        details = _as_dict(json.loads(output))
+    except ValueError:
+        details = {}
+    if not details.get("Id"):
+        raise DockerError(f"Docker did not give the details of {image} as expected")
+    return details
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """
+    A value from Docker's JSON, or an empty dict if it is of any other type.
+    """
+    return value if isinstance(value, dict) else {}
+
+
+def _content(details: dict[str, Any]) -> ImageContent:
+    return ImageContent(details["Id"], _version(details.get("Config")))
+
+
+def _version(config: Any) -> str:
+    labels = _as_dict(_as_dict(config).get("Labels"))
+    return labels.get(_VERSION_LABEL, "")
+
+
+def _run_docker_pull(
+    image: str, platform_name: str, on_progress: Callable[[int, int], None]
+) -> str:
+    """
+    Run 'docker pull' and return its last line, which is the image's full name.
+
+    Raises:
+    subprocess.CalledProcessError: If the pull fails, with what Docker says
+    """
+    command = ["docker", "pull", *_platform_args(platform_name), image]
+    layers = _LayerCount()
+    last_line = ""
+    with (
+        subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        ) as docker,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        # Read at the same time, as a pipe that nothing reads could fill up. Not
+        # sent to a file, as /tmp in a container can be a mount that refuses it
+        errors = pool.submit(docker.stderr.read)
+        for line in docker.stdout:
+            last_line = line.strip() or last_line
+            if layers.read(line):
+                on_progress(layers.done, layers.total)
+    if docker.returncode:
+        raise subprocess.CalledProcessError(
+            docker.returncode, command, stderr=errors.result()
+        )
+    return last_line
+
+
+class _LayerCount:
+    """
+    Counts layers from the lines that 'docker pull' prints.
+
+    Only for showing progress: nothing may depend on it, as Docker can change
+    what it prints.
+    """
+
+    def __init__(self):
+        self._started: set[str] = set()
+        self._finished: set[str] = set()
+
+    @property
+    def done(self) -> int:
+        return len(self._finished)
+
+    @property
+    def total(self) -> int:
+        return len(self._started)
+
+    def read(self, line: str) -> bool:
+        """
+        Take in a line, and return whether it was about a layer that counts.
+        """
+        layer, _, state = line.strip().partition(": ")
+        if state == "Pulling fs layer":
+            self._started.add(layer)
+        # Never without a start, so that the count cannot pass the total
+        elif state == "Pull complete" and layer in self._started:
+            self._finished.add(layer)
+        else:
+            return False
+        return True
 
 
 class DockerManager:
@@ -125,7 +451,7 @@ class DockerManager:
 
         if isinstance(env, DockerImageRunner):
             # Nothing to prepare: 'docker run' pulls a missing image itself
-            self._check_image_name(env)
+            check_image_name(env.image, f"Runner '{env.name}'")
             return env.image, ""
 
         image_tag = self._build_image(env, process_runner)
@@ -207,15 +533,6 @@ class DockerManager:
         # Tags are shared by the whole machine, so a tag made from the runner's
         # name alone would let projects overwrite each other's images
         return f"tt-env-{env.name}-{project_tag_suffix(self._project_root)}"
-
-    @staticmethod
-    def _check_image_name(env: DockerImageRunner) -> None:
-        # A template can render to anything, and docker would read a leading
-        # dash as one of its own options
-        if not env.image.strip() or env.image.startswith("-"):
-            raise DockerError(
-                f"Runner '{env.name}': '{env.image}' is not an image name"
-            )
 
     def run_in_container(
         self,
@@ -529,16 +846,16 @@ def resolve_container_working_dir(
         return f"/{task_working_dir.lstrip('/')}"
 
 
-def _run_docker_inspect(image_name: str, platform_name: str = "") -> str:
+def _run_docker_inspect(
+    image_name: str, platform_name: str = "", output_format: str = "{{.Id}}"
+) -> str:
     """
-    Run 'docker image inspect' and return the image's ID.
+    Run 'docker image inspect' and return what it prints, by default the image's ID.
 
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder-3f9a1c2b")
     platform_name: Which of a multi-platform image's variants to report on
-
-    Returns:
-    Image ID
+    output_format: Go template for what to print
 
     Raises:
     subprocess.CalledProcessError: If image not found or inspect fails
@@ -555,7 +872,7 @@ def _run_docker_inspect(image_name: str, platform_name: str = "") -> str:
             "inspect",
             *_platform_args(platform_name),
             "--format",
-            "{{.Id}}",
+            output_format,
             image_name,
         ],
         check=True,

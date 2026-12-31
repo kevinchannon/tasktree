@@ -2395,6 +2395,29 @@ def _schema_validate(merged_data: dict, recipe_path: Path) -> None:
         raise ValueError(schema_error_message(error, recipe_path))
 
 
+def check_runner_definition(name: str, config: Any, recipe_path: Path) -> None:
+    """
+    Check one runner against the recipe schema, whatever else is in the recipe.
+
+    Raises:
+    ValueError: If the definition does not match the schema
+    """
+    _schema_validate({"runners": {name: config}}, recipe_path)
+
+
+def check_inline_runner_definition(
+    task_name: str, config: Any, recipe_path: Path
+) -> None:
+    """
+    Check a task's inline runner against the recipe schema, but not the task.
+
+    Raises:
+    ValueError: If the definition does not match the schema
+    """
+    task = {"cmd": "", "runner": config}
+    _schema_validate({"tasks": {task_name: task}}, recipe_path)
+
+
 def _materialise_inline_definitions(
     tasks: dict[str, Task],
     runners: dict[str, Runner],
@@ -3268,6 +3291,61 @@ class LoadedRecipe:
 
     def labels(self) -> frozenset[str]:
         return frozenset(self.merged.namespaces)
+
+
+def fill_in_runner_fields(
+    loaded: LoadedRecipe, fields: dict[str, dict[str, str]]
+) -> dict[str, dict[str, str]]:
+    """
+    Fill in the templates in some fields of some runners, without building the
+    recipe. Only the variables that those fields use are checked and evaluated.
+
+    Args:
+    loaded: The recipe that the runners are in
+    fields: What to call the runner in an error -> field name -> the text of
+    the field
+
+    Raises:
+    ValueError: If a variable is not valid, or a template cannot be filled in
+    """
+    from tasktree.rendering import render
+    from tasktree.task_config import build_runner_config
+
+    for label, texts in fields.items():
+        check_runner_template_refs(texts, label)
+
+    raw_variables = loaded.merged.data.get("variables")
+    if not isinstance(raw_variables, dict):
+        raw_variables = {}
+    used = _expand_variable_dependencies(
+        collect_template_refs(fields)["var"], raw_variables
+    )
+    # Before any 'eval:' runs, as when a task is run
+    _schema_validate(
+        {"variables": {k: v for k, v in raw_variables.items() if k in used}},
+        loaded.path,
+    )
+
+    builtins = host_builtin_variables(
+        loaded.project_root or loaded.path.parent, loaded.path
+    )
+    variables, templates = _evaluate_variable_subset(
+        raw_variables, used, loaded.path, loaded.merged.data, builtins=builtins
+    )
+    context = build_runner_config(
+        variables=variables, builtins=builtins, variable_templates=templates
+    )
+
+    def fill_in(label: str, text: str) -> str:
+        try:
+            return render(text, context)
+        except ValueError as e:
+            raise ValueError(f"{label}: {e}") from e
+
+    return {
+        label: {field_name: fill_in(label, text) for field_name, text in texts.items()}
+        for label, texts in fields.items()
+    }
 
 
 def load_recipe(

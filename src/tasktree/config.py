@@ -10,6 +10,7 @@ from typing import Optional
 import platformdirs
 import yaml
 
+from tasktree.logging import Logger
 from tasktree.parser import (
     Runner,
     parse_interpreter_spec,
@@ -21,6 +22,7 @@ __all__ = [
     "get_user_config_path",
     "get_machine_config_path",
     "find_project_config",
+    "find_default_runner",
     "parse_config_file",
     "ConfigError",
 ]
@@ -116,6 +118,50 @@ def find_project_config(start_dir: Path) -> Optional[Path]:
         current = parent
 
     return None
+
+
+def find_default_runner(logger: Logger, start_dir: Path) -> Optional[Runner]:
+    """
+    Find the default runner that a config file gives, or None if none does.
+
+    A project's config comes first, then the user's, then the machine's. One
+    that cannot be used gets a warning, and the next one counts instead.
+
+    Args:
+        logger: Told which file is used, and what is wrong with any that is not
+        start_dir: Directory to start searching for a project config from
+    """
+    project_config = find_project_config(start_dir)
+    # All are read, so that a mistake in one is reported even if another wins
+    machine = _try_load(
+        logger, get_machine_config_path(), "machine", treat_permission_as_trace=True
+    )
+    user = _try_load(logger, get_user_config_path(), "user")
+    project = _try_load(logger, project_config, "project") if project_config else None
+    return project or user or machine
+
+
+def _try_load(
+    logger: Logger, path: Path, level: str, treat_permission_as_trace: bool = False
+) -> Optional[Runner]:
+    """
+    Load a config file's runner, logging why if there is none.
+    """
+    try:
+        if not path.exists():
+            logger.trace(f"No {level} config found at '{path}'")
+            return None
+        runner = parse_config_file(path)
+    except (ConfigError, OSError) as e:
+        # Being kept out of the machine's config is normal on Unix
+        if treat_permission_as_trace and isinstance(e, PermissionError):
+            logger.trace(f"Cannot read {level} config (permission denied): {e}")
+        else:
+            logger.warn(f"Failed to load {level} config: {e}")
+        return None
+    if runner:
+        logger.debug(f"Found a default runner in the {level} config at '{path}'")
+    return runner
 
 
 class ConfigError(Exception):
