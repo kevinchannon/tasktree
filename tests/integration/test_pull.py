@@ -102,6 +102,12 @@ class TestPull(PullTestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn("manifest [unknown]", result.output)
 
+    def test_a_tag_that_is_the_name_of_an_emoji_is_shown_as_it_is(self):
+        message = "Failed to pull app:new: not found"
+        result, _ = self._pull(RECIPE, side_effect=DockerError(message))
+
+        self.assertIn(message, result.output)
+
     def test_an_invalid_image_is_an_error_and_is_not_pulled(self):
         for image in ("[a, b]", "--all-tags"):
             with self.subTest(image=image):

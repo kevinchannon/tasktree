@@ -385,9 +385,14 @@ def summary(content: ImageContent) -> str:
 
 
 def print_error(logger: Logger, message: str) -> None:
-    logger.error(f"[red]{escape(message)}[/red]", soft_wrap=True, highlight=False)
+    _print_plain(logger.error, f"[red]{escape(message)}[/red]")
 
 
 def print_line(logger: Logger, text: str) -> None:
-    # Not wrapped or highlighted, so that each image has one plain line
-    logger.info(escape(text), soft_wrap=True, highlight=False)
+    _print_plain(logger.info, escape(text))
+
+
+def _print_plain(log: Callable[..., None], markup: str) -> None:
+    # Not wrapped or highlighted, so that each image has one plain line. Without
+    # emoji, as Rich would make one of the tag in "app:new: not found"
+    log(markup, soft_wrap=True, highlight=False, emoji=False)
