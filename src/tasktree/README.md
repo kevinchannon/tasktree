@@ -792,7 +792,7 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 
 **Registries.** The registry is part of the image name (`ghcr.io/owner/name:tag`, `harbor.example.com/team/name:1.4`). Run `docker login` once for a private one; tt does not handle credentials.
 
-**Pulling and updating.** Pulling is Docker's job: `docker run` fetches an image that is missing and reports any problem with it, so turning task output off hides that too. A tag already on your machine is never updated; run `docker pull <image>` yourself. A new image re-runs the tasks that use it.
+**Pulling and updating.** Pulling is Docker's job: `docker run` fetches an image that is missing and reports any problem with it, so turning task output off hides that too. A tag already on your machine is not updated when a task runs; `tt --pull-runners` does that (see "Updating images" below). A new image re-runs the tasks that use it.
 
 **Pinning.** To have everyone run exactly the same image, name its digest: `python:3.12-slim@sha256:...`.
 
@@ -864,6 +864,56 @@ runners:
 Once the image has a matching `passwd` entry, `id`, `whoami`, and `$HOME` all resolve correctly without giving up the ownership guarantee `run_as_root: false` provides. Reach for `run_as_root: true` only if you specifically need the container to run as root — it disables user mapping entirely, so files it creates in mounted volumes end up owned by root on the host.
 
 **Nested invocations.** See [Nested Task Invocations](#nested-task-invocations) for how `tt` inside a container detects and handles Docker-in-Docker (`TT_CONTAINERIZED_RUNNER`).
+
+#### Updating images
+
+`tt --pull-runners` pulls the image of every runner that names one, and says what changed. No task runs.
+
+```console
+$ tt --pull-runners
+docker.io/library/python:3.12-slim             57cd7c3a -> df5f432e
+docker.io/library/alpine:latest (linux/arm64)  no update needed. deacde40 is latest
+docker.io/library/busybox:1.36                 (none) -> 73aaf090
+Runner 'builder'                               Locally defined
+```
+
+Add a runner's name to pull only its image: `tt --pull-runners py`. If an image cannot be pulled, the others still are, and the exit code is not zero.
+
+To see what would change without pulling anything, add `--check`:
+
+```console
+$ tt --pull-runners --check
+Updates available:
+  docker.io/library/python:3.12-slim             57cd7c3a -> df5f432e
+
+Not present:
+  docker.io/library/busybox:1.36                 73aaf090 is latest
+
+Up to date:
+  docker.io/library/alpine:latest (linux/arm64)  deacde40
+
+Pinned:
+  None
+
+Locally defined:
+  Runner 'builder'
+
+Nix flakes:
+  None
+
+Could not be checked:
+  None
+```
+
+The exit code is zero even if there are updates, and not zero if something could not be checked. `--check` needs Docker's `buildx` plugin, which Docker Desktop and Docker's own Linux packages include.
+
+**Which runners are covered.** Those in the recipe's `runners` section, and those that tasks define inline, which are pulled only when you give no name. The default runner from a configuration file is covered if a task would use it, and its name is `default`.
+
+**Imported recipes.** Inline runners in an imported file are covered, and so are the runners of its pinned tasks, under their full name: `tt --pull-runners build.docker`. Its other runners are not, because your recipe does not use them. Pull those from the file itself: `tt -T build.yaml --pull-runners docker`.
+
+**What is not pulled.** A pinned image (`...@sha256:...`) is pulled if it is missing, but its pin decides which image it is. A runner with a `dockerfile` is `Locally defined`: Docker builds it when a task needs it. For a Nix runner, run `nix flake update`; tt does not change your `flake.lock`.
+
+**Hashes and versions.** `--pull-runners` shows the start of Docker's ID for the image, and `--check` the start of its digest in the registry. Depending on how Docker stores images, the two can differ for the same image. A version in brackets comes from the image's `org.opencontainers.image.version` label. Many images only inherit that label from the image they are built on, so it can be the version of, say, Ubuntu.
 
 ### Nix Runners (flake devShells)
 
@@ -2764,6 +2814,21 @@ tt --docs > tasktree-guide.md
 # Remove the state of all recipes in the project (reset task cache)
 tt --clean
 ```
+
+### Updating Runner Images
+
+```bash
+# Pull the images that the recipe's runners use
+tt --pull-runners
+
+# Pull the image of one runner
+tt --pull-runners py
+
+# Only report which images have an update
+tt --pull-runners --check
+```
+
+See [Updating images](#updating-images).
 
 ### Common Workflows
 

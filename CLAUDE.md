@@ -83,7 +83,8 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/task_config.py`** (~310 lines): Assembles a render context from the namespaces available to a field (`var`, `arg`, `env`, `tt`, `dep`, `self`), each raising an actionable error for a name it does not hold
 - **`src/tasktree/recipe_schema.py`** (~310 lines): Schema loading, deriving the merged-tree schema from the authored file schema, and turning `jsonschema` errors into recipe-relative messages
 - **`src/tasktree/hasher.py`** (~220 lines): Task hashing for incremental execution, cache key generation, runner definition hashing
-- **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
+- **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--pull-runners`, `--check`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
+- **`src/tasktree/cli_commands/runner_images.py`** (~380 lines): Finds the images that a recipe's runners use, without building the recipe. `pull_runners.py` and `check_runners.py` both start from it, so they cover the same runners
 - **`src/tasktree/state.py`** (~320 lines): Where each recipe's state file goes (`.tasktree/state/`), taking over the `.tasktree-state` of older versions, task execution state tracking, name-aware pruning
 - **`src/tasktree/types.py`** (~180 lines): Custom Click parameter types for argument validation (hostname, email, IP, IPv4, IPv6, datetime)
 - **`src/tasktree/nix.py`** (~170 lines): Nix devShell realisation for `type: nix` runners
