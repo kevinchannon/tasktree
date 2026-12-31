@@ -31,7 +31,10 @@ tasks:
 """
 
 
-class TestPull(unittest.TestCase):
+PULLED = PulledImage("full/name:tag", "", "sha256:" + "b" * 64)
+
+
+class PullTestCase(unittest.TestCase):
     def setUp(self):
         original_cwd = os.getcwd()
         tmpdir = TemporaryDirectory()
@@ -46,6 +49,8 @@ class TestPull(unittest.TestCase):
             result = CliRunner().invoke(app, ["--pull", *args])
         return result, [call.args for call in pull.call_args_list]
 
+
+class TestPull(PullTestCase):
     def test_pulls_the_image_of_each_runner_that_names_one(self):
         result, pulled = self._pull(
             RECIPE,
@@ -96,6 +101,123 @@ class TestPull(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 1)
         self.assertIn("No recipe file found", result.output)
+
+
+class TestPullOneRunner(PullTestCase):
+    def test_pulls_only_that_runners_image(self):
+        result, pulled = self._pull(RECIPE, "arm", return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(pulled, [("alpine:latest", "linux/arm64")])
+
+    def test_a_runner_without_an_image_is_not_an_error(self):
+        result, pulled = self._pull(RECIPE, "shell")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(
+            result.stdout.replace("\n", " ").strip(),
+            "Runner 'shell' does not use a container image. Nothing pulled",
+        )
+        self.assertEqual(pulled, [])
+
+    def test_an_unknown_runner_is_an_error(self):
+        for name in ("nope", "default"):
+            with self.subTest(name=name):
+                result, pulled = self._pull(RECIPE, name)
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertIn(f"Unknown runner: '{name}'", result.output)
+                self.assertEqual(pulled, [])
+
+    def test_more_than_one_name_is_an_error(self):
+        result, pulled = self._pull(RECIPE, "py", "arm")
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("--pull takes at most one runner", result.output)
+        self.assertEqual(pulled, [])
+
+
+class TestPullTemplates(PullTestCase):
+    def _recipe(self, image: str, variables: str, others: str = "") -> str:
+        return f"""
+variables:
+{variables}
+runners:
+  box:
+    type: containerised
+    engine: docker
+    image: "{image}"
+    platform: "linux/{{{{ var.arch }}}}"
+{others}
+"""
+
+    def test_image_and_platform_are_filled_in(self):
+        recipe = self._recipe(
+            "{{ var.registry }}/{{ env.TT_TEST_NAME }}:1",
+            "  arch: arm64\n  host: example.com\n  registry: '{{ var.host }}/team'",
+        )
+        with patch.dict(os.environ, {"TT_TEST_NAME": "tool"}):
+            result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(pulled, [("example.com/team/tool:1", "linux/arm64")])
+
+    def test_only_the_variables_an_image_uses_are_evaluated(self):
+        recipe = self._recipe(
+            "alpine:{{ var.tag }}",
+            "  arch: arm64\n"
+            "  tag: { eval: 'echo 3.20' }\n"
+            "  unrelated: { eval: 'echo ran > unrelated.txt' }",
+        )
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(pulled, [("alpine:3.20", "linux/arm64")])
+        self.assertFalse(Path("unrelated.txt").exists())
+
+    def test_defects_elsewhere_do_not_stop_the_pull(self):
+        recipe = self._recipe(
+            "alpine:latest",
+            "  arch: arm64\n  broken: { nonsense: 1 }",
+            """
+  gone:
+    type: containerised
+    engine: docker
+    dockerfile: no/such/Dockerfile
+    context: .
+  wrong: { volumes: 3 }
+tasks:
+  bad: { cmd: 'echo {{ var.undefined }}', deps: [missing], colour: red }
+""",
+        )
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(len(pulled), 1)
+
+    def test_a_template_that_cannot_be_filled_in_is_an_error(self):
+        for image, reason in (
+            ("{{ var.missing }}", "missing"),
+            ("{{ arg.tag }}", "arg.tag"),
+        ):
+            with self.subTest(image=image):
+                recipe = self._recipe(image, "  arch: arm64")
+                result, pulled = self._pull(recipe)
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertIn("box", result.output)
+                self.assertIn(reason, result.output)
+                self.assertEqual(pulled, [])
+
+    def test_nothing_is_evaluated_if_a_variable_it_uses_is_not_valid(self):
+        recipe = self._recipe(
+            "alpine:{{ var.tag }}",
+            "  tag: { eval: 'echo ran > ran.txt' }\n  arch: { nonsense: 1 }",
+        )
+        result, _ = self._pull(recipe)
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertFalse(Path("ran.txt").exists())
 
 
 if __name__ == "__main__":

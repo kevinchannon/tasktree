@@ -3280,6 +3280,60 @@ class LoadedRecipe:
         return frozenset(self.merged.namespaces)
 
 
+def fill_in_runner_fields(
+    loaded: LoadedRecipe, fields: dict[str, dict[str, str]]
+) -> dict[str, dict[str, str]]:
+    """
+    Fill in the templates in some fields of some runners, without building the
+    recipe. Only the variables that those fields use are checked and evaluated.
+
+    Args:
+    loaded: The recipe that the runners are in
+    fields: Runner name -> field name -> the text of the field
+
+    Raises:
+    ValueError: If a variable is not valid, or a template cannot be filled in
+    """
+    from tasktree.rendering import render
+    from tasktree.task_config import build_runner_config
+
+    for name, texts in fields.items():
+        check_runner_template_refs(texts, f"Runner '{name}'")
+
+    raw_variables = loaded.merged.data.get("variables")
+    if not isinstance(raw_variables, dict):
+        raw_variables = {}
+    used = _expand_variable_dependencies(
+        collect_template_refs(fields)["var"], raw_variables
+    )
+    # Before any 'eval:' runs, as when a task is run
+    _schema_validate(
+        {"variables": {k: v for k, v in raw_variables.items() if k in used}},
+        loaded.path,
+    )
+
+    builtins = host_builtin_variables(
+        loaded.project_root or loaded.path.parent, loaded.path
+    )
+    variables, templates = _evaluate_variable_subset(
+        raw_variables, used, loaded.path, loaded.merged.data, builtins=builtins
+    )
+    context = build_runner_config(
+        variables=variables, builtins=builtins, variable_templates=templates
+    )
+
+    def fill_in(name: str, text: str) -> str:
+        try:
+            return render(text, context)
+        except ValueError as e:
+            raise ValueError(f"Runner '{name}': {e}") from e
+
+    return {
+        name: {field_name: fill_in(name, text) for field_name, text in texts.items()}
+        for name, texts in fields.items()
+    }
+
+
 def load_recipe(
     logger: Logger, recipe_file: Optional[str] = None
 ) -> Optional[LoadedRecipe]:

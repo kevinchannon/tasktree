@@ -96,14 +96,16 @@ def _docs_callback(value: bool):
         raise typer.Exit()
 
 
-def _list_label(logger: ConsoleLogger, args: Optional[List[str]]) -> str:
+def _optional_name(
+    logger: ConsoleLogger, option: str, kind: str, args: Optional[List[str]]
+) -> str:
     """
-    The import label given after --list, or "" for the root recipe.
+    The name given after an option that takes one, or "" if there is none.
     """
     if not args:
         return ""
     if len(args) > 1:
-        logger.error("[red]--list takes at most one import label[/red]")
+        logger.error(f"[red]{option} takes at most one {kind}[/red]")
         raise typer.Exit(1)
     return args[0]
 
@@ -200,7 +202,9 @@ def main(
         None, "--clean", "-c", help="Remove the state of all recipes (reset task cache)"
     ),
     pull: Optional[bool] = typer.Option(
-        None, "--pull", help="Pull the images that the recipe's runners use"
+        None,
+        "--pull",
+        help="Pull the images that the recipe's runners use; follow with a runner to pull only its image",
     ),
     force: Optional[bool] = typer.Option(
         None, "--force", "-f", help="Force re-run all tasks (ignore freshness)"
@@ -278,7 +282,8 @@ def main(
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 
     if list_opt:
-        list_tasks(logger, tasks_file, _list_label(logger, task_args))
+        label = _optional_name(logger, "--list", "import label", task_args)
+        list_tasks(logger, tasks_file, label)
         raise typer.Exit()
 
     if show:
@@ -298,10 +303,8 @@ def main(
         raise typer.Exit()
 
     if pull:
-        if task_args:
-            logger.error("[red]--pull does not take arguments[/red]")
-            raise typer.Exit(1)
-        pull_images(logger, tasks_file)
+        runner_name = _optional_name(logger, "--pull", "runner", task_args)
+        pull_images(logger, tasks_file, runner_name)
         raise typer.Exit()
 
     loaded = load_recipe(logger, tasks_file) if task_args else None
