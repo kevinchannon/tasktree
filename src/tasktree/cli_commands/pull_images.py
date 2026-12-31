@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import typer
 from rich.markup import escape
@@ -10,6 +10,7 @@ from tasktree.docker import (
     ImageContent,
     PulledImage,
     check_image_name,
+    likely_full_name,
     pull_image,
 )
 from tasktree.logging import Logger
@@ -43,11 +44,17 @@ def pull_images(
     try:
         definitions = _definitions(loaded, runner_name)
         runners = _image_runners(loaded, definitions)
-        for name, config in definitions.items():
+        built_locally = {
+            name: f"Runner '{name}'"
+            for name, config in definitions.items()
+            if _is_built_locally(config)
+        }
+        width = _name_width(runners.values(), built_locally.values())
+        for name in definitions:
             if name in runners:
-                _pull(logger, runners[name])
-            elif _is_built_locally(config):
-                _print_line(logger, f"Runner '{name}'  Locally defined")
+                _pull(logger, runners[name], width)
+            elif name in built_locally:
+                _print_row(logger, built_locally[name], "Locally defined", width)
             elif runner_name:
                 _print_line(
                     logger,
@@ -103,11 +110,26 @@ def _is_built_locally(config: Any) -> bool:
     return isinstance(config, dict) and "dockerfile" in config
 
 
-def _pull(logger: Logger, runner: DockerImageRunner) -> None:
+def _name_width(runners: Iterable[DockerImageRunner], others: Iterable[str]) -> int:
+    """
+    How wide to make the column of names, which are printed one at a time.
+
+    A pinned image is left to stick out: its digest would push what happened
+    to every other image far to the right.
+    """
+    images = [likely_full_name(r.image) for r in runners if not _pinned_digest(r.image)]
+    return max(map(len, [*images, *others]), default=0)
+
+
+def _pull(logger: Logger, runner: DockerImageRunner, width: int) -> None:
     check_image_name(runner)
     with logger.status(f"Pulling {escape(runner.image)}"):
         pulled = pull_image(runner.image, runner.platform)
-    _print_line(logger, f"{pulled.name}  {_what_happened(runner.image, pulled)}")
+    _print_row(logger, pulled.name, _what_happened(runner.image, pulled), width)
+
+
+def _print_row(logger: Logger, name: str, what_happened: str, width: int) -> None:
+    _print_line(logger, f"{name:<{width}}  {what_happened}")
 
 
 def _print_line(logger: Logger, text: str) -> None:

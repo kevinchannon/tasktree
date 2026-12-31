@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from rich.console import Console
 
 from tasktree.console_logger import ConsoleLogger
-from tasktree.docker import DockerError, ImageContent, pull_image
+from tasktree.docker import DockerError, ImageContent, likely_full_name, pull_image
 from tasktree.logging import LogLevel
 
 OLD_ID = "sha256:" + "a" * 64
@@ -85,6 +85,22 @@ class TestPullImage(unittest.TestCase):
         with patch("subprocess.run", side_effect=FileNotFoundError):
             with self.assertRaisesRegex(DockerError, "not installed"):
                 pull_image("python:3.12-slim")
+
+
+class TestLikelyFullName(unittest.TestCase):
+    def test_fills_in_the_registry_and_tag_as_docker_does(self):
+        digest = "@sha256:" + "c" * 64
+        for image, full in (
+            ("alpine", "docker.io/library/alpine:latest"),
+            ("alpine:3.20", "docker.io/library/alpine:3.20"),
+            ("astral/uv", "docker.io/astral/uv:latest"),
+            ("ghcr.io/astral-sh/uv:1", "ghcr.io/astral-sh/uv:1"),
+            ("localhost/tool", "localhost/tool:latest"),
+            ("registry:5000/tool", "registry:5000/tool:latest"),
+            ("alpine" + digest, "docker.io/library/alpine" + digest),
+        ):
+            with self.subTest(image=image):
+                self.assertEqual(likely_full_name(image), full)
 
 
 class TestStatus(unittest.TestCase):

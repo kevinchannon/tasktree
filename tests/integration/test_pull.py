@@ -1,6 +1,7 @@
 """Integration tests for 'tt --pull', with Docker replaced."""
 
 import os
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -69,7 +70,7 @@ class TestPull(PullTestCase):
             result.stdout.splitlines(),
             [
                 "docker.io/library/python:3.12-slim  aaaaaaaa -> bbbbbbbb",
-                "docker.io/library/alpine:latest  aaaaaaaa -> bbbbbbbb",
+                "docker.io/library/alpine:latest     aaaaaaaa -> bbbbbbbb",
             ],
         )
         self.assertFalse(Path("out.txt").exists(), "A task ran")
@@ -113,7 +114,37 @@ runners:
 """
         result, _ = self._pull(recipe, return_value=PulledImage("name", old, new))
         self.assertEqual(result.exit_code, 0, result.output)
-        return result.stdout
+        return re.sub(" {2,}", "  ", result.stdout)
+
+    def test_rows_are_aligned_except_for_a_pinned_image(self):
+        pin = "alpine@sha256:" + "c" * 64
+        recipe = f"""
+runners:
+  box: {{ type: containerised, engine: docker, image: alpine }}
+  pinned: {{ type: containerised, engine: docker, image: "{pin}" }}
+  builder: {{ type: containerised, engine: docker, dockerfile: Dockerfile }}
+"""
+        names = {"alpine": "docker.io/library/alpine:latest"}
+        result, _ = self._pull(
+            recipe,
+            side_effect=lambda image, _: PulledImage(names.get(image, image), OLD, NEW),
+        )
+
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "docker.io/library/alpine:latest  aaaaaaaa -> bbbbbbbb",
+                f"{pin}  pinned at cccccccc",
+                "Runner 'builder'                 Locally defined",
+            ],
+        )
+
+    def test_the_name_shown_is_the_one_docker_gives(self):
+        recipe = "runners: { box: { type: containerised, engine: docker, image: tool } }"
+        name = "registry.example.com/mirror/somewhere/else/tool:latest"
+        result, _ = self._pull(recipe, return_value=PulledImage(name, OLD, NEW))
+
+        self.assertEqual(result.stdout, f"{name}  aaaaaaaa -> bbbbbbbb\n")
 
     def test_versions_are_shown_where_they_are_known(self):
         new = ImageContent(NEW.id, "0.9.31")

@@ -76,6 +76,23 @@ def check_image_name(env: DockerImageRunner) -> None:
         raise DockerError(f"Runner '{env.name}': '{env.image}' is not an image name")
 
 
+def likely_full_name(image: str) -> str:
+    """
+    What Docker will probably call an image in full, for laying out a table
+    before Docker has said.
+
+    Do not show it, or decide by it what to pull: only Docker knows the name,
+    and what stands in for Docker, such as Podman, can be set up with another
+    default registry.
+    """
+    first, slash, _ = image.partition("/")
+    has_registry = slash and ("." in first or ":" in first or first == "localhost")
+    if not has_registry:
+        image = f"docker.io/{image}" if slash else f"docker.io/library/{image}"
+    has_tag = ":" in image.rpartition("/")[2]
+    return image if has_tag or "@" in image else f"{image}:latest"
+
+
 @dataclass(frozen=True)
 class ImageContent:
     """
