@@ -742,8 +742,13 @@ class Executor:
         Raises:
             CannotLookUpFiles: If the task's runner has no means of listing files.
         """
+        outputs = self._expand_output_paths(task, args_dict)
+        probe = self._freshness_probe(task, process_runner, args_dict)
+        # Together, as for a container each lookup means starting another
+        found = probe.stat_patterns([*all_inputs, *outputs])
+
         changed_files = self._check_inputs_changed(
-            task, cached_state, all_inputs, process_runner, args_dict
+            task, cached_state, _files_matching(all_inputs, found), probe
         )
         if changed_files:
             files_list = ", ".join(changed_files)
@@ -758,7 +763,7 @@ class Executor:
 
         # Check if declared outputs are missing
         missing_outputs = self._check_outputs_missing(
-            task, cached_state, process_runner, args_dict
+            task, cached_state, {pattern: found[pattern] for pattern in outputs}, probe
         )
         if missing_outputs:
             outputs_list = ", ".join(missing_outputs)
@@ -1992,9 +1997,8 @@ class Executor:
         self,
         task: Task,
         cached_state: TaskState,
-        all_inputs: list[str],
-        process_runner: ProcessRunner | None = None,
-        args_dict: dict[str, Any] | None = None,
+        current: dict[str, float],
+        probe: FreshnessProbe,
     ) -> list[str]:
         """
         Check if any input files have changed since last run.
@@ -2002,9 +2006,8 @@ class Executor:
         Args:
         task: Task to check
         cached_state: Cached state from previous run
-        all_inputs: All input glob patterns
-        process_runner: Used to build/run the container for in-container probing
-        args_dict: Argument values, which working_dir may refer to
+        current: The files that the input patterns match now, with their mtimes
+        probe: Asked whether files that no longer match a pattern still exist
 
         Returns:
         List of changed file paths
@@ -2015,12 +2018,6 @@ class Executor:
         # fingerprints, etc.) and are not file paths — skip them.
         cached_files = [p for p in cached_state.input_state if not p.startswith("_")]
 
-        probe = self._freshness_probe(task, process_runner, args_dict)
-        stat = probe.stat_patterns(all_inputs)
-
-        current: dict[str, float] = {}
-        for pattern in all_inputs:
-            current.update(stat.get(pattern, {}))
         self.logger.trace(f"Checking {len(current)} input file(s) for task '{task.name}'")
 
         for file_path, current_mtime in current.items():
@@ -2067,9 +2064,9 @@ class Executor:
     def _check_outputs_missing(
         self,
         task: Task,
-        cached_state: "TaskState | None" = None,
-        process_runner: ProcessRunner | None = None,
-        args_dict: dict[str, Any] | None = None,
+        cached_state: TaskState,
+        found: dict[str, dict[str, float]],
+        probe: FreshnessProbe,
     ) -> list[str]:
         """
         Check if any declared outputs are missing.
@@ -2081,33 +2078,20 @@ class Executor:
         Args:
         task: Task to check
         cached_state: Previously saved state (used to detect deleted glob members)
-        process_runner: Used to build/run the container for in-container probing
-        args_dict: Argument values for this invocation, used to render
-                   {{ arg.* }} templates in output patterns
+        found: The files that each output pattern matches now
+        probe: Asked whether files that no longer match a pattern still exist
 
         Returns:
         List of output patterns or file paths that are missing
         """
-        if not task.outputs:
-            return []
-
         missing_patterns = []
 
-        # Expand outputs to paths (handles both named and anonymous)
-        output_paths = self._expand_output_paths(task, args_dict)
-        cached_files = (
-            list(cached_state.output_state)
-            if cached_state and cached_state.output_state
-            else []
-        )
-        self.logger.trace(f"Checking {len(output_paths)} output pattern(s) for task '{task.name}'")
+        cached_files = list(cached_state.output_state or [])
+        self.logger.trace(f"Checking {len(found)} output pattern(s) for task '{task.name}'")
 
-        probe = self._freshness_probe(task, process_runner, args_dict)
-        stat = probe.stat_patterns(output_paths)
-        current = {path for matches in stat.values() for path in matches}
+        current = {path for matches in found.values() for path in matches}
 
-        for pattern in output_paths:
-            matches = stat.get(pattern, {})
+        for pattern, matches in found.items():
             if not matches:
                 self.logger.trace(f"Output pattern '{pattern}' has no matches (missing)")
                 missing_patterns.append(pattern)
