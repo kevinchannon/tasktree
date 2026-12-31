@@ -111,6 +111,14 @@ class TestPull(PullTestCase):
                 self.assertEqual(result.exit_code, 1)
                 self.assertEqual(pulled, [])
 
+    def test_a_name_that_yaml_does_not_read_as_text_is_an_error(self):
+        recipe = RECIPE.replace("  py:", "  no:")
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Put it in quotes", result.output)
+        self.assertEqual(pulled, [("alpine:latest", "linux/arm64")])
+
     def test_no_recipe_is_an_error(self):
         result = CliRunner().invoke(app, ["--pull-runners"])
 

@@ -154,14 +154,133 @@ def pull_image(
     )
 
 
+@dataclass(frozen=True)
+class CheckedImage:
+    """
+    How an image compares with the one in its registry. The IDs are registry
+    digests, which Docker's own IDs are not unless it uses the containerd store.
+    """
+
+    name: str  # In full, with the registry and tag
+    present: ImageContent | None  # None if the image is not present
+    latest: ImageContent
+
+
+def check_image(image: str, platform_name: str = "") -> CheckedImage:
+    """
+    Compare an image with the one in its registry, without pulling it.
+
+    Raises:
+    DockerError: If either cannot be looked up, with Docker's own reason
+    """
+    try:
+        name, latest_digest = _look_up_in_registry(image)
+        details = _details_if_downloaded(image, platform_name)
+        if details is None:
+            _require_docker_daemon()
+        present = _as_registry_content(details, latest_digest) if details else None
+        up_to_date = present is not None and present.id == latest_digest
+        # Only looked up when it is needed: it takes requests for every platform
+        # of the image, and registries such as Docker Hub limit those
+        version = present.version if up_to_date else _version_in_registry(image)
+    except FileNotFoundError as e:
+        raise DockerError("Docker is not installed, or is not on the PATH") from e
+    except subprocess.CalledProcessError as e:
+        raise DockerError(f"Failed to check {image}: {e.stderr.strip()}") from e
+
+    return CheckedImage(name, present, ImageContent(latest_digest, version))
+
+
+def local_image_version(image: str, platform_name: str = "") -> str:
+    """
+    The version in an image's label, or "" if it is not known or not present.
+    """
+    try:
+        content = _content_if_present(image, platform_name)
+    except FileNotFoundError:
+        return ""
+    return content.version if content else ""
+
+
+def _look_up_in_registry(image: str) -> tuple[str, str]:
+    """
+    The full name of an image, and the digest that its registry has for it now.
+    """
+    # Not with a --format, as that gives the name only as it is given here
+    fields: dict[str, str] = {}
+    for line in _inspect_in_registry(image).splitlines():
+        field_name, _, value = line.partition(":")
+        # The first is the image itself. Its platforms follow, indented
+        fields.setdefault(field_name, value.strip())
+    digest = fields.get("Digest", "")
+    if not digest:
+        raise DockerError(f"Failed to check {image}: Docker did not give its digest")
+    return fields.get("Name") or image, digest
+
+
+def _version_in_registry(image: str) -> str:
+    """
+    The version in the label of an image in its registry, or "" if it has none,
+    or if it is not the same for all platforms.
+    """
+    try:
+        details = json.loads(_inspect_in_registry(image, "--format", "{{json .Image}}"))
+    except (subprocess.CalledProcessError, ValueError):
+        return ""  # Not worth failing a check for that has its answer
+    # An image for one platform is given by itself, and others by platform
+    variants = [details] if "config" in details else list(details.values())
+    versions = {_version(variant.get("config")) for variant in variants}
+    return versions.pop() if len(versions) == 1 else ""
+
+
+def _inspect_in_registry(image: str, *options: str) -> str:
+    return subprocess.run(
+        ["docker", "buildx", "imagetools", "inspect", *options, image],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def _require_docker_daemon() -> None:
+    """
+    Raise CalledProcessError if the reason for a failed lookup is that there is
+    no Docker daemon to ask, rather than that it does not have the image.
+    """
+    subprocess.run(
+        ["docker", "version", "--format", "{{.Server.Version}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _as_registry_content(details: dict[str, Any], latest_digest: str) -> ImageContent:
+    # An image can have several digests, if a tag was moved without changing it
+    digests = [
+        name.partition("@")[2] for name in details.get("RepoDigests") or []
+    ]
+    content = _content(details)
+    if latest_digest in digests:
+        return ImageContent(latest_digest, content.version)
+    return ImageContent(digests[0], content.version) if digests else content
+
+
 def _content_if_present(image: str, platform_name: str) -> ImageContent | None:
     # Any other reason for a failed lookup makes the pull fail too, and Docker
     # then reports it
+    details = _details_if_downloaded(image, platform_name)
+    return _content(details) if details else None
+
+
+def _details_if_downloaded(image: str, platform_name: str) -> dict[str, Any] | None:
     try:
         details = _image_details(image, platform_name)
     except subprocess.CalledProcessError:
         return None
-    return _content(details) if _is_downloaded(details) else None
+    # The containerd image store knows of every platform that an image is for
+    # once it has one of them. It gives the others an ID, but no architecture.
+    return details if details.get("Architecture") != "" else None
 
 
 def _image_content(image: str, platform_name: str) -> ImageContent:
@@ -173,15 +292,13 @@ def _image_details(image: str, platform_name: str) -> dict[str, Any]:
     return json.loads(_run_docker_inspect(image, platform_name, "{{json .}}"))
 
 
-def _is_downloaded(details: dict[str, Any]) -> bool:
-    # The containerd image store knows of every platform that an image is for
-    # once it has one of them. It gives the others an ID, but no architecture.
-    return details.get("Architecture") != ""
-
-
 def _content(details: dict[str, Any]) -> ImageContent:
-    labels = (details.get("Config") or {}).get("Labels") or {}
-    return ImageContent(details["Id"], labels.get(_VERSION_LABEL, ""))
+    return ImageContent(details["Id"], _version(details.get("Config")))
+
+
+def _version(config: dict[str, Any] | None) -> str:
+    labels = (config or {}).get("Labels") or {}
+    return labels.get(_VERSION_LABEL, "")
 
 
 def _run_docker_pull(

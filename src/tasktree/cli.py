@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from tasktree import __version__
+from tasktree.cli_commands.check_runners import check_runners
 from tasktree.cli_commands.clean_state import clean_state
 from tasktree.cli_commands.execute_dynamic_task import execute_dynamic_task
 from tasktree.cli_commands.init_recipe import init_recipe
@@ -206,6 +207,11 @@ def main(
         "--pull-runners",
         help="Pull the images that the recipe's runners use; follow with a runner to pull only its image",
     ),
+    check: Optional[bool] = typer.Option(
+        None,
+        "--check",
+        help="With --pull-runners, only report which images have an update, and pull nothing",
+    ),
     force: Optional[bool] = typer.Option(
         None, "--force", "-f", help="Force re-run all tasks (ignore freshness)"
     ),
@@ -304,8 +310,13 @@ def main(
 
     if pull:
         runner_name = _optional_name(logger, "--pull-runners", "runner", task_args)
-        pull_runners(logger, tasks_file, runner_name)
+        update = check_runners if check else pull_runners
+        update(logger, tasks_file, runner_name)
         raise typer.Exit()
+
+    if check:
+        logger.error("[red]--check can only be used with --pull-runners[/red]")
+        raise typer.Exit(1)
 
     loaded = load_recipe(logger, tasks_file) if task_args else None
     run_flags = _given_flags(
