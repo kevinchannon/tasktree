@@ -380,7 +380,7 @@ class TestRunnerProbeScript(unittest.TestCase):
     """
 
     def test_names_that_mean_something_to_a_shell(self):
-        names = ["it's $HOME.txt", "`id`;#.txt", "a\nb.txt", "a\rb.txt", "\udcff.txt"]
+        names = ["it's $HOME.txt", "`id`;#.txt", "a\nb.txt", "a\rb.txt", "\u00e9.txt"]
         with TemporaryDirectory() as tmpdir:
             for name in names:
                 (Path(tmpdir) / name).write_text("1")
@@ -390,6 +390,17 @@ class TestRunnerProbeScript(unittest.TestCase):
             for name, matches in probe.stat_patterns(names).items():
                 with self.subTest(name=name):
                     self.assertEqual(list(matches), [name])
+
+    def test_a_name_that_is_not_valid_text(self):
+        with TemporaryDirectory() as tmpdir:
+            file = Path(tmpdir) / "\udcff.txt"
+            file.write_text("1")
+            if _run_locally(["stat", "-c", "%n", str(file)], "") != f"{file}\n":
+                self.skipTest("this machine's stat replaces what is not valid text")
+
+            result = RunnerProbe(tmpdir, _run_locally).stat_patterns(["\udcff.txt"])
+
+            self.assertEqual(list(result["\udcff.txt"]), ["\udcff.txt"])
 
     def test_script_succeeds_when_the_last_pattern_matches_nothing(self):
         """A failing script would be reported as a failure of the user's task."""
