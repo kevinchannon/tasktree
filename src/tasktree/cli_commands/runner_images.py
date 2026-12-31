@@ -16,6 +16,7 @@ import typer
 from rich.markup import escape
 
 from tasktree.config import find_default_runner
+from tasktree.config_fallback import falls_back_to_config_runner
 from tasktree.docker import (
     DockerError,
     ImageContent,
@@ -229,20 +230,11 @@ def _config_file_definition(logger: Logger, loaded: LoadedRecipe) -> list[_Defin
 def _uses_config_file_runner(loaded: LoadedRecipe) -> bool:
     """
     Whether any task falls back to the runner that a config file can give.
-
-    Has to agree with Executor.resolve_environment.
     """
-    runners = _section(loaded, "runners")
-    recipe_default = runners.get("default")
-    default_config = runners.get(recipe_default) if recipe_default else None
-    default_is_container = (
-        isinstance(default_config, dict)
-        and default_config.get("type") == CONTAINERISED_RUNNER_TYPE
-    )
     return any(
-        not recipe_default or (default_is_container and task.get("interpreter"))
+        falls_back_to_config_runner(loaded.merged.data, task)
         for task in _section(loaded, "tasks").values()
-        if isinstance(task, dict) and not task.get("runner")
+        if isinstance(task, dict)
     )
 
 
