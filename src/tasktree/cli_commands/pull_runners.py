@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+import shlex
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional
 
 import typer
@@ -135,7 +138,7 @@ def _definitions(loaded: LoadedRecipe, only: str) -> list[_Definition]:
         if name != "default"  # Names the default runner, so is not one itself
     }
     if only and only not in named:
-        raise ValueError(f"Unknown runner: '{only}'")
+        raise ValueError(f"Unknown runner: '{only}'{_where_to_pull(loaded, only)}")
 
     from_section = [
         _Definition(
@@ -147,6 +150,30 @@ def _definitions(loaded: LoadedRecipe, only: str) -> list[_Definition]:
         if not only or name == only
     ]
     return from_section if only else from_section + _inline_definitions(loaded)
+
+
+def _where_to_pull(loaded: LoadedRecipe, name: str) -> str:
+    """
+    How to pull a runner that an imported file has but the recipe does not,
+    or "" if there is no such runner.
+    """
+    source = loaded.merged.imported_runner_sources.get(name)
+    if source is None:
+        return ""
+    recipe_file = shlex.quote(_from_current_directory(source))
+    local_name = name.rpartition(".")[2]
+    return (
+        f"\nNo pinned task uses it, so it is not part of this recipe. "
+        f"To pull it from the file that defines it:\n"
+        f"  tt -T {recipe_file} --pull-runners {local_name}"
+    )
+
+
+def _from_current_directory(path: Path) -> str:
+    try:
+        return os.path.relpath(path)
+    except ValueError:  # On another drive, on Windows
+        return str(path)
 
 
 def _inline_definitions(loaded: LoadedRecipe) -> list[_Definition]:

@@ -51,6 +51,9 @@ class MergedRecipe:
     # Full import label ('foo.bar') -> its description. Recorded because a
     # file that only imports defines no task to recover its label from
     namespaces: dict[str, str] = field(default_factory=dict)
+    # Namespaced name of every runner in an imported file -> path of the file.
+    # Most are not in the merged tree, as only pinned tasks bring theirs along
+    imported_runner_sources: dict[str, Path] = field(default_factory=dict)
 
 
 def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
@@ -76,6 +79,7 @@ def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
     name_errors: dict[str, str] = {}
     task_sources: dict[str, str] = {}
     namespaces: dict[str, str] = {}
+    imported_runner_sources: dict[str, Path] = {}
     data = _merge_file(
         recipe_path,
         namespace=None,
@@ -83,12 +87,14 @@ def merge_recipe_files(recipe_path: Path) -> MergedRecipe:
         name_errors=name_errors,
         task_sources=task_sources,
         namespaces=namespaces,
+        imported_runner_sources=imported_runner_sources,
     )
     return MergedRecipe(
         data=data,
         name_errors=name_errors,
         task_sources=task_sources,
         namespaces=namespaces,
+        imported_runner_sources=imported_runner_sources,
     )
 
 
@@ -106,6 +112,7 @@ def _merge_file(
     name_errors: dict[str, str],
     task_sources: dict[str, str],
     namespaces: dict[str, str],
+    imported_runner_sources: dict[str, Path],
 ) -> dict[str, Any]:
     """
     Load one file and fold its imports in, applying namespace transforms.
@@ -174,6 +181,7 @@ def _merge_file(
             name_errors=name_errors,
             task_sources=task_sources,
             namespaces=namespaces,
+            imported_runner_sources=imported_runner_sources,
         )
         merged_tasks.update(child.get("tasks") or {})
 
@@ -252,6 +260,7 @@ def _merge_file(
                 for name, config in local_runners.items()
                 if name != "default"
             }
+            imported_runner_sources.update(dict.fromkeys(local_runners, file_path))
         merged_runners.update(local_runners)
         data["runners"] = merged_runners
     elif merged_runners:

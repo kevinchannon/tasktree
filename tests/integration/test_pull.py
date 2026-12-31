@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -459,6 +460,63 @@ tasks: {{ run: {{ cmd: x, runner: py, pin_runner: true }} }}
         self.assertCountEqual(
             pulled, [("alpine:3.20", ""), ("busybox:3.20", ""), ("python:3.12-slim", "")]
         )
+
+
+class TestPullOneImportedRunner(PullTestCase):
+    def setUp(self):
+        super().setUp()
+        runners = """
+runners:
+  used: { type: containerised, engine: docker, image: "used:1" }
+  other: { type: containerised, engine: docker, image: "other:1" }
+tasks:
+  one: { cmd: x, runner: used, pin_runner: true }
+  two: { cmd: x, runner: other }
+"""
+        Path("sub/more tools").mkdir(parents=True)
+        Path("sub/build.yaml").write_text(
+            "imports: [{ file: more tools/tt.yaml, as: tools }]" + runners
+        )
+        Path("sub/more tools/tt.yaml").write_text(runners)
+        self.recipe = "imports: [{ file: sub/build.yaml, as: build }]"
+
+    def test_a_runner_of_a_pinned_task_is_pulled_by_its_full_name(self):
+        for name in ("build.used", "build.tools.used"):
+            with self.subTest(name=name):
+                result, pulled = self._pull(self.recipe, name, return_value=PULLED)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(pulled, [("used:1", "")])
+
+    def _suggested_arguments(self, name: str) -> list[str]:
+        result, pulled = self._pull(self.recipe, name)
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual(pulled, [])
+        self.assertIn(f"Unknown runner: '{name}'", result.output)
+        return shlex.split(result.output.splitlines()[-1])
+
+    def test_the_command_suggested_for_any_other_runner_works(self):
+        for name in ("build.other", "build.tools.other"):
+            with self.subTest(name=name):
+                command, *args = self._suggested_arguments(name)
+                self.assertEqual(command, "tt")
+
+                with patch(
+                    "tasktree.cli_commands.pull_runners.pull_image", return_value=PULLED
+                ) as pull:
+                    result = CliRunner().invoke(app, args)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(pull.call_args.args[0], "other:1")
+
+    def test_nothing_is_suggested_for_a_runner_that_no_file_has(self):
+        for name in ("build.nope", "nope.other", "other"):
+            with self.subTest(name=name):
+                result, _ = self._pull(self.recipe, name)
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertNotIn("tt -T", result.output)
 
 
 if __name__ == "__main__":
