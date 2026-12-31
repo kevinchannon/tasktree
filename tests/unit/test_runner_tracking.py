@@ -13,7 +13,7 @@ from tasktree.executor import Executor
 from tasktree.hasher import hash_runner_definition
 from tasktree.parser import DockerArgs, DockerRunner, HostRunner, NixRunner, Runner, Recipe, Task
 from tasktree.interpreter import Interpreter
-from tasktree.process_runner import TaskOutputTypes, make_process_runner
+from tasktree.process_runner import make_process_runner
 from tasktree.state import StateManager, TaskState
 
 
@@ -226,14 +226,12 @@ class TestCheckRunnerChanged(unittest.TestCase):
         Test that platform default (no runner) returns False.
         """
 
-        task = Task(name="test", cmd="echo test")
         cached_state = TaskState(last_run=123.0, input_state={})
 
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            None,
         )
 
         self.assertFalse(result)
@@ -243,14 +241,12 @@ class TestCheckRunnerChanged(unittest.TestCase):
         Test that missing cached hash returns True.
         """
 
-        task = Task(name="test", cmd="echo test", runner="test")
         cached_state = TaskState(last_run=123.0, input_state={})
 
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "test",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            self.recipe.get_runner("test"),
         )
 
         self.assertTrue(result)
@@ -259,7 +255,6 @@ class TestCheckRunnerChanged(unittest.TestCase):
         """
         Test that matching hash returns False.
         """
-        task = Task(name="test", cmd="echo test", runner="test")
 
         # Compute hash and store in cached state
         runner_hash = hash_runner_definition(self.runner)
@@ -268,10 +263,9 @@ class TestCheckRunnerChanged(unittest.TestCase):
         )
 
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "test",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            self.recipe.get_runner("test"),
         )
 
         self.assertFalse(result)
@@ -280,7 +274,6 @@ class TestCheckRunnerChanged(unittest.TestCase):
         """
         Test that modified shell is detected.
         """
-        task = Task(name="test", cmd="echo test", runner="test")
 
         # Store old hash
         old_runner = HostRunner(name="test", interpreter=Interpreter(cmd="bash"))
@@ -293,10 +286,9 @@ class TestCheckRunnerChanged(unittest.TestCase):
         self.recipe.runners["test"] = HostRunner(name="test", interpreter=Interpreter(cmd="zsh"))
 
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "test",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            self.recipe.get_runner("test"),
         )
 
         self.assertTrue(result)
@@ -306,7 +298,6 @@ class TestCheckRunnerChanged(unittest.TestCase):
         Test that deleted runner returns True.
         """
 
-        task = Task(name="test", cmd="echo test", runner="test")
         cached_state = TaskState(
             last_run=123.0, input_state={"_runner_hash_test": "somehash"}
         )
@@ -315,10 +306,9 @@ class TestCheckRunnerChanged(unittest.TestCase):
         self.recipe.runners = {}
 
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "test",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            self.recipe.get_runner("test"),
         )
 
         self.assertTrue(result)
@@ -361,8 +351,6 @@ class TestCheckRunnerChangedDocker(unittest.TestCase):
         because it is non-deterministic under BuildKit).
         """
 
-        task = Task(name="test", cmd="echo test", runner="builder")
-
         # Cached state with matching runner hash; no context/base-image entries,
         # so context and digest checks both report "unchanged".
         runner_hash = hash_runner_definition(self.runner)
@@ -375,10 +363,9 @@ class TestCheckRunnerChangedDocker(unittest.TestCase):
         self.executor.docker_manager.ensure_image_built = Mock()
 
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "builder",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            self.recipe.get_runner("builder"),
         )
         self.assertFalse(result)
         self.executor.docker_manager.ensure_image_built.assert_not_called()
@@ -387,8 +374,6 @@ class TestCheckRunnerChangedDocker(unittest.TestCase):
         """
         Test that a YAML change is detected from the runner hash alone.
         """
-
-        task = Task(name="test", cmd="echo test", runner="builder")
 
         # Cached state with OLD runner hash (YAML changed)
         old_runner = DockerRunner(name="builder", dockerfile="OldDockerfile", context=".")
@@ -404,10 +389,9 @@ class TestCheckRunnerChangedDocker(unittest.TestCase):
 
         # Should return True (YAML changed)
         result = self.executor._check_runner_changed(
-            task,
             cached_state,
             "builder",
-            make_process_runner(TaskOutputTypes.ALL, logger_stub),
+            self.recipe.get_runner("builder"),
         )
         self.assertTrue(result)
 

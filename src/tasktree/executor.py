@@ -572,7 +572,6 @@ class Executor:
 
         # Compute hashes (include effective environment and dependencies)
         resolved = self.resolve_environment(task)
-        effective_env = resolved.runner_name
         task_hash = self.task_hash(task, resolved)
         self.logger.trace(f"Task hash for '{task.name}': {task_hash}")
         args_hash = hash_args(args_dict) if args_dict else None
@@ -608,7 +607,7 @@ class Executor:
         self.logger.trace(f"Found cached state for '{task.name}' (last run: {datetime.fromtimestamp(cached_state.last_run).isoformat()})")
 
         env_changed = self._check_runner_changed(
-            task, cached_state, effective_env, process_runner
+            cached_state, resolved.runner_name, resolved.runner
         )
         if env_changed:
             self.logger.debug(f"Task '{task.name}' will run: runner definition changed")
@@ -1863,13 +1862,8 @@ class Executor:
         runner = self._docker_env_for_top_level_task(task)
         return runner.name if runner and runner.working_dir else None
 
-    # TODO: Understand why task isn't used
     def _check_runner_changed(
-        self,
-        task: Task,
-        cached_state: TaskState,
-        env_name: str,
-        process_runner: ProcessRunner,
+        self, cached_state: TaskState, env_name: str, env: Runner | None
     ) -> bool:
         """
         Check if environment definition has changed since last run.
@@ -1880,10 +1874,10 @@ class Executor:
         non-deterministic under BuildKit).
 
         Args:
-        task: Task to check
         cached_state: Cached state from previous run
-        env_name: Effective runner name (from _get_effective_runner_name)
-        process_runner: ProcessRunner instance for subprocess execution
+        env_name: Effective runner name (see resolve_environment)
+        env: The runner itself, which can come from a config file and so not
+        be in the recipe. None if no runner has that name
 
         Returns:
         True if environment definition changed, False otherwise
@@ -1892,8 +1886,6 @@ class Executor:
         if not env_name or env_name == PLATFORM_DEFAULT_RUNNER_NAME:
             return False
 
-        # Get environment definition
-        env = self.recipe.get_runner(env_name)
         if env is None:
             # Runner was deleted - treat as changed
             return True
@@ -2180,11 +2172,12 @@ class Executor:
         )
         input_state = _files_matching(inputs, found)
 
-        env_name = self._get_effective_runner_name(task)
-        if env_name:
-            env = self.recipe.get_runner(env_name)
-            if env:
-                input_state[f"_runner_hash_{env_name}"] = hash_runner_definition(env)
+        resolved = self.resolve_environment(task)
+        env_name = resolved.runner_name
+        if resolved.runner and env_name != PLATFORM_DEFAULT_RUNNER_NAME:
+            input_state[f"_runner_hash_{env_name}"] = hash_runner_definition(
+                resolved.runner
+            )
 
         # For a top-level containerised task, record the built image's content
         # fingerprint so that a later environment change (Dockerfile edit, new
