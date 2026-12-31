@@ -233,6 +233,10 @@ class RunnerProbe(FreshnessProbe):
     # still to come.
     # A line break can be part of a name, but "//" is never part of a path that
     # find prints, so the two together end a record.
+    # Names are printed by the shell, because the stat of Ubuntu 26.04 replaces any
+    # bytes in them that are not valid text. Two files could then look like one, and
+    # a change to the other be missed. The times are asked for together, and one by
+    # one only if a file has gone since it was listed, so that each keeps its own.
     # An image that cannot do this has to say so: no files found would look like
     # nothing having changed.
     # Directories that cannot be read are passed over, as they are on the host, so
@@ -248,22 +252,38 @@ if [ "$(find -H / -maxdepth 0 -exec stat -L -c ok {} + 2>/dev/null)" != ok ]; th
   exit 0
 fi
 cd "$1" 2>/dev/null || exit 0
+files='
+  set -f
+  n=$1
+  shift
+  if times=$(stat -L -c %Y "$@"); then
+    for time in $times; do
+      printf "%s f %s %s//\n" "$n" "$time" "$1"
+      shift
+    done
+  else
+    for path in "$@"; do
+      time=$(stat -L -c %Y "$path") && printf "%s f %s %s//\n" "$n" "$time" "$path"
+    done
+  fi
+'
+links='
+  n=$1
+  shift
+  for path in "$@"; do
+    if [ -d "$path" ]; then
+      printf "%s d 0 %s//\n" "$n" "$path"
+    elif [ -f "$path" ]; then
+      time=$(stat -L -c %Y "$path") && printf "%s f %s %s//\n" "$n" "$time" "$path"
+    fi
+  done
+'
 n=0
 look() {
   if [ -e "$1" ]; then
     find -H "$1" -maxdepth "$2" \
-      -type f -name "$3" -exec stat -L -c "$n f %Y %n//" {} + -o \
-      -type l -exec sh -c '
-        n=$1
-        shift
-        for path in "$@"; do
-          if [ -d "$path" ]; then
-            printf "%s d 0 %s//\n" "$n" "$path"
-          elif [ -f "$path" ]; then
-            stat -L -c "$n f %Y %n//" "$path"
-          fi
-        done
-      ' sh "$n" {} + 2>/dev/null </dev/null
+      -type f -name "$3" -exec sh -c "$files" sh "$n" {} + -o \
+      -type l -exec sh -c "$links" sh "$n" {} + 2>/dev/null </dev/null
   fi
   n=$((n + 1))
 }

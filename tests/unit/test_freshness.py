@@ -3,6 +3,7 @@
 import os
 import platform
 import shlex
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -380,7 +381,9 @@ class TestRunnerProbeScript(unittest.TestCase):
     """
 
     def test_names_that_mean_something_to_a_shell(self):
-        names = ["it's $HOME.txt", "`id`;#.txt", "a\nb.txt", "a\rb.txt", "\u00e9.txt"]
+        # The last two are not valid text
+        names = ["it's $HOME.txt", "`id`;#.txt", "a\nb.txt", "a\rb.txt"]
+        names += ["\udcff.txt", "\udcfe.txt"]
         with TemporaryDirectory() as tmpdir:
             for name in names:
                 (Path(tmpdir) / name).write_text("1")
@@ -391,16 +394,27 @@ class TestRunnerProbeScript(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertEqual(list(matches), [name])
 
-    def test_a_name_that_is_not_valid_text(self):
-        with TemporaryDirectory() as tmpdir:
-            file = Path(tmpdir) / "\udcff.txt"
-            file.write_text("1")
-            if _run_locally(["stat", "-c", "%n", str(file)], "") != f"{file}\n":
-                self.skipTest("this machine's stat replaces what is not valid text")
+    def test_a_file_deleted_during_the_lookup_does_not_shift_the_times(self):
+        with TemporaryDirectory() as tmpdir, TemporaryDirectory() as tools:
+            for i, name in enumerate(["a.txt", "b.txt", "c.txt", "d.txt"]):
+                (Path(tmpdir) / name).write_text("1")
+                os.utime(Path(tmpdir) / name, (1000 + i, 1000 + i))
+            # Deletes a file when it is first asked for times
+            stat = Path(tools) / "stat"
+            stat.write_text(
+                "#!/bin/sh\n"
+                f'case "$*" in *%Y*) rm -f {tmpdir}/b.txt;; esac\n'
+                f'exec {shutil.which("stat")} "$@"\n'
+            )
+            stat.chmod(0o755)
 
-            result = RunnerProbe(tmpdir, _run_locally).stat_patterns(["\udcff.txt"])
+            path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+            with patch.dict(os.environ, {"PATH": path}):
+                result = RunnerProbe(tmpdir, _run_locally).stat_patterns(["*.txt"])
 
-            self.assertEqual(list(result["\udcff.txt"]), ["\udcff.txt"])
+            self.assertEqual(
+                result["*.txt"], {"a.txt": 1000.0, "c.txt": 1002.0, "d.txt": 1003.0}
+            )
 
     def test_script_succeeds_when_the_last_pattern_matches_nothing(self):
         """A failing script would be reported as a failure of the user's task."""
