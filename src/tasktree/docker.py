@@ -10,8 +10,8 @@ import json
 import os
 import platform
 import subprocess
-import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -333,20 +333,23 @@ def _run_docker_pull(
     command = ["docker", "pull", *_platform_args(platform_name), image]
     layers = _LayerCount()
     last_line = ""
-    # Errors go to a file, as a pipe that nothing reads yet could fill up
-    with tempfile.TemporaryFile("w+") as errors:
-        with subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=errors, text=True
-        ) as docker:
-            for line in docker.stdout:
-                last_line = line.strip() or last_line
-                if layers.read(line):
-                    on_progress(layers.done, layers.total)
-        if docker.returncode:
-            errors.seek(0)
-            raise subprocess.CalledProcessError(
-                docker.returncode, command, stderr=errors.read()
-            )
+    with (
+        subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        ) as docker,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        # Read at the same time, as a pipe that nothing reads could fill up. Not
+        # sent to a file, as /tmp in a container can be a mount that refuses it
+        errors = pool.submit(docker.stderr.read)
+        for line in docker.stdout:
+            last_line = line.strip() or last_line
+            if layers.read(line):
+                on_progress(layers.done, layers.total)
+    if docker.returncode:
+        raise subprocess.CalledProcessError(
+            docker.returncode, command, stderr=errors.result()
+        )
     return last_line
 
 

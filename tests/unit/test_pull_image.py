@@ -75,13 +75,13 @@ class _FakeDocker:
         }
         return Mock(stdout=json.dumps(details))
 
-    def _pull(self, cmd, stderr, **_kwargs):
+    def _pull(self, cmd, **_kwargs):
         self.commands.append(cmd)
         process = MagicMock()
         process.__enter__.return_value = process
         process.returncode = 1 if self._pull_error else 0
         process.stdout = io.StringIO("" if self._pull_error else self._pull_output)
-        stderr.write(self._pull_error)
+        process.stderr = io.StringIO(self._pull_error)
         if not self._pull_error:
             self._id = NEW_ID
             self._architecture = "arm64"
