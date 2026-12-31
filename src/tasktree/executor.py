@@ -42,6 +42,17 @@ def _with_braces_expanded(patterns: Iterable[str]) -> list[str]:
     return [expanded for pattern in patterns for expanded in expand_braces(pattern)]
 
 
+def _files_matching(
+    patterns: list[str], found: dict[str, dict[str, float]]
+) -> dict[str, float]:
+    """The files, with their mtimes, that a lookup found for any of these patterns."""
+    return {
+        path: mtime
+        for pattern in patterns
+        for path, mtime in found[pattern].items()
+    }
+
+
 def _deleted_files(
     probe: FreshnessProbe, tracked: list[str], found: Container[str]
 ) -> list[str]:
@@ -2249,7 +2260,13 @@ class Executor:
         Update state after task execution.
         """
         cache_key = self._cache_key(task, args_dict)
-        input_state = self._input_files_to_modified_times(task, args_dict, process_runner)
+        inputs = self._get_all_inputs(task, args_dict)
+        outputs = self._expand_output_paths(task, args_dict)
+        # Together, as for a container each lookup means starting another
+        found = self._freshness_probe(task, process_runner, args_dict).stat_patterns(
+            [*inputs, *outputs]
+        )
+        input_state = _files_matching(inputs, found)
 
         env_name = self._get_effective_runner_name(task)
         if env_name:
@@ -2264,13 +2281,10 @@ class Executor:
         if fingerprint is not None:
             input_state[f"_runner_image_fp_{env_name}"] = fingerprint
 
-        output_state = self._output_files_to_modified_times(
-            task, args_dict, process_runner
-        )
         new_state = TaskState(
             last_run=time.time(),
             input_state=input_state,
-            output_state=output_state,
+            output_state=_files_matching(outputs, found),
             task_name=task.name,
         )
         self.state.set(cache_key, new_state)
@@ -2329,41 +2343,3 @@ class Executor:
                 for output_name, path in outputs.items()
             },
         )
-
-    def _input_files_to_modified_times(
-        self,
-        task: Task,
-        args_dict: dict[str, Any] | None = None,
-        process_runner: ProcessRunner | None = None,
-    ) -> dict[str, float]:
-        """
-        Record current mtimes of all files matched by the task's input patterns.
-        """
-        stat = self._freshness_probe(task, process_runner, args_dict).stat_patterns(
-            self._get_all_inputs(task, args_dict)
-        )
-        input_state: dict[str, float] = {}
-        for matches in stat.values():
-            input_state.update(matches)
-        return input_state
-
-    def _output_files_to_modified_times(
-        self,
-        task: Task,
-        args_dict: dict[str, Any] | None = None,
-        process_runner: ProcessRunner | None = None,
-    ) -> dict[str, float]:
-        """
-        Expand output patterns to actual files and record their mtimes.
-
-        Used to detect when individual files within a glob-matched output set
-        are later deleted, even if other files in the set still exist.
-        """
-        stat = self._freshness_probe(task, process_runner, args_dict).stat_patterns(
-            self._expand_output_paths(task, args_dict)
-        )
-        output_state: dict[str, float] = {}
-        for matches in stat.values():
-            output_state.update(matches)
-        return output_state
-

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch, call
 
 from helpers.logging import logger_stub
 from tasktree.executor import Executor
-from tasktree.freshness import CannotLookUpFiles
+from tasktree.freshness import CannotLookUpFiles, HostProbe
 from tasktree.interpreter import Interpreter
 from tasktree.parser import (
     DockerArgs,
@@ -1442,6 +1442,34 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             changed = executor._check_inputs_changed(task, cached_state, ["bin/*"])
 
             self.assertIn("bin/exe1", changed)
+
+    def test_file_times_are_recorded_with_one_lookup(self):
+        """For a containerised task, each lookup starts a container."""
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            for name in ["in.txt", "both.txt", "out.bin"]:
+                (project_root / name).write_text("1")
+            task = Task(
+                name="test", cmd="x", inputs=["*.txt"], outputs=["*.bin", "both.*"]
+            )
+            recipe = Recipe(
+                tasks={"test": task},
+                project_root=project_root,
+                recipe_path=project_root / "tasktree.yaml",
+            )
+            state = StateManager(project_root / ".tasktree-state")
+            executor = Executor(recipe, state, logger_stub, make_process_runner)
+
+            with patch.object(
+                HostProbe, "stat_patterns", autospec=True, side_effect=HostProbe.stat_patterns
+            ) as look_up:
+                executor._update_state(task, {})
+
+            self.assertEqual(look_up.call_count, 1)
+            recorded = state.get(executor._cache_key(task, {}))
+            files = {p for p in recorded.input_state if not p.startswith("_")}
+            self.assertEqual(files, {"in.txt", "both.txt"})
+            self.assertEqual(set(recorded.output_state), {"both.txt", "out.bin"})
 
     def test_a_task_runs_if_either_lookup_of_its_files_is_impossible(self):
         """Neither check may count on the other having found this out first."""
