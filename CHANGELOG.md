@@ -23,6 +23,12 @@ says what changes for someone using `tt`.
   has bytes that are not valid UTF-8. Two such files could be taken for one, so
   that a task was skipped although its input had changed.
 
+### Configuration files
+
+- **The default runner in a configuration file can use a recipe's variables in
+  every task.** A task failed with "Variable 'tag' is not defined" unless
+  something else in the run used the variable too.
+
 ### Python versions
 
 - **Python 3.14 is now tested**, along with 3.11, which is still the oldest
