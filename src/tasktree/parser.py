@@ -9,7 +9,7 @@ import platform
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from collections.abc import Callable, Collection, KeysView
 from typing import Any, Iterable, Optional
@@ -515,6 +515,9 @@ class Recipe:
     override_runners: frozenset[str] = frozenset()
     # Runner names the CLI selected (--runner). Nothing in the recipe
     # references them, so variable reachability has to be told.
+    fallback_runner: Runner | None = None
+    # The runner from a config file, if a task in the run falls back to it. It
+    # is not in the recipe, so variable reachability has to be told of it too.
     defined_task_names: frozenset[str] = frozenset()
     # Full import label -> description, for every import in the tree
     namespaces: dict[str, str] = field(default_factory=dict)
@@ -675,6 +678,7 @@ class Recipe:
                 self._original_yaml_data,
                 reachable_tasks,
                 extra_runners=self.override_runners,
+                fallback_runner=self.fallback_runner,
             )
             runners_to_check: Iterable[str] = self._collect_reachable_runners(
                 reachable_tasks
@@ -2122,6 +2126,7 @@ def _collect_referenced_variable_names(
     data: dict[str, Any],
     reachable_task_names: Iterable[str],
     extra_runners: Iterable[str] = (),
+    fallback_runner: Runner | None = None,
 ) -> set[str]:
     """
     Discover the {{ var.* }} names the reachable subtree references.
@@ -2129,8 +2134,9 @@ def _collect_referenced_variable_names(
     Uses the generic template-reference walker over the merged raw tree:
     every string in a reachable task's definition (inline runner and
     interpreter definitions included) plus the definitions of the runners
-    those tasks reference (and the default runner), and every interpreter
-    left by pruning. Deliberately biased toward over-matching - evaluating
+    those tasks reference (and the default runner), the fallback runner from
+    a config file if there is one, and every interpreter left by pruning.
+    Deliberately biased toward over-matching - evaluating
     an extra variable is harmless, missing one breaks rendering.
     """
     tasks_data = data.get("tasks")
@@ -2159,15 +2165,24 @@ def _collect_referenced_variable_names(
             if name != "default" and name in referenced_runners
         )
     nodes.append(data.get("interpreters"))
+    if fallback_runner is not None:
+        nodes.append(asdict(fallback_runner))
 
     return collect_template_refs(nodes)["var"]
 
 
-def _variables_used(data: dict[str, Any], extra_runners: Iterable[str]) -> set[str]:
+def _variables_used(
+    data: dict[str, Any],
+    extra_runners: Iterable[str],
+    fallback_runner: Runner | None,
+) -> set[str]:
     """The variables the tree's tasks would evaluate, directly or indirectly."""
     tasks = data.get("tasks")
     referenced = _collect_referenced_variable_names(
-        data, tasks if isinstance(tasks, dict) else (), extra_runners
+        data,
+        tasks if isinstance(tasks, dict) else (),
+        extra_runners,
+        fallback_runner,
     )
     return _expand_variable_dependencies(referenced, data.get("variables") or {})
 
@@ -2176,6 +2191,7 @@ def _default_runner_is_used(
     data: dict[str, Any],
     overrides: Iterable[str],
     keep_interpreters: Iterable[str],
+    fallback_runner: Runner | None,
 ) -> bool:
     """
     Whether anything falls back on 'runners: default:'. A task naming no
@@ -2196,7 +2212,7 @@ def _default_runner_is_used(
     prune_unreferenced_interpreters(without_default, keep=keep_interpreters)
     return any(
         isinstance(variables.get(name), dict) and "eval" in variables[name]
-        for name in _variables_used(without_default, overrides)
+        for name in _variables_used(without_default, overrides, fallback_runner)
     )
 
 
@@ -2204,6 +2220,7 @@ def _prune_unused_definitions(
     data: dict[str, Any],
     keep_runners: Iterable[str],
     keep_interpreters: Iterable[str],
+    fallback_runner: Runner | None,
 ) -> None:
     """
     Drop, in place, every runner, interpreter and variable the tree's tasks
@@ -2213,7 +2230,9 @@ def _prune_unused_definitions(
     if (
         isinstance(runners, dict)
         and "default" in runners
-        and not _default_runner_is_used(data, keep_runners, keep_interpreters)
+        and not _default_runner_is_used(
+            data, keep_runners, keep_interpreters, fallback_runner
+        )
     ):
         del runners["default"]
 
@@ -2223,7 +2242,7 @@ def _prune_unused_definitions(
 
     variables = data.get("variables")
     if isinstance(variables, dict):
-        used = _variables_used(data, keep_runners)
+        used = _variables_used(data, keep_runners, fallback_runner)
         data["variables"] = {k: v for k, v in variables.items() if k in used}
 
 
@@ -2236,6 +2255,7 @@ def parse_recipe(
     keep_interpreters: Iterable[str] = (),
     for_display: bool = False,
     merged: MergedRecipe | None = None,
+    fallback_runner: Runner | None = None,
 ) -> Recipe:
     """
     Parse a recipe file and handle imports recursively.
@@ -2265,6 +2285,8 @@ def parse_recipe(
     to evaluate with Recipe.evaluate_for_display
     merged: recipe_path already merged, to save merging it again. It is
     pruned in place, so it must not be used again afterwards
+    fallback_runner: The runner from a config file, if a task falls back to it.
+    The variables it uses are kept and evaluated
 
     Returns:
     Recipe object with all tasks (including recursively imported tasks) and evaluated variables
@@ -2299,14 +2321,21 @@ def parse_recipe(
             merged.data["tasks"] = {
                 name: task for name, task in tasks_data.items() if name in reachable
             }
-        _prune_unused_definitions(merged.data, keep_runners, keep_interpreters)
+        _prune_unused_definitions(
+            merged.data, keep_runners, keep_interpreters, fallback_runner
+        )
 
     if not for_display:
         _schema_validate(merged.data, recipe_path)
 
     try:
         recipe = _build_recipe(
-            merged, recipe_path, project_root, keep_runners, defined_task_names
+            merged,
+            recipe_path,
+            project_root,
+            keep_runners,
+            defined_task_names,
+            fallback_runner,
         )
     except Exception:
         # Unchecked, so the schema may be able to name what is wrong
@@ -2327,6 +2356,7 @@ def _build_recipe(
     project_root: Path,
     keep_runners: Iterable[str],
     defined_task_names: frozenset[str],
+    fallback_runner: Runner | None,
 ) -> Recipe:
     """Construct the Recipe, variables unevaluated, from the merged tree."""
     tasks = _build_tasks_from_merged(merged)
@@ -2358,6 +2388,7 @@ def _build_recipe(
         _original_yaml_data=merged.data,
         _name_errors=dict(merged.name_errors),
         override_runners=frozenset(keep_runners),
+        fallback_runner=fallback_runner,
         defined_task_names=defined_task_names,
         namespaces=merged.namespaces,
     )
