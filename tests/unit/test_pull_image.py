@@ -158,6 +158,16 @@ class TestPullImage(unittest.TestCase):
             with self.assertRaisesRegex(DockerError, "not installed"):
                 pull_image("python:3.12-slim")
 
+    def test_a_docker_that_may_not_be_run_is_reported(self):
+        with patch("subprocess.run", side_effect=PermissionError("not allowed")):
+            with self.assertRaisesRegex(DockerError, "python:3.12-slim: not allowed"):
+                pull_image("python:3.12-slim")
+
+    def test_details_that_are_not_understood_are_an_error(self):
+        with patch("subprocess.run", return_value=Mock(stdout="not JSON")):
+            with self.assertRaisesRegex(DockerError, "python:3.12-slim"):
+                pull_image("python:3.12-slim")
+
 
 class TestLikelyFullName(unittest.TestCase):
     def test_fills_in_the_registry_and_tag_as_docker_does(self):

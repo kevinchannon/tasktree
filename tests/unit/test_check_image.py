@@ -118,6 +118,8 @@ class TestCheckImage(unittest.TestCase):
             ({"linux/amd64": _config("1.1"), "linux/arm64": _config("1.2")}, ""),
             ({"linux/amd64": {"config": {}}}, ""),
             (None, ""),
+            (["unexpected"], ""),
+            ({"linux/amd64": None}, ""),
         ):
             with self.subTest(image=image):
                 checked = _FakeDocker([OLD], registry_image=image).check()
@@ -142,6 +144,23 @@ class TestCheckImage(unittest.TestCase):
     def test_output_without_a_digest_is_an_error(self):
         with self.assertRaisesRegex(DockerError, "digest"):
             _FakeDocker([NEW], registry="something else").check()
+
+    def test_details_that_are_not_understood_are_an_error(self):
+        for details in ("not JSON", "null", "[]", "{}"):
+            with self.subTest(details=details):
+                docker = _FakeDocker([NEW])
+                docker._local = details
+
+                with self.assertRaisesRegex(DockerError, "python:3.12-slim"):
+                    docker.check()
+                with patch("subprocess.run", docker._run):
+                    self.assertEqual(local_image_version("python:3.12-slim"), "")
+
+    def test_a_docker_that_may_not_be_run_is_reported(self):
+        with patch("subprocess.run", side_effect=PermissionError("not allowed")):
+            with self.assertRaisesRegex(DockerError, "python:3.12-slim: not allowed"):
+                check_image("python:3.12-slim")
+            self.assertEqual(local_image_version("python:3.12-slim"), "")
 
     def test_docker_not_being_installed_is_reported(self):
         with patch("subprocess.run", side_effect=FileNotFoundError):

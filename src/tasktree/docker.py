@@ -12,9 +12,10 @@ import platform
 import subprocess
 import tempfile
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from tasktree.interpreter import Interpreter
 from tasktree.parser import DockerImageRunner
@@ -122,6 +123,18 @@ class PulledImage:
     new: ImageContent
 
 
+@contextmanager
+def _failures_as_docker_errors(what_failed: str) -> Iterator[None]:
+    try:
+        yield
+    except FileNotFoundError as e:
+        raise DockerError("Docker is not installed, or is not on the PATH") from e
+    except OSError as e:
+        raise DockerError(f"{what_failed}: {e}") from e
+    except subprocess.CalledProcessError as e:
+        raise DockerError(f"{what_failed}: {e.stderr.strip()}") from e
+
+
 def pull_image(
     image: str,
     platform_name: str = "",
@@ -138,14 +151,10 @@ def pull_image(
     Raises:
     DockerError: If the image cannot be pulled, with Docker's own reason
     """
-    try:
+    with _failures_as_docker_errors(f"Failed to pull {image}"):
         old = _content_if_present(image, platform_name)
         name = _run_docker_pull(image, platform_name, on_progress)
         new = _image_content(image, platform_name)
-    except FileNotFoundError as e:
-        raise DockerError("Docker is not installed, or is not on the PATH") from e
-    except subprocess.CalledProcessError as e:
-        raise DockerError(f"Failed to pull {image}: {e.stderr.strip()}") from e
 
     return PulledImage(
         name=name or image,
@@ -173,7 +182,7 @@ def check_image(image: str, platform_name: str = "") -> CheckedImage:
     Raises:
     DockerError: If either cannot be looked up, with Docker's own reason
     """
-    try:
+    with _failures_as_docker_errors(f"Failed to check {image}"):
         name, latest_digest = _look_up_in_registry(image)
         details = _details_if_downloaded(image, platform_name)
         if details is None:
@@ -183,10 +192,6 @@ def check_image(image: str, platform_name: str = "") -> CheckedImage:
         # Only looked up when it is needed: it takes requests for every platform
         # of the image, and registries such as Docker Hub limit those
         version = present.version if up_to_date else _version_in_registry(image)
-    except FileNotFoundError as e:
-        raise DockerError("Docker is not installed, or is not on the PATH") from e
-    except subprocess.CalledProcessError as e:
-        raise DockerError(f"Failed to check {image}: {e.stderr.strip()}") from e
 
     return CheckedImage(name, present, ImageContent(latest_digest, version))
 
@@ -197,7 +202,7 @@ def local_image_version(image: str, platform_name: str = "") -> str:
     """
     try:
         content = _content_if_present(image, platform_name)
-    except FileNotFoundError:
+    except (OSError, DockerError):
         return ""
     return content.version if content else ""
 
@@ -224,12 +229,13 @@ def _version_in_registry(image: str) -> str:
     or if it is not the same for all platforms.
     """
     try:
-        details = json.loads(_inspect_in_registry(image, "--format", "{{json .Image}}"))
+        output = _inspect_in_registry(image, "--format", "{{json .Image}}")
+        details = _as_dict(json.loads(output))
     except (subprocess.CalledProcessError, ValueError):
         return ""  # Not worth failing a check for that has its answer
     # An image for one platform is given by itself, and others by platform
     variants = [details] if "config" in details else list(details.values())
-    versions = {_version(variant.get("config")) for variant in variants}
+    versions = {_version(_as_dict(variant).get("config")) for variant in variants}
     return versions.pop() if len(versions) == 1 else ""
 
 
@@ -289,15 +295,29 @@ def _image_content(image: str, platform_name: str) -> ImageContent:
 
 def _image_details(image: str, platform_name: str) -> dict[str, Any]:
     # Read as JSON because a template fails on an image that has no labels
-    return json.loads(_run_docker_inspect(image, platform_name, "{{json .}}"))
+    output = _run_docker_inspect(image, platform_name, "{{json .}}")
+    try:
+        details = _as_dict(json.loads(output))
+    except ValueError:
+        details = {}
+    if not details.get("Id"):
+        raise DockerError(f"Docker did not give the details of {image} as expected")
+    return details
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """
+    A value from Docker's JSON, or an empty dict if it is of any other type.
+    """
+    return value if isinstance(value, dict) else {}
 
 
 def _content(details: dict[str, Any]) -> ImageContent:
     return ImageContent(details["Id"], _version(details.get("Config")))
 
 
-def _version(config: dict[str, Any] | None) -> str:
-    labels = (config or {}).get("Labels") or {}
+def _version(config: Any) -> str:
+    labels = _as_dict(_as_dict(config).get("Labels"))
     return labels.get(_VERSION_LABEL, "")
 
 
