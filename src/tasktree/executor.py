@@ -18,7 +18,7 @@ from typing import Any, Callable, Container, Iterable
 
 from tasktree import docker as docker_module
 from tasktree import nix as nix_module
-from tasktree.config import ConfigError
+from tasktree.config import find_default_runner
 from tasktree.freshness import CannotLookUpFiles, FreshnessProbe, HostProbe, RunnerProbe
 from tasktree.globbing import expand_braces
 from tasktree.graph import (
@@ -372,50 +372,6 @@ class Executor:
 
         return env
 
-    def _try_load_config(
-        self,
-        config_path: Path,
-        config_level: str,
-        treat_permission_as_trace: bool = False,
-    ) -> Runner | None:
-        """
-        Helper to load a config file with standardized error handling.
-
-        Args:
-            config_path: Path to the config file
-            config_level: Description of config level (e.g., "machine", "user", "project")
-            treat_permission_as_trace: If True, PermissionError logs at trace level instead of warn
-
-        Returns:
-            Runner if config exists and is valid, None otherwise
-
-        Note:
-            Relative paths in config files are stored as-is and resolved at task
-            execution time. See parse_config_file() for details.
-        """
-        # Import here to avoid circular dependency
-        from tasktree.config import parse_config_file
-
-        try:
-            if config_path.exists():
-                runner = parse_config_file(config_path)
-                if runner:
-                    self.logger.debug(
-                        f"Using runner from {config_level} config at '{config_path}' as session default runner"
-                    )
-                    return runner
-            else:
-                self.logger.trace(f"No {config_level} config found at '{config_path}'")
-        except (ConfigError, OSError) as e:
-            # PermissionError (subclass of OSError) may be expected for some configs
-            # (e.g., machine-level on Unix) - log at trace level if requested
-            # Other errors indicate real problems - log at warn level
-            if treat_permission_as_trace and isinstance(e, PermissionError):
-                self.logger.trace(f"Cannot read {config_level} config (permission denied): {e}")
-            else:
-                self.logger.warn(f"Failed to load {config_level} config: {e}")
-        return None
-
     @cached_property
     def _session_default_runner(self) -> Runner:
         """Kept, as loading a config file with a mistake in it prints a warning."""
@@ -445,55 +401,15 @@ class Executor:
             occur during task execution, not during config loading.
 
         """
-        # Import here to avoid circular dependency
-        from tasktree.config import (
-            find_project_config,
-            get_machine_config_path,
-            get_user_config_path,
-        )
+        runner = find_default_runner(self.logger, start_dir or Path.cwd())
+        if runner:
+            return runner
 
-        # Start with platform default
-        platform_default = HostRunner(
+        self.logger.debug("Using platform default runner for session")
+        return HostRunner(
             name=PLATFORM_DEFAULT_RUNNER_NAME,
             interpreter=platform_default_interpreter(),
         )
-
-        session_default = platform_default
-
-        # Get project root for path resolution
-        project_root = self.recipe.project_root
-
-        # Check for machine-level config (higher precedence than platform default)
-        machine_config_path = get_machine_config_path()
-        machine_runner = self._try_load_config(
-            machine_config_path, "machine", treat_permission_as_trace=True
-        )
-        if machine_runner:
-            session_default = machine_runner
-
-        # Check for user-level config (higher precedence than machine config)
-        user_config_path = get_user_config_path()
-        user_runner = self._try_load_config(user_config_path, "user")
-        if user_runner:
-            session_default = user_runner
-
-        # Determine starting directory for project config
-        if start_dir is None:
-            start_dir = Path.cwd()
-
-        # Check for project-level config (highest precedence)
-        project_config_path = find_project_config(start_dir)
-        if project_config_path:
-            project_runner = self._try_load_config(
-                project_config_path, "project"
-            )
-            if project_runner:
-                session_default = project_runner
-
-        if session_default == platform_default:
-            self.logger.debug("Using platform default runner for session")
-
-        return session_default
 
     def resolve_environment(self, task: Task) -> ResolvedEnvironment:
         """

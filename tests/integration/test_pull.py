@@ -6,12 +6,15 @@ import shlex
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from typer.testing import CliRunner
 
+from helpers.logging import logger_stub
 from tasktree.cli import app
 from tasktree.docker import DockerError, ImageContent, PulledImage
+from tasktree.executor import Executor
+from tasktree.parser import get_recipe
 
 RECIPE = """
 runners:
@@ -46,6 +49,15 @@ class PullTestCase(unittest.TestCase):
         # Cleanups run in reverse, and Windows cannot delete the current directory
         self.addCleanup(os.chdir, original_cwd)
         os.chdir(tmpdir.name)
+
+        # The configs of whoever runs the tests must not matter
+        for level in ("user", "machine"):
+            config_path = patch(
+                f"tasktree.config.get_{level}_config_path",
+                return_value=Path(tmpdir.name) / level / "config.yml",
+            )
+            config_path.start()
+            self.addCleanup(config_path.stop)
 
     def _pull(self, recipe: str, *args: str, **docker):
         Path("tasktree.yaml").write_text(recipe, encoding="utf-8")
@@ -517,6 +529,104 @@ tasks:
 
                 self.assertEqual(result.exit_code, 1)
                 self.assertNotIn("tt -T", result.output)
+
+
+class TestPullConfigFileRunner(PullTestCase):
+    IMAGE = "type: containerised, engine: docker, image"
+    CONFIG = f"runners: {{ default: {{ {IMAGE}: 'from-config:1' }} }}"
+    RUNNERS = f"""
+interpreters: {{ py: python3 }}
+runners:
+  box: {{ {IMAGE}: "box:1" }}
+  shell: {{ interpreter: bash }}
+"""
+
+    def _write_config(self, text: str = CONFIG, path: str = ".tasktree-config.yml"):
+        Path(path).parent.mkdir(exist_ok=True)
+        Path(path).write_text(text, encoding="utf-8")
+
+    def _executor_uses_the_config(self) -> bool:
+        recipe = get_recipe(logger_stub)
+        executor = Executor(recipe, Mock(), logger_stub, Mock())
+        return any(
+            executor.resolve_environment(task).runner_name == "default"
+            for task in recipe.tasks.values()
+        )
+
+    def test_it_is_pulled_exactly_when_a_task_would_use_it(self):
+        self._write_config()
+        box_is_default = self.RUNNERS + "  default: box\n"
+        shell_is_default = self.RUNNERS + "  default: shell\n"
+        for runners, task, used in (
+            (self.RUNNERS, "cmd: x", True),
+            (self.RUNNERS, "cmd: x, private: true", True),
+            (self.RUNNERS, "cmd: x, runner: box", False),
+            (self.RUNNERS, "cmd: x, runner: { interpreter: sh }", False),
+            (box_is_default, "cmd: x", False),
+            (box_is_default, "cmd: x, interpreter: py", True),
+            (box_is_default, "cmd: x, interpreter: py, runner: box", False),
+            (shell_is_default, "cmd: x, interpreter: py", False),
+        ):
+            with self.subTest(runners=runners, task=task):
+                recipe = f"{runners}\ntasks: {{ one: {{ {task} }} }}"
+                result, pulled = self._pull(recipe, return_value=PULLED)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(("from-config:1", "") in pulled, used)
+                self.assertEqual(self._executor_uses_the_config(), used)
+
+    def test_it_can_be_pulled_by_itself(self):
+        self._write_config(
+            f"runners: {{ default: {{ {self.IMAGE}: 'a:{{{{ var.tag }}}}', "
+            "platform: linux/arm64 } }"
+        )
+        recipe = f"variables: {{ tag: v2 }}\n{self.RUNNERS}\ntasks: {{ one: {{ cmd: x }} }}"
+        result, pulled = self._pull(recipe, "default", return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(pulled, [("a:v2", "linux/arm64")])
+
+    def test_asking_for_one_that_is_not_there_or_not_used_is_an_error(self):
+        unused = f"{self.RUNNERS}\ntasks: {{ one: {{ cmd: x, runner: box }} }}"
+        absent = "tasks: { one: { cmd: x } }"
+        for config, recipe in ((self.CONFIG, unused), ("", absent)):
+            with self.subTest(config=config):
+                self._write_config(config)
+                result, pulled = self._pull(recipe, "default")
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertIn("Unknown runner: 'default'", result.output)
+                self.assertIn("config file", result.output)
+                self.assertEqual(pulled, [])
+
+    def test_kinds_that_are_not_pulled(self):
+        recipe = "tasks: { one: { cmd: x } }"
+        docker = "type: containerised, engine: docker, dockerfile: Dockerfile"
+        for definition, output in (
+            (docker, "Runner 'default'  Locally defined"),
+            ("type: nix, flake: .", "Runner 'default'  Nix flake."),
+            ("interpreter: bash", ""),
+        ):
+            with self.subTest(definition=definition):
+                self._write_config(f"runners: {{ default: {{ {definition} }} }}")
+                result, pulled = self._pull(recipe)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(pulled, [])
+                self.assertTrue(result.output.startswith(output), result.output)
+                self.assertEqual(bool(result.output), bool(output))
+
+        result, _ = self._pull(recipe, "default")
+        self.assertIn("does not use a container image", result.output)
+
+    def test_a_config_that_cannot_be_used_gives_way_to_the_next(self):
+        self._write_config(path="user/config.yml")
+        self._write_config("runners: { default: { image: 3 } }")
+        result, pulled = self._pull("tasks: { one: { cmd: x } }", return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Failed to load project config", result.output)
+        self.assertEqual(pulled, [("from-config:1", "")])
 
 
 if __name__ == "__main__":

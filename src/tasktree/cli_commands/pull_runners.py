@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterable, NamedTuple, Optional
 import typer
 from rich.markup import escape
 
+from tasktree.config import find_default_runner
 from tasktree.docker import (
     DockerError,
     ImageContent,
@@ -21,8 +22,13 @@ from tasktree.docker import (
 )
 from tasktree.logging import Logger
 from tasktree.parser import (
+    CONTAINERISED_RUNNER_TYPE,
     NIX_RUNNER_TYPE,
+    DockerImageRunner,
+    DockerRunner,
     LoadedRecipe,
+    NixRunner,
+    Runner,
     check_inline_runner_definition,
     check_runner_definition,
     fill_in_runner_fields,
@@ -30,6 +36,9 @@ from tasktree.parser import (
 )
 
 SHORT_HASH_LENGTH = 8
+
+# What to call the runner from a config file. No recipe runner can have the name
+CONFIG_RUNNER_NAME = "default"
 
 
 @dataclass(frozen=True)
@@ -75,7 +84,7 @@ def pull_runners(
         raise typer.Exit(1)
 
     try:
-        definitions = _definitions(loaded, runner_name)
+        definitions = _definitions(logger, loaded, runner_name)
     except ValueError as e:
         _print_error(logger, e)
         raise typer.Exit(1)
@@ -128,28 +137,107 @@ def _pull_each(
     return all_well
 
 
-def _definitions(loaded: LoadedRecipe, only: str) -> list[_Definition]:
+def _definitions(logger: Logger, loaded: LoadedRecipe, only: str) -> list[_Definition]:
     """
-    Every runner in the recipe, or just the named one asked for.
+    Every runner that the recipe's tasks can use, or just the named one asked for.
     """
-    named = {
-        name: config
-        for name, config in _section(loaded, "runners").items()
-        if name != "default"  # Names the default runner, so is not one itself
-    }
-    if only and only not in named:
-        raise ValueError(f"Unknown runner: '{only}'{_where_to_pull(loaded, only)}")
+    if not only:
+        return [
+            *_named_definitions(loaded),
+            *_inline_definitions(loaded),
+            *_config_file_definition(logger, loaded),
+        ]
 
-    from_section = [
+    if only == CONFIG_RUNNER_NAME:
+        found = _config_file_definition(logger, loaded)
+        hint = (
+            "\nThis name is for the default runner in a config file. Either there "
+            "is none, or no task in this recipe uses it."
+        )
+    else:
+        found = [
+            definition
+            for definition in _named_definitions(loaded)
+            if definition.label == _runner_label(only)
+        ]
+        hint = _where_to_pull(loaded, only)
+    if not found:
+        raise ValueError(f"Unknown runner: '{only}'{hint}")
+    return found
+
+
+def _runner_label(name: str) -> str:
+    return f"Runner '{name}'"
+
+
+def _named_definitions(loaded: LoadedRecipe) -> list[_Definition]:
+    """
+    The runners in the recipe's 'runners' section.
+    """
+    return [
         _Definition(
-            f"Runner '{name}'",
+            _runner_label(name),
             config,
             partial(check_runner_definition, name, config, loaded.path),
         )
-        for name, config in named.items()
-        if not only or name == only
+        for name, config in _section(loaded, "runners").items()
+        if name != "default"  # Names the default runner, so is not one itself
     ]
-    return from_section if only else from_section + _inline_definitions(loaded)
+
+
+def _config_file_definition(logger: Logger, loaded: LoadedRecipe) -> list[_Definition]:
+    """
+    The default runner from a config file, if there is one that a task uses.
+    """
+    if not _uses_config_file_runner(loaded):
+        return []
+    runner = find_default_runner(logger, Path.cwd())
+    if runner is None:
+        return []
+    return [
+        _Definition(
+            _runner_label(CONFIG_RUNNER_NAME),
+            _config_of(runner),
+            lambda: None,  # Checked when the file was read
+        )
+    ]
+
+
+def _uses_config_file_runner(loaded: LoadedRecipe) -> bool:
+    """
+    Whether any task falls back to the runner that a config file can give.
+
+    Has to agree with Executor.resolve_environment.
+    """
+    runners = _section(loaded, "runners")
+    recipe_default = runners.get("default")
+    default_config = runners.get(recipe_default) if recipe_default else None
+    default_is_container = (
+        isinstance(default_config, dict)
+        and default_config.get("type") == CONTAINERISED_RUNNER_TYPE
+    )
+    return any(
+        not recipe_default or (default_is_container and task.get("interpreter"))
+        for task in _section(loaded, "tasks").values()
+        if isinstance(task, dict) and not task.get("runner")
+    )
+
+
+def _config_of(runner: Runner) -> dict[str, str]:
+    """
+    As much of a runner's definition as decides what to pull for it.
+    """
+    if isinstance(runner, DockerImageRunner):
+        return {
+            "type": CONTAINERISED_RUNNER_TYPE,
+            "image": runner.image,
+            "platform": runner.platform,
+        }
+    if isinstance(runner, DockerRunner):
+        return {"type": CONTAINERISED_RUNNER_TYPE, "dockerfile": runner.dockerfile}
+    if isinstance(runner, NixRunner):
+        return {"type": NIX_RUNNER_TYPE}
+    return {}
 
 
 def _where_to_pull(loaded: LoadedRecipe, name: str) -> str:
