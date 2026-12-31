@@ -879,10 +879,10 @@ Runner 'builder'                               Locally defined
 
 Add a runner's name to pull only its image: `tt --pull-runners py`. If an image cannot be pulled, the others still are, and the exit code is not zero.
 
-To see what would change without pulling anything, add `--check`:
+To see what would change without pulling anything, use `--check-runner-updates`, which also takes a runner's name:
 
 ```console
-$ tt --pull-runners --check
+$ tt --check-runner-updates
 Updates available:
   docker.io/library/python:3.12-slim             57cd7c3a -> df5f432e
 
@@ -905,7 +905,7 @@ Could not be checked:
   None
 ```
 
-The exit code is zero even if there are updates, and not zero if something could not be checked. `--check` needs Docker's `buildx` plugin, which Docker Desktop and Docker's own Linux packages include.
+The exit code is zero even if there are updates, and not zero if something could not be checked. `--check-runner-updates` needs Docker's `buildx` plugin, which Docker Desktop and Docker's own Linux packages include.
 
 **Which runners are covered.** Those in the recipe's `runners` section, and those that tasks define inline, which are pulled only when you give no name. The default runner from a configuration file is covered if a task would use it, and its name is `default`.
 
@@ -913,7 +913,7 @@ The exit code is zero even if there are updates, and not zero if something could
 
 **What is not pulled.** A pinned image (`...@sha256:...`) is pulled if it is missing, but its pin decides which image it is. A runner with a `dockerfile` is `Locally defined`: Docker builds it when a task needs it. For a Nix runner, run `nix flake update`; tt does not change your `flake.lock`.
 
-**Hashes and versions.** `--pull-runners` shows the start of Docker's ID for the image, and `--check` the start of its digest in the registry. Depending on how Docker stores images, the two can differ for the same image. A version in brackets comes from the image's `org.opencontainers.image.version` label. Many images only inherit that label from the image they are built on, so it can be the version of, say, Ubuntu.
+**Hashes and versions.** `--pull-runners` shows the start of Docker's ID for the image, and `--check-runner-updates` the start of its digest in the registry. Depending on how Docker stores images, the two can differ for the same image. A version in brackets comes from the image's `org.opencontainers.image.version` label. Many images only inherit that label from the image they are built on, so it can be the version of, say, Ubuntu.
 
 ### Nix Runners (flake devShells)
 
@@ -2825,7 +2825,7 @@ tt --pull-runners
 tt --pull-runners py
 
 # Only report which images have an update
-tt --pull-runners --check
+tt --check-runner-updates
 ```
 
 See [Updating images](#updating-images).

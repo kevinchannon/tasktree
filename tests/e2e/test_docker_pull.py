@@ -22,7 +22,13 @@ class TestDockerPull(unittest.TestCase):
         self.addCleanup(tmpdir.cleanup)
         self.project = Path(tmpdir.name)
 
-    def _pull(self, image: str, *args: str) -> subprocess.CompletedProcess:
+    def _pull(self, image: str) -> subprocess.CompletedProcess:
+        return self._run_with_image(image, "--pull-runners")
+
+    def _check(self, image: str) -> subprocess.CompletedProcess:
+        return self._run_with_image(image, "--check-runner-updates")
+
+    def _run_with_image(self, image: str, option: str) -> subprocess.CompletedProcess:
         (self.project / "tasktree.yaml").write_text(f"""
 runners:
   box:
@@ -30,9 +36,7 @@ runners:
     engine: docker
     image: {image}
 """)
-        return run_tasktree_cli(
-            ["--pull-runners", *args], cwd=self.project, timeout=180
-        )
+        return run_tasktree_cli([option], cwd=self.project, timeout=180)
 
     def test_reports_the_full_name_and_the_id_docker_has_afterwards(self):
         result = self._pull("alpine:latest")
@@ -75,7 +79,7 @@ runners:
 
     def test_an_image_that_was_just_pulled_is_up_to_date(self):
         self._pull("alpine:latest")
-        result = self._pull("alpine:latest", "--check")
+        result = self._check("alpine:latest")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertRegex(
@@ -84,7 +88,7 @@ runners:
         )
 
     def test_an_image_that_cannot_be_checked_is_an_error_from_docker(self):
-        result = self._pull("alpine:no-such-tag", "--check")
+        result = self._check("alpine:no-such-tag")
 
         self.assertEqual(result.returncode, 1)
         self.assertRegex(

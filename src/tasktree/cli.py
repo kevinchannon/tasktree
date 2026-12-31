@@ -207,10 +207,10 @@ def main(
         "--pull-runners",
         help="Pull the images that the recipe's runners use; follow with a runner to pull only its image",
     ),
-    check: Optional[bool] = typer.Option(
+    check_updates: Optional[bool] = typer.Option(
         None,
-        "--check",
-        help="With --pull-runners, only report which images have an update, and pull nothing",
+        "--check-runner-updates",
+        help="Report which of the runners' images have an update, and pull nothing; follow with a runner to check only its image",
     ),
     force: Optional[bool] = typer.Option(
         None, "--force", "-f", help="Force re-run all tasks (ignore freshness)"
@@ -308,18 +308,18 @@ def main(
         clean_state(logger, tasks_file)
         raise typer.Exit()
 
-    if pull:
-        # An option after a name is taken as one more argument, for a task's sake
-        names = [arg for arg in task_args or [] if arg != "--check"]
-        runner_name = _optional_name(logger, "--pull-runners", "runner", names)
-        only_check = check or "--check" in (task_args or [])
-        update = check_runners if only_check else pull_runners
-        update(logger, tasks_file, runner_name)
+    # Before --pull-runners, so that nothing is pulled if both are given
+    if check_updates:
+        option = "--check-runner-updates"
+        check_runners(
+            logger, tasks_file, _optional_name(logger, option, "runner", task_args)
+        )
         raise typer.Exit()
 
-    if check:
-        logger.error("[red]--check can only be used with --pull-runners[/red]")
-        raise typer.Exit(1)
+    if pull:
+        runner_name = _optional_name(logger, "--pull-runners", "runner", task_args)
+        pull_runners(logger, tasks_file, runner_name)
+        raise typer.Exit()
 
     loaded = load_recipe(logger, tasks_file) if task_args else None
     run_flags = _given_flags(

@@ -9,7 +9,7 @@ says what changes for someone using `tt`.
 
 - **`tt --pull-runners` pulls the images that a recipe's runners use**, and says
   what changed. Follow it with a runner's name to pull only that one.
-- **`tt --pull-runners --check` reports which images have an update**, and pulls
+- **`tt --check-runner-updates` reports which images have an update**, and pulls
   nothing. It needs Docker's `buildx` plugin.
 
 ### Containerised tasks

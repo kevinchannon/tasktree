@@ -1,4 +1,4 @@
-"""Integration tests for 'tt --pull-runners --check', with Docker replaced."""
+"""Integration tests for 'tt --check-runner-updates', with Docker replaced."""
 
 import io
 import unittest
@@ -44,9 +44,6 @@ def _check_image(image: str, platform: str = "") -> CheckedImage:
 
 class TestCheck(PullTestCase):
     def _check(self, recipe: str, *args: str):
-        return self._run_check(recipe, "--check", *args)
-
-    def _run_check(self, recipe: str, *args: str):
         Path("tasktree.yaml").write_text(recipe, encoding="utf-8")
         module = "tasktree.cli_commands.check_runners"
         with (
@@ -54,7 +51,7 @@ class TestCheck(PullTestCase):
             patch(f"{module}.local_image_version", return_value="3.20"),
             patch("tasktree.cli_commands.pull_runners.pull_image") as pull,
         ):
-            result = CliRunner().invoke(app, ["--pull-runners", *args])
+            result = CliRunner().invoke(app, ["--check-runner-updates", *args])
         pull.assert_not_called()
         return result, [call.args[0] for call in check.call_args_list]
 
@@ -125,17 +122,13 @@ runners:
         self.assertEqual(checked, ["old:1"])
         self.assertIn("Up to date:\n  None\n", result.stdout)
 
-    def test_check_can_follow_the_runner(self):
-        result, checked = self._run_check(RECIPE, "old", "--check")
-
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(checked, ["old:1"])
-
     def test_more_than_one_runner_is_an_error(self):
-        result, checked = self._run_check(RECIPE, "old", "--check", "bad")
+        result, checked = self._check(RECIPE, "old", "bad")
 
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("--pull-runners takes at most one runner", result.output)
+        self.assertIn(
+            "--check-runner-updates takes at most one runner", result.output
+        )
         self.assertEqual(checked, [])
 
     def test_a_runner_without_an_image_is_not_an_error(self):
@@ -154,13 +147,11 @@ runners:
         self.assertIn("Unknown runner: 'nope'", result.output)
         self.assertEqual(checked, [])
 
-    def test_check_needs_pull_runners(self):
-        Path("tasktree.yaml").write_text("tasks: { a: { cmd: echo > ran } }")
-        result = CliRunner().invoke(app, ["--check", "a"])
+    def test_nothing_is_pulled_if_a_pull_is_asked_for_too(self):
+        result, checked = self._check(RECIPE, "--pull-runners", "old")
 
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn("--pull-runners", result.output)
-        self.assertFalse(Path("ran").exists())
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(checked, ["old:1"])
 
 
 if __name__ == "__main__":
