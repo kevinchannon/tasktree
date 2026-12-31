@@ -55,7 +55,7 @@ def _files_matching(
 
 def _deleted_files(
     probe: FreshnessProbe, tracked: list[str], found: Container[str]
-) -> list[str]:
+) -> set[str]:
     """
     The tracked files that are gone, given those that the patterns just found.
 
@@ -64,9 +64,14 @@ def _deleted_files(
     """
     not_found = [path for path in tracked if path not in found]
     if not not_found:
-        return []
-    existing = probe.existing_files(not_found)
-    return [path for path in not_found if path not in existing]
+        return set()
+    return set(not_found) - probe.existing_files(not_found)
+
+
+def _tracked_inputs(state: TaskState) -> list[str]:
+    # Keys starting with '_' are special entries (runner hashes, image
+    # fingerprints, etc.) and are not file paths
+    return [path for path in state.input_state if not path.startswith("_")]
 
 
 def _supports_fileno(stream) -> bool:
@@ -746,9 +751,14 @@ class Executor:
         probe = self._freshness_probe(task, process_runner, args_dict)
         # Together, as for a container each lookup means starting another
         found = probe.stat_patterns([*all_inputs, *outputs])
+        deleted = _deleted_files(
+            probe,
+            [*_tracked_inputs(cached_state), *cached_state.output_state],
+            _files_matching([*all_inputs, *outputs], found),
+        )
 
         changed_files = self._check_inputs_changed(
-            task, cached_state, _files_matching(all_inputs, found), probe
+            task, cached_state, _files_matching(all_inputs, found), deleted
         )
         if changed_files:
             files_list = ", ".join(changed_files)
@@ -763,7 +773,7 @@ class Executor:
 
         # Check if declared outputs are missing
         missing_outputs = self._check_outputs_missing(
-            task, cached_state, {pattern: found[pattern] for pattern in outputs}, probe
+            task, cached_state, {pattern: found[pattern] for pattern in outputs}, deleted
         )
         if missing_outputs:
             outputs_list = ", ".join(missing_outputs)
@@ -1998,7 +2008,7 @@ class Executor:
         task: Task,
         cached_state: TaskState,
         current: dict[str, float],
-        probe: FreshnessProbe,
+        deleted: set[str],
     ) -> list[str]:
         """
         Check if any input files have changed since last run.
@@ -2007,16 +2017,12 @@ class Executor:
         task: Task to check
         cached_state: Cached state from previous run
         current: The files that the input patterns match now, with their mtimes
-        probe: Asked whether files that no longer match a pattern still exist
+        deleted: The files tracked since the previous run that no longer exist
 
         Returns:
         List of changed file paths
         """
         changed_files = []
-
-        # Keys starting with '_' are special entries (runner hashes, image
-        # fingerprints, etc.) and are not file paths — skip them.
-        cached_files = [p for p in cached_state.input_state if not p.startswith("_")]
 
         self.logger.trace(f"Checking {len(current)} input file(s) for task '{task.name}'")
 
@@ -2033,9 +2039,10 @@ class Executor:
 
         # Also detect files that were previously tracked as inputs but are now
         # deleted (no longer matched and no longer present on disk).
-        for cached_path in _deleted_files(probe, cached_files, current):
-            self.logger.trace(f"Previously-tracked input file '{cached_path}' has been deleted")
-            changed_files.append(cached_path)
+        for cached_path in _tracked_inputs(cached_state):
+            if cached_path in deleted:
+                self.logger.trace(f"Previously-tracked input file '{cached_path}' has been deleted")
+                changed_files.append(cached_path)
 
         return changed_files
 
@@ -2066,7 +2073,7 @@ class Executor:
         task: Task,
         cached_state: TaskState,
         found: dict[str, dict[str, float]],
-        probe: FreshnessProbe,
+        deleted: set[str],
     ) -> list[str]:
         """
         Check if any declared outputs are missing.
@@ -2079,17 +2086,14 @@ class Executor:
         task: Task to check
         cached_state: Previously saved state (used to detect deleted glob members)
         found: The files that each output pattern matches now
-        probe: Asked whether files that no longer match a pattern still exist
+        deleted: The files tracked since the previous run that no longer exist
 
         Returns:
         List of output patterns or file paths that are missing
         """
         missing_patterns = []
 
-        cached_files = list(cached_state.output_state or [])
         self.logger.trace(f"Checking {len(found)} output pattern(s) for task '{task.name}'")
-
-        current = {path for matches in found.values() for path in matches}
 
         for pattern, matches in found.items():
             if not matches:
@@ -2102,9 +2106,10 @@ class Executor:
         # deleted. This catches the case where a glob like "build/bin/*" previously
         # matched [exe1, exe2] but now only matches [exe2] — exe1 is missing even
         # though the pattern still has matches.
-        for file_path in _deleted_files(probe, cached_files, current):
-            self.logger.trace(f"Previously-tracked output file '{file_path}' is now missing")
-            missing_patterns.append(file_path)
+        for file_path in cached_state.output_state:
+            if file_path in deleted:
+                self.logger.trace(f"Previously-tracked output file '{file_path}' is now missing")
+                missing_patterns.append(file_path)
 
         return missing_patterns
 

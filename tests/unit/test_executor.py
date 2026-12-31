@@ -1299,9 +1299,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Check if inputs changed
-            probe = HostProbe(project_root)
-            current = probe.stat_patterns(["input.txt"])["input.txt"]
-            changed = executor._check_inputs_changed(task, cached_state, current, probe)
+            status = executor._check_files(task, {}, cached_state, ["input.txt"], None)
+            self.assertEqual(status.reason, "inputs_changed")
+            changed = status.changed_files
 
             # Should detect change because current mtime > cached mtime
             self.assertEqual(changed, ["input.txt"])
@@ -1338,9 +1338,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
                 input_state={"dep-output.txt": original_mtime - 100},
             )
 
-            probe = HostProbe(project_root)
-            current = probe.stat_patterns(["dep-output.txt"])["dep-output.txt"]
-            changed = executor._check_inputs_changed(task, cached_state, current, probe)
+            status = executor._check_files(task, {}, cached_state, ["dep-output.txt"], None)
+            self.assertEqual(status.reason, "inputs_changed")
+            changed = status.changed_files
 
             self.assertIn("dep-output.txt", changed)
 
@@ -1367,13 +1367,10 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Check for missing outputs
-            probe = HostProbe(project_root)
-            missing = executor._check_outputs_missing(
-                task,
-                TaskState(last_run=time.time(), input_state={}),
-                probe.stat_patterns(["output.txt"]),
-                probe,
-            )
+            cached_state = TaskState(last_run=time.time(), input_state={})
+            status = executor._check_files(task, {}, cached_state, [], None)
+            self.assertEqual(status.reason, "outputs_missing")
+            missing = status.changed_files
 
             # Should detect output.txt is missing
             self.assertEqual(missing, ["output.txt"])
@@ -1414,10 +1411,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             # Delete exe1 — glob still matches exe2, but exe1 is gone
             exe1.unlink()
 
-            probe = HostProbe(project_root)
-            missing = executor._check_outputs_missing(
-                task, cached_state, probe.stat_patterns(["bin/*"]), probe
-            )
+            status = executor._check_files(task, {}, cached_state, [], None)
+            self.assertEqual(status.reason, "outputs_missing")
+            missing = status.changed_files
 
             self.assertIn("bin/exe1", missing)
 
@@ -1452,9 +1448,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             )
 
             # exe1 has been deleted; only exe2 exists
-            probe = HostProbe(project_root)
-            current = probe.stat_patterns(["bin/*"])["bin/*"]
-            changed = executor._check_inputs_changed(task, cached_state, current, probe)
+            status = executor._check_files(task, {}, cached_state, ["bin/*"], None)
+            self.assertEqual(status.reason, "inputs_changed")
+            changed = status.changed_files
 
             self.assertIn("bin/exe1", changed)
 
@@ -1539,6 +1535,30 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             status = executor.check_task_status(task, {}, None)
             self.assertEqual(status.reason, "inputs_changed")
             self.assertEqual(status.changed_files, ["in.txt"])
+
+    def test_deleted_files_are_found_with_one_follow_up(self):
+        """An input is reported before an output, as with any other change."""
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            for name in ["a.in", "b.in", "a.out", "b.out"]:
+                (project_root / name).write_text("1")
+            task = Task(name="test", cmd="x", inputs=["*.in"], outputs=["*.out"])
+            executor = self._executor_after_a_run(project_root, task)
+            (project_root / "a.in").unlink()
+            (project_root / "a.out").unlink()
+
+            with patch.object(
+                HostProbe,
+                "existing_files",
+                autospec=True,
+                side_effect=HostProbe.existing_files,
+            ) as follow_up:
+                status = executor.check_task_status(task, {}, None)
+
+            self.assertEqual(status.reason, "inputs_changed")
+            self.assertEqual(status.changed_files, ["a.in"])
+            follow_up.assert_called_once()
+            self.assertEqual(follow_up.call_args.args[1], ["a.in", "a.out"])
 
     def test_a_task_runs_if_its_files_cannot_be_looked_up(self):
         with TemporaryDirectory() as tmpdir:
