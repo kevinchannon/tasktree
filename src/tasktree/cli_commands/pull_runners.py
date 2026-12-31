@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional
+from dataclasses import dataclass
+from functools import partial
+from typing import Any, Callable, Iterable, NamedTuple, Optional
 
 import typer
 from rich.markup import escape
@@ -17,14 +19,40 @@ from tasktree.docker import (
 from tasktree.logging import Logger
 from tasktree.parser import (
     NIX_RUNNER_TYPE,
-    DockerImageRunner,
     LoadedRecipe,
+    check_inline_runner_definition,
     check_runner_definition,
     fill_in_runner_fields,
     load_recipe,
 )
 
 SHORT_HASH_LENGTH = 8
+
+
+@dataclass(frozen=True)
+class _Definition:
+    """
+    A runner as the recipe has it, from wherever in the recipe it is.
+    """
+
+    label: str  # What to call it, as in "Runner 'py'"
+    config: Any
+    check: Callable[[], None]  # Raises ValueError if it does not match the schema
+
+
+class _Image(NamedTuple):
+    """
+    An image to pull, with its templates filled in.
+    """
+
+    name: str  # As the recipe has it
+    platform: str
+
+    def in_full(self, full_name: str) -> str:
+        """
+        What to show for it, as Docker's name for it leaves the platform out.
+        """
+        return f"{full_name} ({self.platform})" if self.platform else full_name
 
 
 def pull_runners(
@@ -49,17 +77,17 @@ def pull_runners(
         _print_error(logger, e)
         raise typer.Exit(1)
 
-    if runner_name and _runs_on_the_host(definitions[runner_name]):
+    if runner_name and _runs_on_the_host(definitions[0].config):
         _print_line(
             logger,
-            f"Runner '{runner_name}' does not use a container image. Nothing pulled",
+            f"{definitions[0].label} does not use a container image. Nothing pulled",
         )
     elif not _pull_each(logger, loaded, definitions):
         raise typer.Exit(1)
 
 
 def _pull_each(
-    logger: Logger, loaded: LoadedRecipe, definitions: dict[str, Any]
+    logger: Logger, loaded: LoadedRecipe, definitions: list[_Definition]
 ) -> bool:
     """
     Pull each image once, however many runners share it.
@@ -68,27 +96,28 @@ def _pull_each(
     Whether all went well. A failure is reported, and does not stop the rest
     """
     not_pulled = {
-        name: reason
-        for name, config in definitions.items()
-        if (reason := _why_not_pulled(config))
+        definition.label: reason
+        for definition in definitions
+        if (reason := _why_not_pulled(definition.config))
     }
-    runners, errors = _image_runners(loaded, definitions)
-    width = _name_width(runners.values(), map(_row_name, not_pulled))
+    images, errors = _images(loaded, definitions)
+    width = _name_width(images.values(), not_pulled)
     all_well = True
     seen = set()
 
-    for name in definitions:
+    for label in (definition.label for definition in definitions):
         try:
-            if name in not_pulled:
-                _print_row(logger, _row_name(name), not_pulled[name], width)
-            elif name in errors:
-                raise errors[name]
-            elif name in runners:
-                runner = runners[name]
-                image = (with_default_tag(runner.image), runner.platform)
-                if image not in seen:
-                    seen.add(image)
-                    _pull(logger, runner, width)
+            if label in not_pulled:
+                _print_row(logger, label, not_pulled[label], width)
+            elif label in errors:
+                raise errors[label]
+            elif label in images:
+                image = images[label]
+                check_image_name(image.name, label)
+                same_image = (with_default_tag(image.name), image.platform)
+                if same_image not in seen:
+                    seen.add(same_image)
+                    _pull(logger, image, width)
         except (DockerError, ValueError) as e:
             _print_error(logger, e)
             all_well = False
@@ -96,50 +125,75 @@ def _pull_each(
     return all_well
 
 
-def _definitions(loaded: LoadedRecipe, only: str) -> dict[str, Any]:
+def _definitions(loaded: LoadedRecipe, only: str) -> list[_Definition]:
     """
-    The recipe's named runners as written, or just the one asked for.
+    Every runner in the recipe, or just the named one asked for.
     """
-    runners = loaded.merged.data.get("runners")
     named = {
         name: config
-        for name, config in (runners if isinstance(runners, dict) else {}).items()
+        for name, config in _section(loaded, "runners").items()
         if name != "default"  # Names the default runner, so is not one itself
     }
-    if not only:
-        return named
-    if only not in named:
+    if only and only not in named:
         raise ValueError(f"Unknown runner: '{only}'")
-    return {only: named[only]}
+
+    from_section = [
+        _Definition(
+            f"Runner '{name}'",
+            config,
+            partial(check_runner_definition, name, config, loaded.path),
+        )
+        for name, config in named.items()
+        if not only or name == only
+    ]
+    return from_section if only else from_section + _inline_definitions(loaded)
 
 
-def _image_runners(
-    loaded: LoadedRecipe, definitions: dict[str, Any]
-) -> tuple[dict[str, DockerImageRunner], dict[str, ValueError]]:
+def _inline_definitions(loaded: LoadedRecipe) -> list[_Definition]:
     """
-    The runners that name an image, with only what a pull needs of them, and
-    what is wrong with those that have a mistake in them.
+    The runners that tasks define for themselves.
+    """
+    return [
+        _Definition(
+            f"Task '{name}'",
+            task["runner"],
+            partial(check_inline_runner_definition, name, task["runner"], loaded.path),
+        )
+        for name, task in _section(loaded, "tasks").items()
+        if isinstance(task, dict) and isinstance(task.get("runner"), dict)
+    ]
+
+
+def _section(loaded: LoadedRecipe, name: str) -> dict[str, Any]:
+    section = loaded.merged.data.get(name)
+    return section if isinstance(section, dict) else {}
+
+
+def _images(
+    loaded: LoadedRecipe, definitions: list[_Definition]
+) -> tuple[dict[str, _Image], dict[str, ValueError]]:
+    """
+    The images that runners name, and what is wrong with the runners that have
+    a mistake in them, both by the runner's label.
     """
     fields: dict[str, dict[str, str]] = {}
     errors: dict[str, ValueError] = {}
-    for name, config in definitions.items():
-        if not isinstance(config, dict) or "image" not in config:
-            continue
+    for label, config, check in (
+        (d.label, d.config, d.check) for d in definitions if _names_an_image(d.config)
+    ):
         try:
-            check_runner_definition(name, config, loaded.path)
+            check()
         except ValueError as e:
-            errors[name] = e
+            errors[label] = e
             continue
-        fields[name] = {
-            "image": config["image"],
+        fields[label] = {
+            "name": config["image"],
             "platform": config.get("platform", ""),
         }
 
     filled, template_errors = _fill_in(loaded, fields)
-    runners = {
-        name: DockerImageRunner(name=name, **texts) for name, texts in filled.items()
-    }
-    return runners, {**errors, **template_errors}
+    images = {label: _Image(**texts) for label, texts in filled.items()}
+    return images, {**errors, **template_errors}
 
 
 def _fill_in(
@@ -156,12 +210,16 @@ def _fill_in(
 
     filled: dict[str, dict[str, str]] = {}
     errors: dict[str, ValueError] = {}
-    for name, texts in fields.items():
+    for label, texts in fields.items():
         try:
-            filled.update(fill_in_runner_fields(loaded, {name: texts}))
+            filled.update(fill_in_runner_fields(loaded, {label: texts}))
         except ValueError as e:
-            errors[name] = e
+            errors[label] = e
     return filled, errors
+
+
+def _names_an_image(config: Any) -> bool:
+    return isinstance(config, dict) and "image" in config
 
 
 def _runs_on_the_host(config: Any) -> bool:
@@ -180,31 +238,31 @@ def _why_not_pulled(config: Any) -> str:
     return "Locally defined" if "dockerfile" in config else ""
 
 
-def _row_name(runner_name: str) -> str:
-    return f"Runner '{runner_name}'"
-
-
-def _name_width(runners: Iterable[DockerImageRunner], others: Iterable[str]) -> int:
+def _name_width(images: Iterable[_Image], labels: Iterable[str]) -> int:
     """
     How wide to make the column of names, which are printed one at a time.
 
     A pinned image is left to stick out: its digest would push what happened
     to every other image far to the right.
     """
-    images = [likely_full_name(r.image) for r in runners if not _pinned_digest(r.image)]
-    return max(map(len, [*images, *others]), default=0)
+    names = [
+        image.in_full(likely_full_name(image.name))
+        for image in images
+        if not _pinned_digest(image.name)
+    ]
+    return max(map(len, [*names, *labels]), default=0)
 
 
-def _pull(logger: Logger, runner: DockerImageRunner, width: int) -> None:
-    check_image_name(runner)
-    message = f"Pulling {escape(runner.image)}"
+def _pull(logger: Logger, image: _Image, width: int) -> None:
+    message = f"Pulling {escape(image.in_full(image.name))}"
     with logger.status(message) as show:
         pulled = pull_image(
-            runner.image,
-            runner.platform,
+            image.name,
+            image.platform,
             lambda done, total: show(f"{message} ({done}/{total} layers)"),
         )
-    _print_row(logger, pulled.name, _what_happened(runner.image, pulled), width)
+    name = image.in_full(pulled.name)
+    _print_row(logger, name, _what_happened(image.name, pulled), width)
 
 
 def _print_row(logger: Logger, name: str, what_happened: str, width: int) -> None:

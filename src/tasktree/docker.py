@@ -67,14 +67,14 @@ def _platform_args(platform_name: str) -> list[str]:
     return ["--platform", platform_name] if platform_name else []
 
 
-def check_image_name(env: DockerImageRunner) -> None:
+def check_image_name(image: str, where: str) -> None:
     """
-    Raise DockerError if what a runner gives as its image cannot be one.
+    Raise DockerError if what is given as an image in some place cannot be one.
     """
     # A template can render to anything, and docker would read a leading
     # dash as one of its own options
-    if not env.image.strip() or env.image.startswith("-"):
-        raise DockerError(f"Runner '{env.name}': '{env.image}' is not an image name")
+    if not image.strip() or image.startswith("-"):
+        raise DockerError(f"{where}: '{image}' is not an image name")
 
 
 def with_default_tag(image: str) -> str:
@@ -297,7 +297,7 @@ class DockerManager:
 
         if isinstance(env, DockerImageRunner):
             # Nothing to prepare: 'docker run' pulls a missing image itself
-            check_image_name(env)
+            check_image_name(env.image, f"Runner '{env.name}'")
             return env.image, ""
 
         image_tag = self._build_image(env, process_runner)

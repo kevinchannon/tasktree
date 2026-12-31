@@ -69,8 +69,8 @@ class TestPull(PullTestCase):
         self.assertEqual(
             result.stdout.splitlines(),
             [
-                "docker.io/library/python:3.12-slim  aaaaaaaa -> bbbbbbbb",
-                "docker.io/library/alpine:latest     aaaaaaaa -> bbbbbbbb",
+                "docker.io/library/python:3.12-slim             aaaaaaaa -> bbbbbbbb",
+                "docker.io/library/alpine:latest (linux/arm64)  aaaaaaaa -> bbbbbbbb",
             ],
         )
         self.assertFalse(Path("out.txt").exists(), "A task ran")
@@ -78,12 +78,10 @@ class TestPull(PullTestCase):
     def test_a_long_name_stays_on_one_line(self):
         name = "harbor.example.com/" + "team/" * 30 + "toolchain:1.4"
         result, _ = self._pull(
-            RECIPE, return_value=PulledImage(name, None, NEW)
+            RECIPE, "py", return_value=PulledImage(name, None, NEW)
         )
 
-        self.assertEqual(
-            result.stdout.splitlines(), [f"{name}  (none) -> bbbbbbbb"] * 2
-        )
+        self.assertEqual(result.stdout, f"{name}  (none) -> bbbbbbbb\n")
 
     def test_a_failed_pull_is_an_error(self):
         result, _ = self._pull(RECIPE, side_effect=DockerError("manifest [unknown]"))
@@ -384,6 +382,83 @@ class TestPullSeveral(PullTestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(pulled, [("alpine:3.20", ""), ("busybox:3.20", "")])
         self.assertEqual(Path("ran.txt").read_text().split(), ["ran"])
+
+
+class TestPullInlineAndImportedRunners(PullTestCase):
+    IMAGE = "type: containerised, engine: docker, image"
+
+    def _write(self, path: str, text: str) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(text, encoding="utf-8")
+
+    def test_inline_runners_are_shown_by_the_name_of_their_task(self):
+        recipe = f"""
+tasks:
+  lint: {{ cmd: x, runner: {{ {self.IMAGE}: alpine }} }}
+  secret: {{ cmd: x, private: true, runner: {{ {self.IMAGE}: "tool:1" }} }}
+  build:
+    cmd: x
+    runner: {{ type: containerised, engine: docker, dockerfile: Dockerfile }}
+  nix: {{ cmd: x, runner: {{ type: nix, flake: . }} }}
+  bad: {{ cmd: x, runner: {{ {self.IMAGE}: "{{{{ var.missing }}}}" }} }}
+  worse: {{ cmd: x, runner: {{ {self.IMAGE}: --all-tags }} }}
+  plain: {{ cmd: x }}
+"""
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual(pulled, [("alpine", ""), ("tool:1", "")])
+        self.assertRegex(result.output, "Task 'build' +Locally defined")
+        self.assertRegex(result.output, "Task 'nix' +Nix flake")
+        self.assertIn("Task 'bad': ", result.output)
+        self.assertIn("Task 'worse': ", result.output)
+        self.assertNotIn("__inline__", result.output)
+
+    def test_a_mistake_in_an_inline_runner_says_which_task_has_it(self):
+        recipe = f"tasks: {{ lint: {{ cmd: x, runner: {{ {self.IMAGE}: 3 }} }} }}"
+        result, pulled = self._pull(recipe)
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("tasks.lint.runner", result.output)
+        self.assertEqual(pulled, [])
+
+    def test_a_mistake_in_the_rest_of_the_task_does_not_matter(self):
+        recipe = f"tasks: {{ lint: {{ nonsense: 1, runner: {{ {self.IMAGE}: a }} }} }}"
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(pulled, [("a", "")])
+
+    def test_imports_contribute_pinned_and_inline_runners(self):
+        self._write(
+            "sub/build.yaml",
+            f"""
+imports: [{{ file: deep/tools.yaml, as: tools }}]
+variables: {{ tag: "3.20" }}
+runners:
+  pinned: {{ {self.IMAGE}: "alpine:{{{{ var.tag }}}}" }}
+  unpinned: {{ {self.IMAGE}: not-part-of-the-recipe }}
+tasks:
+  one: {{ cmd: x, runner: pinned, pin_runner: true }}
+  two: {{ cmd: x, runner: unpinned }}
+  three: {{ cmd: x, runner: {{ {self.IMAGE}: "busybox:{{{{ var.tag }}}}" }} }}
+""",
+        )
+        self._write(
+            "sub/deep/tools.yaml",
+            f"""
+runners: {{ py: {{ {self.IMAGE}: "python:3.12-slim" }} }}
+tasks: {{ run: {{ cmd: x, runner: py, pin_runner: true }} }}
+""",
+        )
+        result, pulled = self._pull(
+            "imports: [{ file: sub/build.yaml, as: build }]", return_value=PULLED
+        )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertCountEqual(
+            pulled, [("alpine:3.20", ""), ("busybox:3.20", ""), ("python:3.12-slim", "")]
+        )
 
 
 if __name__ == "__main__":

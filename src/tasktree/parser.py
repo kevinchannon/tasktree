@@ -2405,6 +2405,19 @@ def check_runner_definition(name: str, config: Any, recipe_path: Path) -> None:
     _schema_validate({"runners": {name: config}}, recipe_path)
 
 
+def check_inline_runner_definition(
+    task_name: str, config: Any, recipe_path: Path
+) -> None:
+    """
+    Check a task's inline runner against the recipe schema, but not the task.
+
+    Raises:
+    ValueError: If the definition does not match the schema
+    """
+    task = {"cmd": "", "runner": config}
+    _schema_validate({"tasks": {task_name: task}}, recipe_path)
+
+
 def _materialise_inline_definitions(
     tasks: dict[str, Task],
     runners: dict[str, Runner],
@@ -3289,7 +3302,8 @@ def fill_in_runner_fields(
 
     Args:
     loaded: The recipe that the runners are in
-    fields: Runner name -> field name -> the text of the field
+    fields: What to call the runner in an error -> field name -> the text of
+    the field
 
     Raises:
     ValueError: If a variable is not valid, or a template cannot be filled in
@@ -3297,8 +3311,8 @@ def fill_in_runner_fields(
     from tasktree.rendering import render
     from tasktree.task_config import build_runner_config
 
-    for name, texts in fields.items():
-        check_runner_template_refs(texts, f"Runner '{name}'")
+    for label, texts in fields.items():
+        check_runner_template_refs(texts, label)
 
     raw_variables = loaded.merged.data.get("variables")
     if not isinstance(raw_variables, dict):
@@ -3322,15 +3336,15 @@ def fill_in_runner_fields(
         variables=variables, builtins=builtins, variable_templates=templates
     )
 
-    def fill_in(name: str, text: str) -> str:
+    def fill_in(label: str, text: str) -> str:
         try:
             return render(text, context)
         except ValueError as e:
-            raise ValueError(f"Runner '{name}': {e}") from e
+            raise ValueError(f"{label}: {e}") from e
 
     return {
-        name: {field_name: fill_in(name, text) for field_name, text in texts.items()}
-        for name, texts in fields.items()
+        label: {field_name: fill_in(label, text) for field_name, text in texts.items()}
+        for label, texts in fields.items()
     }
 
 
