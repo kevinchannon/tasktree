@@ -26,8 +26,9 @@ runners:
     engine: docker
     image: "alpine:{{ var.tag }}"
 """)
+            # Not 3.19: test_docker_image_runner.py pulls that for another platform
             (project / "tasktree.yaml").write_text("""
-variables: { tag: "3.19" }
+variables: { tag: "3.20" }
 tasks:
   a: { cmd: cat /etc/alpine-release }
   b: { cmd: "echo {{ var.tag }}; cat /etc/alpine-release" }
@@ -38,7 +39,7 @@ tasks:
                     self.assertEqual(
                         result.returncode, 0, result.stdout + result.stderr
                     )
-                    self.assertRegex(result.stdout, r"(?m)^3\.19\.\d+$")
+                    self.assertRegex(result.stdout, r"(?m)^3\.20\.\d+$")
 
 
 if __name__ == "__main__":
