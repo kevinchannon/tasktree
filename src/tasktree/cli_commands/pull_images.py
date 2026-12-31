@@ -12,6 +12,7 @@ from tasktree.docker import (
     check_image_name,
     likely_full_name,
     pull_image,
+    with_default_tag,
 )
 from tasktree.logging import Logger
 from tasktree.parser import (
@@ -43,26 +44,55 @@ def pull_images(
 
     try:
         definitions = _definitions(loaded, runner_name)
-        runners = _image_runners(loaded, definitions)
-        built_locally = {
-            name: f"Runner '{name}'"
-            for name, config in definitions.items()
-            if _is_built_locally(config)
-        }
-        width = _name_width(runners.values(), built_locally.values())
-        for name in definitions:
-            if name in runners:
-                _pull(logger, runners[name], width)
-            elif name in built_locally:
-                _print_row(logger, built_locally[name], "Locally defined", width)
-            elif runner_name:
-                _print_line(
-                    logger,
-                    f"Runner '{name}' does not use a container image. Nothing pulled",
-                )
-    except (DockerError, ValueError) as e:
-        logger.error(f"[red]{escape(str(e))}[/red]")
+    except ValueError as e:
+        _print_error(logger, e)
         raise typer.Exit(1)
+
+    if runner_name and not _uses_an_image(definitions[runner_name]):
+        _print_line(
+            logger,
+            f"Runner '{runner_name}' does not use a container image. Nothing pulled",
+        )
+    elif not _pull_each(logger, loaded, definitions):
+        raise typer.Exit(1)
+
+
+def _pull_each(
+    logger: Logger, loaded: LoadedRecipe, definitions: dict[str, Any]
+) -> bool:
+    """
+    Pull each image once, however many runners share it.
+
+    Returns:
+    Whether all went well. A failure is reported, and does not stop the rest
+    """
+    built_locally = {
+        name: f"Runner '{name}'"
+        for name, config in definitions.items()
+        if _is_built_locally(config)
+    }
+    runners, errors = _image_runners(loaded, definitions)
+    width = _name_width(runners.values(), built_locally.values())
+    all_well = True
+    seen = set()
+
+    for name in definitions:
+        try:
+            if name in built_locally:
+                _print_row(logger, built_locally[name], "Locally defined", width)
+            elif name in errors:
+                raise errors[name]
+            elif name in runners:
+                runner = runners[name]
+                image = (with_default_tag(runner.image), runner.platform)
+                if image not in seen:
+                    seen.add(image)
+                    _pull(logger, runner, width)
+        except (DockerError, ValueError) as e:
+            _print_error(logger, e)
+            all_well = False
+
+    return all_well
 
 
 def _definitions(loaded: LoadedRecipe, only: str) -> dict[str, Any]:
@@ -84,26 +114,57 @@ def _definitions(loaded: LoadedRecipe, only: str) -> dict[str, Any]:
 
 def _image_runners(
     loaded: LoadedRecipe, definitions: dict[str, Any]
-) -> dict[str, DockerImageRunner]:
+) -> tuple[dict[str, DockerImageRunner], dict[str, ValueError]]:
     """
-    The runners that name an image, with only what a pull needs of them.
+    The runners that name an image, with only what a pull needs of them, and
+    what is wrong with those that have a mistake in them.
     """
-    with_image = {
-        name: config
-        for name, config in definitions.items()
-        if isinstance(config, dict) and "image" in config
-    }
-    for name, config in with_image.items():
-        check_runner_definition(name, config, loaded.path)
+    fields: dict[str, dict[str, str]] = {}
+    errors: dict[str, ValueError] = {}
+    for name, config in definitions.items():
+        if not isinstance(config, dict) or "image" not in config:
+            continue
+        try:
+            check_runner_definition(name, config, loaded.path)
+        except ValueError as e:
+            errors[name] = e
+            continue
+        fields[name] = {
+            "image": config["image"],
+            "platform": config.get("platform", ""),
+        }
 
-    fields = {
-        name: {"image": config["image"], "platform": config.get("platform", "")}
-        for name, config in with_image.items()
+    filled, template_errors = _fill_in(loaded, fields)
+    runners = {
+        name: DockerImageRunner(name=name, **texts) for name, texts in filled.items()
     }
-    return {
-        name: DockerImageRunner(name=name, **filled)
-        for name, filled in fill_in_runner_fields(loaded, fields).items()
-    }
+    return runners, {**errors, **template_errors}
+
+
+def _fill_in(
+    loaded: LoadedRecipe, fields: dict[str, dict[str, str]]
+) -> tuple[dict[str, dict[str, str]], dict[str, ValueError]]:
+    """
+    Fill in the runners' fields, and give the errors of those that cannot be.
+    """
+    # Together if possible, so that an 'eval:' they share runs only once
+    try:
+        return fill_in_runner_fields(loaded, fields), {}
+    except ValueError:
+        pass
+
+    filled: dict[str, dict[str, str]] = {}
+    errors: dict[str, ValueError] = {}
+    for name, texts in fields.items():
+        try:
+            filled.update(fill_in_runner_fields(loaded, {name: texts}))
+        except ValueError as e:
+            errors[name] = e
+    return filled, errors
+
+
+def _uses_an_image(config: Any) -> bool:
+    return isinstance(config, dict) and ("image" in config or "dockerfile" in config)
 
 
 def _is_built_locally(config: Any) -> bool:
@@ -130,6 +191,10 @@ def _pull(logger: Logger, runner: DockerImageRunner, width: int) -> None:
 
 def _print_row(logger: Logger, name: str, what_happened: str, width: int) -> None:
     _print_line(logger, f"{name:<{width}}  {what_happened}")
+
+
+def _print_error(logger: Logger, error: Exception) -> None:
+    logger.error(f"[red]{escape(str(error))}[/red]", soft_wrap=True, highlight=False)
 
 
 def _print_line(logger: Logger, text: str) -> None:

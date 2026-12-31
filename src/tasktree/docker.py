@@ -76,6 +76,14 @@ def check_image_name(env: DockerImageRunner) -> None:
         raise DockerError(f"Runner '{env.name}': '{env.image}' is not an image name")
 
 
+def with_default_tag(image: str) -> str:
+    """
+    An image name with the tag that Docker takes it to have if it gives none.
+    """
+    has_tag = ":" in image.rpartition("/")[2]
+    return image if has_tag or "@" in image else f"{image}:latest"
+
+
 def likely_full_name(image: str) -> str:
     """
     What Docker will probably call an image in full, for laying out a table
@@ -89,8 +97,7 @@ def likely_full_name(image: str) -> str:
     has_registry = slash and ("." in first or ":" in first or first == "localhost")
     if not has_registry:
         image = f"docker.io/{image}" if slash else f"docker.io/library/{image}"
-    has_tag = ":" in image.rpartition("/")[2]
-    return image if has_tag or "@" in image else f"{image}:latest"
+    return with_default_tag(image)
 
 
 @dataclass(frozen=True)

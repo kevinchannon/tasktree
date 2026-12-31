@@ -94,7 +94,8 @@ class TestPull(PullTestCase):
     def test_an_invalid_image_is_an_error_and_is_not_pulled(self):
         for image in ("[a, b]", "--all-tags"):
             with self.subTest(image=image):
-                result, pulled = self._pull(RECIPE.replace("python:3.12-slim", image))
+                recipe = RECIPE.replace("python:3.12-slim", image)
+                result, pulled = self._pull(recipe, "py")
 
                 self.assertEqual(result.exit_code, 1)
                 self.assertEqual(pulled, [])
@@ -303,6 +304,68 @@ tasks:
 
         self.assertEqual(result.exit_code, 1)
         self.assertFalse(Path("ran.txt").exists())
+
+
+class TestPullSeveral(PullTestCase):
+    def _recipe(self, variables: str = "", **runners: str) -> str:
+        lines = "\n".join(
+            f"  {name}: {{ type: containerised, engine: docker, {fields} }}"
+            for name, fields in runners.items()
+        )
+        return f"variables: {{ {variables} }}\nrunners:\n{lines}\n"
+
+    def test_a_shared_image_is_pulled_once_for_each_platform(self):
+        recipe = self._recipe(
+            one="image: alpine",
+            two="image: 'alpine:latest'",
+            three="image: alpine, volumes: ['.:/work']",
+            arm="image: alpine, platform: linux/arm64",
+            other="image: 'alpine:3.20'",
+        )
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(
+            pulled,
+            [("alpine", ""), ("alpine", "linux/arm64"), ("alpine:3.20", "")],
+        )
+        self.assertEqual(len(result.stdout.splitlines()), 3)
+
+    def test_a_failure_does_not_stop_the_rest(self):
+        def pull(image, _platform):
+            if image == "gone":
+                raise DockerError("Failed to pull gone: not found")
+            return PULLED
+
+        recipe = self._recipe(
+            invalid="image: [a, b]",
+            template="image: '{{ var.missing }}'",
+            option="image: --all-tags",
+            gone="image: gone",
+            gone_too="image: gone",
+            good="image: alpine",
+        )
+        result, pulled = self._pull(recipe, side_effect=pull)
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual(pulled, [("gone", ""), ("alpine", "")])
+        self.assertIn("runners.invalid", result.output)
+        self.assertIn("Runner 'template'", result.output)
+        self.assertIn("Runner 'option'", result.output)
+        self.assertEqual(result.output.count("Failed to pull gone: not found"), 1)
+        self.assertIn("full/name:tag", result.output)
+
+    def test_an_eval_that_runners_share_runs_once(self):
+        recipe = self._recipe(
+            "tag: { eval: 'echo ran >> ran.txt && echo 3.20' }",
+            one="image: 'alpine:{{ var.tag }}'",
+            two="image: 'busybox:{{ var.tag }}'",
+        )
+        result, pulled = self._pull(recipe, return_value=PULLED)
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(pulled, [("alpine:3.20", ""), ("busybox:3.20", "")])
+        self.assertEqual(Path("ran.txt").read_text().split(), ["ran"])
 
 
 if __name__ == "__main__":
