@@ -435,6 +435,18 @@ class TestConfigRunnerUsesRecipeVariables(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("preamble from-the-recipe", output)
 
+    def test_when_the_task_is_imported(self):
+        (self.root / "sub.yaml").write_text(
+            "tasks:\n  a:\n    cmd: echo hi\n", encoding="utf-8"
+        )
+        code, output = self.run_task(
+            _shell_config(preamble="echo preamble {{ var.tag }}"),
+            self.VARIABLES + "imports: [{ file: sub.yaml, as: sub }]\n",
+            "sub.a",
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("preamble from-the-recipe", output)
+
     def test_when_a_task_takes_only_the_runners_interpreter(self):
         code, output = self.run_task(
             _shell_config(preamble="echo preamble {{ var.tag }}"),

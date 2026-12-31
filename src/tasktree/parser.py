@@ -2166,6 +2166,7 @@ def _collect_referenced_variable_names(
         )
     nodes.append(data.get("interpreters"))
     if fallback_runner is not None:
+        # The walker reads plain dicts and lists, like the rest of the tree
         nodes.append(asdict(fallback_runner))
 
     return collect_template_refs(nodes)["var"]
