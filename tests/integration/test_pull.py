@@ -9,7 +9,7 @@ from unittest.mock import patch
 from typer.testing import CliRunner
 
 from tasktree.cli import app
-from tasktree.docker import DockerError, PulledImage
+from tasktree.docker import DockerError, ImageContent, PulledImage
 
 RECIPE = """
 runners:
@@ -31,7 +31,9 @@ tasks:
 """
 
 
-PULLED = PulledImage("full/name:tag", "", "sha256:" + "b" * 64)
+OLD = ImageContent("sha256:" + "a" * 64)
+NEW = ImageContent("sha256:" + "b" * 64)
+PULLED = PulledImage("full/name:tag", None, NEW)
 
 
 class PullTestCase(unittest.TestCase):
@@ -55,7 +57,7 @@ class TestPull(PullTestCase):
         result, pulled = self._pull(
             RECIPE,
             side_effect=lambda image, _platform: PulledImage(
-                f"docker.io/library/{image}", "sha256:" + "a" * 64, "sha256:" + "b" * 64
+                f"docker.io/library/{image}", OLD, NEW
             ),
         )
 
@@ -75,7 +77,7 @@ class TestPull(PullTestCase):
     def test_a_long_name_stays_on_one_line(self):
         name = "harbor.example.com/" + "team/" * 30 + "toolchain:1.4"
         result, _ = self._pull(
-            RECIPE, return_value=PulledImage(name, "", "sha256:" + "b" * 64)
+            RECIPE, return_value=PulledImage(name, None, NEW)
         )
 
         self.assertEqual(
@@ -103,6 +105,58 @@ class TestPull(PullTestCase):
         self.assertIn("No recipe file found", result.output)
 
 
+class TestPullOutput(PullTestCase):
+    def _line(self, old, new, image: str = "alpine:latest") -> str:
+        recipe = f"""
+runners:
+  box: {{ type: containerised, engine: docker, image: "{image}" }}
+"""
+        result, _ = self._pull(recipe, return_value=PulledImage("name", old, new))
+        self.assertEqual(result.exit_code, 0, result.output)
+        return result.stdout
+
+    def test_versions_are_shown_where_they_are_known(self):
+        new = ImageContent(NEW.id, "0.9.31")
+
+        self.assertEqual(
+            self._line(ImageContent(OLD.id, "0.9.30"), new),
+            "name  aaaaaaaa (0.9.30) -> bbbbbbbb (0.9.31)\n",
+        )
+        self.assertEqual(self._line(OLD, new), "name  aaaaaaaa -> bbbbbbbb (0.9.31)\n")
+        self.assertEqual(self._line(None, new), "name  (none) -> bbbbbbbb (0.9.31)\n")
+
+    def test_an_unchanged_image_needs_no_update(self):
+        content = ImageContent(NEW.id, "24.04")
+
+        self.assertEqual(
+            self._line(content, content),
+            "name  no update needed. bbbbbbbb (24.04) is latest\n",
+        )
+
+    def test_a_pinned_image_shows_the_digest_from_its_pin(self):
+        pin = "alpine:3.20@sha256:" + "c" * 64
+        for old in (None, NEW):
+            with self.subTest(old=old):
+                self.assertEqual(
+                    self._line(old, ImageContent(NEW.id, "3.20"), pin),
+                    "name  pinned at cccccccc (3.20)\n",
+                )
+
+    def test_a_dockerfile_runner_is_locally_defined(self):
+        recipe = """
+runners:
+  builder: { type: containerised, engine: docker, dockerfile: Dockerfile }
+  shell: { interpreter: bash }
+"""
+        for args in ([], ["builder"]):
+            with self.subTest(args=args):
+                result, pulled = self._pull(recipe, *args)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(result.stdout, "Runner 'builder'  Locally defined\n")
+                self.assertEqual(pulled, [])
+
+
 class TestPullOneRunner(PullTestCase):
     def test_pulls_only_that_runners_image(self):
         result, pulled = self._pull(RECIPE, "arm", return_value=PULLED)
@@ -115,8 +169,8 @@ class TestPullOneRunner(PullTestCase):
 
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(
-            result.stdout.replace("\n", " ").strip(),
-            "Runner 'shell' does not use a container image. Nothing pulled",
+            result.stdout,
+            "Runner 'shell' does not use a container image. Nothing pulled\n",
         )
         self.assertEqual(pulled, [])
 

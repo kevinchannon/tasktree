@@ -1,6 +1,7 @@
 """Unit tests for pulling an image and reporting what changed."""
 
 import io
+import json
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
@@ -8,7 +9,7 @@ from unittest.mock import Mock, patch
 from rich.console import Console
 
 from tasktree.console_logger import ConsoleLogger
-from tasktree.docker import DockerError, pull_image
+from tasktree.docker import DockerError, ImageContent, pull_image
 from tasktree.logging import LogLevel
 
 OLD_ID = "sha256:" + "a" * 64
@@ -19,10 +20,11 @@ FULL_NAME = "docker.io/library/python:3.12-slim"
 class _FakeDocker:
     """Stands in for subprocess.run, with an image that has an update."""
 
-    def __init__(self, present: bool = True, pull_error: str = ""):
+    def __init__(self, present: bool = True, pull_error: str = "", config=None):
         self.commands = []
         self._id = OLD_ID if present else ""
         self._pull_error = pull_error
+        self._config = config
 
     def __call__(self, cmd, **_kwargs):
         self.commands.append(cmd)
@@ -33,7 +35,7 @@ class _FakeDocker:
             return Mock(stdout=f"Status: Downloaded\n{FULL_NAME}\n")
         if not self._id:
             raise subprocess.CalledProcessError(1, cmd, stderr="No such image")
-        return Mock(stdout=f"{self._id}\n")
+        return Mock(stdout=json.dumps({"Id": self._id, "Config": self._config}))
 
 
 class TestPullImage(unittest.TestCase):
@@ -42,12 +44,28 @@ class TestPullImage(unittest.TestCase):
             pulled = pull_image("python:3.12-slim")
 
         self.assertEqual(
-            (pulled.name, pulled.old_id, pulled.new_id), (FULL_NAME, OLD_ID, NEW_ID)
+            (pulled.name, pulled.old, pulled.new),
+            (FULL_NAME, ImageContent(OLD_ID), ImageContent(NEW_ID)),
         )
 
-    def test_an_image_that_was_not_present_has_no_old_id(self):
+    def test_the_version_is_read_from_the_label_if_there_is_one(self):
+        label = "org.opencontainers.image.version"
+        for config, version in (
+            ({"Labels": {label: "3.12.8"}}, "3.12.8"),
+            ({"Labels": {"other": "x"}}, ""),
+            ({"Labels": None}, ""),
+            ({}, ""),
+            (None, ""),
+        ):
+            with self.subTest(config=config):
+                with patch("subprocess.run", _FakeDocker(config=config)):
+                    pulled = pull_image("python:3.12-slim")
+
+                self.assertEqual(pulled.new.version, version)
+
+    def test_an_image_that_was_not_present_has_no_old_content(self):
         with patch("subprocess.run", _FakeDocker(present=False)):
-            self.assertEqual(pull_image("python:3.12-slim").old_id, "")
+            self.assertIsNone(pull_image("python:3.12-slim").old)
 
     def test_the_platform_reaches_every_command(self):
         docker = _FakeDocker()

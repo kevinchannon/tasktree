@@ -6,6 +6,7 @@ Provides Docker image building and container execution capabilities.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import subprocess
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 
 # The exit code of 'docker run' when the command is not in the image
 _DOCKER_COMMAND_NOT_FOUND = 127
+
+_VERSION_LABEL = "org.opencontainers.image.version"
 
 
 class DockerError(Exception):
@@ -74,14 +77,24 @@ def check_image_name(env: DockerImageRunner) -> None:
 
 
 @dataclass(frozen=True)
+class ImageContent:
+    """
+    What an image name stands for at some moment.
+    """
+
+    id: str  # Docker's own, in full
+    version: str = ""  # From the image's label, if it has one
+
+
+@dataclass(frozen=True)
 class PulledImage:
     """
-    What a pull did to an image. The IDs are Docker's own, in full.
+    What a pull did to an image.
     """
 
     name: str  # In full, with the registry and tag
-    old_id: str  # Empty if the image was not present
-    new_id: str
+    old: ImageContent | None  # None if the image was not present
+    new: ImageContent
 
 
 def pull_image(image: str, platform_name: str = "") -> PulledImage:
@@ -92,13 +105,14 @@ def pull_image(image: str, platform_name: str = "") -> PulledImage:
     DockerError: If the image cannot be pulled, with Docker's own reason
     """
     try:
-        old_id = _id_if_present(image, platform_name)
+        old = _content_if_present(image, platform_name)
         pulled = subprocess.run(
             ["docker", "pull", *_platform_args(platform_name), image],
             check=True,
             capture_output=True,
             text=True,
         )
+        new = _image_content(image, platform_name)
     except FileNotFoundError as e:
         raise DockerError("Docker is not installed, or is not on the PATH") from e
     except subprocess.CalledProcessError as e:
@@ -106,18 +120,25 @@ def pull_image(image: str, platform_name: str = "") -> PulledImage:
 
     return PulledImage(
         name=_last_line(pulled.stdout) or image,
-        old_id=old_id,
-        new_id=DockerManager.image_id(image, platform_name),
+        old=old,
+        new=new,
     )
 
 
-def _id_if_present(image: str, platform_name: str) -> str:
+def _content_if_present(image: str, platform_name: str) -> ImageContent | None:
     # Any other reason for a failed lookup makes the pull fail too, and Docker
     # then reports it
     try:
-        return _run_docker_inspect(image, platform_name)
+        return _image_content(image, platform_name)
     except subprocess.CalledProcessError:
-        return ""
+        return None
+
+
+def _image_content(image: str, platform_name: str) -> ImageContent:
+    # Read as JSON because a template fails on an image that has no labels
+    details = json.loads(_run_docker_inspect(image, platform_name, "{{json .}}"))
+    labels = (details.get("Config") or {}).get("Labels") or {}
+    return ImageContent(details["Id"], labels.get(_VERSION_LABEL, ""))
 
 
 def _last_line(text: str) -> str:
@@ -582,16 +603,16 @@ def resolve_container_working_dir(
         return f"/{task_working_dir.lstrip('/')}"
 
 
-def _run_docker_inspect(image_name: str, platform_name: str = "") -> str:
+def _run_docker_inspect(
+    image_name: str, platform_name: str = "", output_format: str = "{{.Id}}"
+) -> str:
     """
-    Run 'docker image inspect' and return the image's ID.
+    Run 'docker image inspect' and return what it prints, by default the image's ID.
 
     Args:
     image_name: Docker image reference (e.g., "python:3.11", "tt-env-builder-3f9a1c2b")
     platform_name: Which of a multi-platform image's variants to report on
-
-    Returns:
-    Image ID
+    output_format: Go template for what to print
 
     Raises:
     subprocess.CalledProcessError: If image not found or inspect fails
@@ -608,7 +629,7 @@ def _run_docker_inspect(image_name: str, platform_name: str = "") -> str:
             "inspect",
             *_platform_args(platform_name),
             "--format",
-            "{{.Id}}",
+            output_format,
             image_name,
         ],
         check=True,

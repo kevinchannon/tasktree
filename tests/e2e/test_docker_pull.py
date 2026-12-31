@@ -44,7 +44,25 @@ runners:
         ).stdout.removeprefix("sha256:")
         self.assertRegex(
             result.stdout,
-            rf"^docker\.io/library/alpine:latest  \S+ -> {image_id[:8]}\n$",
+            rf"^docker\.io/library/alpine:latest  .*\b{image_id[:8]}\b.*\n$",
+        )
+
+    def test_pulling_again_needs_no_update_and_a_pin_is_shown_as_one(self):
+        self._pull("alpine:latest")
+        self.assertIn("no update needed.", self._pull("alpine:latest").stdout)
+
+        digest = subprocess.run(
+            ["docker", "image", "inspect", "-f", "{{index .RepoDigests 0}}", "alpine:latest"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip().partition("@")[2]
+        result = self._pull(f"alpine@{digest}")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"docker.io/library/alpine@{digest}  pinned at {digest[7:15]}\n",
         )
 
     def test_a_tag_that_does_not_exist_is_an_error_from_docker(self):
