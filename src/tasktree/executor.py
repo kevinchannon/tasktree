@@ -2162,10 +2162,10 @@ class Executor:
                 self._rendered_working_dir(task, args_dict), env, host_working_dir
             )
 
-            def run(argv: list[str]) -> str:
+            def run(argv: list[str], stdin: str) -> str:
                 try:
                     return self.docker_manager.capture_in_container(
-                        env, argv, process_runner
+                        env, argv, stdin, process_runner
                     )
                 except docker_module.ContainerCommandNotFound as e:
                     raise CannotLookUpFiles(argv[0]) from e

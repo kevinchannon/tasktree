@@ -177,16 +177,27 @@ class TestPatternsInAContainer(unittest.TestCase):
     Test that patterns mean in a container what they mean on the host.
     """
 
+    # One with BusyBox, and one with the shell and tools of Debian
+    IMAGES = ["alpine:latest", "python:3.11-slim"]
+
     def _check(self, create, cases) -> None:
+        for image in self.IMAGES:
+            with self.subTest(image=image):
+                self._check_in(image, create, cases)
+
+    def _check_in(self, image: str, create, cases) -> None:
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
             create(root)
 
-            def run(argv: list[str]) -> str:
+            def run(argv: list[str], stdin: str) -> str:
                 mount = f"{root}:{root}"
-                command = ["docker", "run", "--rm", "-v", mount, "alpine:latest"]
+                command = ["docker", "run", "--rm", "-i", "-v", mount, image]
                 output = subprocess.run(
-                    command + argv, check=True, stdout=subprocess.PIPE
+                    command + argv,
+                    check=True,
+                    input=stdin.encode("utf-8", errors="surrogateescape"),
+                    stdout=subprocess.PIPE,
                 ).stdout
                 return output.decode("utf-8", errors="surrogateescape")
 
@@ -206,6 +217,12 @@ class TestPatternsInAContainer(unittest.TestCase):
 
     def test_links(self):
         self._check(create_links, LINK_CASES)
+
+    def test_more_patterns_than_fit_in_a_windows_command(self):
+        absent = [(f"a/fairly/long/path/to/absent-{i}.txt", []) for i in range(1000)]
+        self.assertGreater(sum(len(pattern) for pattern, _ in absent), 32_767)
+
+        self._check(create_files, [*absent, *CASES])
 
 
 if __name__ == "__main__":

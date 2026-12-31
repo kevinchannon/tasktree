@@ -436,7 +436,7 @@ class TestDockerManager(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(DockerError, "exit code 125: no space left") as e:
-            self.manager.capture_in_container(env, ["sh"], Mock())
+            self.manager.capture_in_container(env, ["sh"], "", Mock())
         self.assertNotIsInstance(e.exception, ContainerCommandNotFound)
 
     @patch("tasktree.docker.subprocess.run")
@@ -446,7 +446,7 @@ class TestDockerManager(unittest.TestCase):
         mock_run.side_effect = subprocess.CalledProcessError(127, ["docker"], stderr=b"")
 
         with self.assertRaises(ContainerCommandNotFound):
-            self.manager.capture_in_container(env, ["sh"], Mock())
+            self.manager.capture_in_container(env, ["sh"], "", Mock())
 
     @patch("tasktree.docker.subprocess.run")
     @patch("tasktree.docker.platform.system")
@@ -474,21 +474,25 @@ class TestDockerManager(unittest.TestCase):
 
         process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
         out = self.manager.capture_in_container(
-            env, ["sh", "-c", "the-script", "sh", "/base", "*.txt"], process_runner
+            env, ["sh", "-s", "/base"], "look caf\u00e9\r\n\udcff\n", process_runner
         )
 
         # Exactly as sent, even where it is not valid text: these are file names
         self.assertEqual(out, "caf\u00e9\r\n\udcff\n")
 
+        self.assertEqual(
+            mock_run.call_args[1]["input"], "look caf\u00e9\r\n".encode() + b"\xff\n"
+        )
+
         docker_cmd = mock_run.call_args[0][0]
-        self.assertEqual(docker_cmd[:3], ["docker", "run", "--rm"])
+        self.assertEqual(docker_cmd[:4], ["docker", "run", "--rm", "-i"])
         # By ID, as another build can move the tag to a different image
         self.assertNotIn("tt-env-builder", docker_cmd)
         # The argv is appended after the image.
         image_index = docker_cmd.index("sha256:abc")
         self.assertEqual(
             docker_cmd[image_index + 1:],
-            ["sh", "-c", "the-script", "sh", "/base", "*.txt"],
+            ["sh", "-s", "/base"],
         )
 
     @patch("tasktree.docker.subprocess.run")

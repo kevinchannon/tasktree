@@ -16,6 +16,7 @@ disagree with reality and cause a stale task to be skipped.
 from __future__ import annotations
 
 import os
+import shlex
 import stat
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -158,13 +159,6 @@ _ANY_DEPTH = 9999
 _RECORD_END = "//\n"
 _MISSING = "missing "
 
-# Windows allows 32,767 characters in a command. This leaves room for the script
-# and for docker's own arguments.
-_MAX_PATHS_LENGTH = 20_000
-
-# What a search for one path adds to it: the "./", depth, name and spaces
-_SEARCH_OVERHEAD = 10
-
 
 @dataclass(frozen=True)
 class _Search:
@@ -183,10 +177,12 @@ class _Search:
     def for_path(cls, path: str) -> _Search:
         return cls(path, _as_start(path), PartialMatch.start(""))
 
-    def as_arguments(self) -> list[str]:
+    def as_call(self) -> str:
+        """A line of shell script that does this search, whatever is in the names."""
         depth = self.so_far.max_depth
         ending = self.so_far.literal_ending.replace("\\", "\\\\")
-        return [self.start, str(_ANY_DEPTH if depth is None else depth), f"*{ending}"]
+        arguments = [self.start, str(_ANY_DEPTH if depth is None else depth), f"*{ending}"]
+        return f"look {shlex.join(arguments)}\n"
 
     def finds(self, path: str) -> bool:
         return self._entering(self._below_start(path)).is_complete
@@ -229,9 +225,12 @@ class RunnerProbe(FreshnessProbe):
     runner is part of the task's cache key.
     """
 
-    # Takes the base dir, then three arguments for each search: where to start, how
-    # deep to go, and a name to look for. Prints a record for each file and for each
-    # link to a directory: "<search number> <f|d> <mtime> <path>//".
+    # Takes the base dir, and is followed by a call to "look" for each search: where
+    # to start, how deep to go, and a name to look for. Prints a record for each file
+    # and for each link to a directory: "<search number> <f|d> <mtime> <path>//".
+    # The shell reads all this from its input, as Windows limits the length of a
+    # command. So nothing run here may read that input: it would take the searches
+    # still to come.
     # A line break can be part of a name, but "//" is never part of a path that
     # find prints, so the two together end a record.
     # An image that cannot do this has to say so: no files found would look like
@@ -249,9 +248,8 @@ if [ "$(find -H / -maxdepth 0 -exec stat -L -c ok {} + 2>/dev/null)" != ok ]; th
   exit 0
 fi
 cd "$1" 2>/dev/null || exit 0
-shift
 n=0
-while [ $# -gt 0 ]; do
+look() {
   if [ -e "$1" ]; then
     find -H "$1" -maxdepth "$2" \
       -type f -name "$3" -exec stat -L -c "$n f %Y %n//" {} + -o \
@@ -265,21 +263,19 @@ while [ $# -gt 0 ]; do
             stat -L -c "$n f %Y %n//" "$path"
           fi
         done
-      ' sh "$n" {} + 2>/dev/null
+      ' sh "$n" {} + 2>/dev/null </dev/null
   fi
-  shift 3
   n=$((n + 1))
-done
-exit 0
+}
 """
 
-    def __init__(self, base_dir: str, run: Callable[[list[str]], str]):
+    def __init__(self, base_dir: str, run: Callable[[list[str], str], str]):
         """
         Args:
             base_dir: Container path that patterns are resolved relative to (the
                 task's container working directory).
-            run: Callable that executes an argv inside the container and returns
-                its stdout.
+            run: Callable that executes an argv inside the container, given its
+                stdin, and returns its stdout.
         """
         self._base_dir = base_dir
         self._run = run
@@ -291,8 +287,7 @@ exit 0
 
     def existing_files(self, paths: list[str]) -> set[str]:
         result: dict[str, dict[str, float]] = {path: {} for path in paths}
-        for some_paths in _in_batches(paths):
-            self._search([_Search.for_path(path) for path in some_paths], result)
+        self._search([_Search.for_path(path) for path in result], result)
         return {path for path, matches in result.items() if matches}
 
     def _search(
@@ -310,8 +305,8 @@ exit 0
     def _list(
         self, searches: list[_Search]
     ) -> Iterator[tuple[_Search, str, float, str]]:
-        arguments = [arg for search in searches for arg in search.as_arguments()]
-        output = self._run(["sh", "-c", self._SCRIPT, "sh", self._base_dir, *arguments])
+        script = self._SCRIPT + "".join(search.as_call() for search in searches)
+        output = self._run(["sh", "-s", self._base_dir], script)
         if output.startswith(_MISSING):
             raise CannotLookUpFiles(output.removeprefix(_MISSING).strip())
         for record in output.split(_RECORD_END):
@@ -321,17 +316,3 @@ exit 0
             except (ValueError, IndexError):
                 # What follows the last record, or an mtime that stat did not give
                 continue
-
-
-def _in_batches(paths: list[str]) -> Iterator[list[str]]:
-    """Split paths into lists that are each short enough for one command line."""
-    batch: list[str] = []
-    length = 0
-    for path in paths:
-        if batch and length + len(path) > _MAX_PATHS_LENGTH:
-            yield batch
-            batch, length = [], 0
-        batch.append(path)
-        length += len(path) + _SEARCH_OVERHEAD
-    if batch:
-        yield batch

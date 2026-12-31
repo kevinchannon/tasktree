@@ -340,10 +340,10 @@ class DockerManager:
         return flags
 
     def capture_in_container(
-        self, env: Runner, argv: list[str], process_runner: ProcessRunner
+        self, env: Runner, argv: list[str], stdin: str, process_runner: ProcessRunner
     ) -> str:
         """
-        Run a command inside the container and capture its stdout.
+        Run a command inside the container, with this input, and capture its stdout.
 
         Uses the same image and mounts as task execution (via _base_run_flags) so
         that filesystem queries (e.g. freshness probing) resolve paths exactly as
@@ -353,6 +353,7 @@ class DockerManager:
         Args:
             env: Runner definition
             argv: Command (and args) to run in the container
+            stdin: What the command reads from its standard input
             process_runner: ProcessRunner used to build the image if needed
 
         Returns:
@@ -364,15 +365,20 @@ class DockerManager:
         """
         image = self.image_to_run(env, process_runner)
         docker_cmd = (
-            ["docker", "run", "--rm"]
+            ["docker", "run", "--rm", "-i"]
             + self._base_run_flags(env)
             + [image]
             + list(argv)
         )
         try:
-            # Decoded here because subprocess would use the host's locale, and turn
-            # a carriage return in a file name into a line break
-            result = subprocess.run(docker_cmd, check=True, capture_output=True)
+            # Encoded and decoded here because subprocess would use the host's locale,
+            # and change the line breaks and carriage returns in file names
+            result = subprocess.run(
+                docker_cmd,
+                check=True,
+                capture_output=True,
+                input=stdin.encode("utf-8", errors="surrogateescape"),
+            )
             return result.stdout.decode("utf-8", errors="surrogateescape")
         except subprocess.CalledProcessError as e:
             error = (

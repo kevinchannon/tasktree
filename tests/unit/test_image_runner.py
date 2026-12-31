@@ -348,7 +348,7 @@ class TestImageRunnerImage(unittest.TestCase):
                 process_runner=process_runner,
                 interpreter=Interpreter(cmd="sh"),
             )
-            manager.capture_in_container(_image_runner(), ["true"], process_runner)
+            manager.capture_in_container(_image_runner(), ["true"], "", process_runner)
 
         commands = [call.args[0] for call in docker.call_args_list]
         runs = [cmd for cmd in commands if cmd[1] == "run"]
