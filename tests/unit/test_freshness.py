@@ -2,6 +2,8 @@
 
 import os
 import platform
+import shlex
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -250,14 +252,14 @@ class TestRunnerProbe(unittest.TestCase):
         """
         Look patterns up in a container that gives these replies, one per run.
 
-        Returns the result and the arguments the script was given in each run.
+        Returns the result and the searches that each run was asked for.
         """
         remaining = list(replies)
         runs = []
 
-        def fake_run(argv):
-            self.assertEqual(argv[:2], ["sh", "-c"])
-            runs.append(argv[4:])
+        def fake_run(argv, stdin):
+            self.assertEqual(argv, ["sh", "-s", "/work"])
+            runs.append(_searches(stdin))
             return remaining.pop(0)
 
         return RunnerProbe("/work", fake_run).stat_patterns(patterns), runs
@@ -275,7 +277,7 @@ class TestRunnerProbe(unittest.TestCase):
         ]:
             with self.subTest(pattern=pattern):
                 _, runs = self._look_up([pattern], "")
-                self.assertEqual(runs, [["/work", *search]])
+                self.assertEqual(runs, [[search]])
 
     def test_all_patterns_share_one_run(self):
         result, runs = self._look_up(
@@ -304,7 +306,7 @@ class TestRunnerProbe(unittest.TestCase):
             "0 f 5 ./packages/one/src/x/a.ts//\n",
         )
 
-        self.assertEqual(runs[1], ["/work", "./packages/one", "9999", "*.ts"])
+        self.assertEqual(runs[1], [["./packages/one", "9999", "*.ts"]])
         self.assertEqual(
             result["packages/*/src/**/*.ts"], {"packages/one/src/x/a.ts": 5.0}
         )
@@ -316,28 +318,32 @@ class TestRunnerProbe(unittest.TestCase):
     def test_existing_files_are_searched_for_by_name(self):
         runs = []
 
-        def fake_run(argv):
-            runs.append(argv[4:])
+        def fake_run(argv, stdin):
+            runs.append(_searches(stdin))
             return "0 f 1 ./x[1].js//\n"
 
         existing = RunnerProbe("/work", fake_run).existing_files(["x[1].js", "/a*"])
 
         self.assertEqual(existing, {"x[1].js"})
-        self.assertEqual(runs, [["/work", "./x[1].js", "0", "*", "/a*", "0", "*"]])
+        self.assertEqual(runs, [[["./x[1].js", "0", "*"], ["/a*", "0", "*"]]])
 
-    def test_many_existing_files_are_split_into_commands_windows_allows(self):
+    def test_the_command_is_no_longer_for_many_files(self):
+        """Windows limits its length."""
         paths = [f"some/quite/deep/directory/file-{i}.txt" for i in range(3000)]
-        lengths = []
+        commands = []
 
-        def fake_run(argv):
-            lengths.append(len(subprocess.list2cmdline(argv)))
-            starts = argv[5::3]
-            return "".join(f"{i} f 1 {s}//\n" for i, s in enumerate(starts))
+        def fake_run(argv, stdin):
+            commands.append(argv)
+            return "".join(
+                f"{i} f 1 {start}//\n"
+                for i, (start, _, _) in enumerate(_searches(stdin))
+            )
 
-        self.assertEqual(
-            RunnerProbe("/work", fake_run).existing_files(paths), set(paths)
-        )
-        self.assertLess(max(lengths), 30_000)
+        probe = RunnerProbe("/work", fake_run)
+
+        self.assertEqual(probe.existing_files(paths), set(paths))
+        self.assertTrue(all(probe.stat_patterns(paths).values()))
+        self.assertEqual(commands, [["sh", "-s", "/work"]] * 2)
 
     def test_empty_patterns_short_circuits(self):
         """No patterns means no container call and an empty result."""
@@ -373,6 +379,42 @@ class TestRunnerProbeScript(unittest.TestCase):
     """
     Test the real script, with this machine standing in for the container.
     """
+
+    def test_names_that_mean_something_to_a_shell(self):
+        # The last two are not valid text
+        names = ["it's $HOME.txt", "`id`;#.txt", "a\nb.txt", "a\rb.txt"]
+        names += ["\udcff.txt", "\udcfe.txt"]
+        with TemporaryDirectory() as tmpdir:
+            for name in names:
+                (Path(tmpdir) / name).write_text("1")
+            probe = RunnerProbe(tmpdir, _run_locally)
+
+            self.assertEqual(probe.existing_files(names), set(names))
+            for name, matches in probe.stat_patterns(names).items():
+                with self.subTest(name=name):
+                    self.assertEqual(list(matches), [name])
+
+    def test_a_file_deleted_during_the_lookup_does_not_shift_the_times(self):
+        with TemporaryDirectory() as tmpdir, TemporaryDirectory() as tools:
+            for i, name in enumerate(["a.txt", "b.txt", "c.txt", "d.txt"]):
+                (Path(tmpdir) / name).write_text("1")
+                os.utime(Path(tmpdir) / name, (1000 + i, 1000 + i))
+            # Deletes a file when it is first asked for times
+            stat = Path(tools) / "stat"
+            stat.write_text(
+                "#!/bin/sh\n"
+                f'case "$*" in *%Y*) rm -f {tmpdir}/b.txt;; esac\n'
+                f'exec {shutil.which("stat")} "$@"\n'
+            )
+            stat.chmod(0o755)
+
+            path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+            with patch.dict(os.environ, {"PATH": path}):
+                result = RunnerProbe(tmpdir, _run_locally).stat_patterns(["*.txt"])
+
+            self.assertEqual(
+                result["*.txt"], {"a.txt": 1000.0, "c.txt": 1002.0, "d.txt": 1003.0}
+            )
 
     def test_script_succeeds_when_the_last_pattern_matches_nothing(self):
         """A failing script would be reported as a failure of the user's task."""
@@ -423,8 +465,19 @@ class TestRunnerProbeScript(unittest.TestCase):
                     self.assertEqual(sorted(result[pattern]), expected)
 
 
-def _run_locally(argv: list[str]) -> str:
-    output = subprocess.run(argv, check=True, stdout=subprocess.PIPE).stdout
+def _searches(stdin: str) -> list[list[str]]:
+    """The arguments of each search that follows the script."""
+    words = shlex.split(stdin.removeprefix(RunnerProbe._SCRIPT))
+    return [words[i + 1 : i + 4] for i in range(0, len(words), 4)]
+
+
+def _run_locally(argv: list[str], stdin: str) -> str:
+    output = subprocess.run(
+        argv,
+        check=True,
+        input=stdin.encode("utf-8", errors="surrogateescape"),
+        stdout=subprocess.PIPE,
+    ).stdout
     return output.decode("utf-8", errors="surrogateescape")
 
 

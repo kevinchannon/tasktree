@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch, call
 
 from helpers.logging import logger_stub
 from tasktree.executor import Executor
-from tasktree.freshness import CannotLookUpFiles
+from tasktree.freshness import CannotLookUpFiles, HostProbe
 from tasktree.interpreter import Interpreter
 from tasktree.parser import (
     DockerArgs,
@@ -1299,7 +1299,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Check if inputs changed
-            changed = executor._check_inputs_changed(task, cached_state, ["input.txt"])
+            status = executor._check_files(task, {}, cached_state, ["input.txt"], None)
+            self.assertEqual(status.reason, "inputs_changed")
+            changed = status.changed_files
 
             # Should detect change because current mtime > cached mtime
             self.assertEqual(changed, ["input.txt"])
@@ -1336,7 +1338,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
                 input_state={"dep-output.txt": original_mtime - 100},
             )
 
-            changed = executor._check_inputs_changed(task, cached_state, ["dep-output.txt"])
+            status = executor._check_files(task, {}, cached_state, ["dep-output.txt"], None)
+            self.assertEqual(status.reason, "inputs_changed")
+            changed = status.changed_files
 
             self.assertIn("dep-output.txt", changed)
 
@@ -1363,7 +1367,10 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             executor = Executor(recipe, state_manager, logger_stub, make_process_runner)
 
             # Check for missing outputs
-            missing = executor._check_outputs_missing(task)
+            cached_state = TaskState(last_run=time.time(), input_state={})
+            status = executor._check_files(task, {}, cached_state, [], None)
+            self.assertEqual(status.reason, "outputs_missing")
+            missing = status.changed_files
 
             # Should detect output.txt is missing
             self.assertEqual(missing, ["output.txt"])
@@ -1404,7 +1411,9 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             # Delete exe1 — glob still matches exe2, but exe1 is gone
             exe1.unlink()
 
-            missing = executor._check_outputs_missing(task, cached_state)
+            status = executor._check_files(task, {}, cached_state, [], None)
+            self.assertEqual(status.reason, "outputs_missing")
+            missing = status.changed_files
 
             self.assertIn("bin/exe1", missing)
 
@@ -1439,36 +1448,134 @@ class TestExecutorPrivateMethods(unittest.TestCase):
             )
 
             # exe1 has been deleted; only exe2 exists
-            changed = executor._check_inputs_changed(task, cached_state, ["bin/*"])
+            status = executor._check_files(task, {}, cached_state, ["bin/*"], None)
+            self.assertEqual(status.reason, "inputs_changed")
+            changed = status.changed_files
 
             self.assertIn("bin/exe1", changed)
 
-    def test_a_task_runs_if_either_lookup_of_its_files_is_impossible(self):
-        """Neither check may count on the other having found this out first."""
+    def test_file_times_are_recorded_with_one_lookup(self):
+        """For a containerised task, each lookup starts a container."""
         with TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
-            (project_root / "in.txt").write_text("1")
-            (project_root / "out.txt").write_text("1")
-            task = Task(name="test", cmd="x", inputs=["in.txt"], outputs=["out.txt"])
+            for name in ["in.txt", "both.txt", "out.bin"]:
+                (project_root / name).write_text("1")
+            task = Task(
+                name="test", cmd="x", inputs=["*.txt"], outputs=["*.bin", "both.*"]
+            )
             recipe = Recipe(
                 tasks={"test": task},
                 project_root=project_root,
                 recipe_path=project_root / "tasktree.yaml",
             )
-            executor = Executor(
-                recipe, StateManager(project_root / ".tasktree-state"), logger_stub, make_process_runner
-            )
-            process_runner = make_process_runner(TaskOutputTypes.ALL, logger_stub)
-            executor._update_state(task, {}, process_runner)
-            status = executor.check_task_status(task, {}, process_runner)
-            self.assertEqual(status.reason, "fresh")
+            state = StateManager(project_root / ".tasktree-state")
+            executor = Executor(recipe, state, logger_stub, make_process_runner)
 
-            for check in ["_check_inputs_changed", "_check_outputs_missing"]:
+            with patch.object(
+                HostProbe, "stat_patterns", autospec=True, side_effect=HostProbe.stat_patterns
+            ) as look_up:
+                executor._update_state(task, {})
+
+            self.assertEqual(look_up.call_count, 1)
+            recorded = state.get(executor._cache_key(task, {}))
+            files = {p for p in recorded.input_state if not p.startswith("_")}
+            self.assertEqual(files, {"in.txt", "both.txt"})
+            self.assertEqual(set(recorded.output_state), {"both.txt", "out.bin"})
+
+    def _executor_after_a_run(self, project_root: Path, task: Task) -> Executor:
+        recipe = Recipe(
+            tasks={task.name: task},
+            project_root=project_root,
+            recipe_path=project_root / "tasktree.yaml",
+        )
+        state = StateManager(project_root / ".tasktree-state")
+        executor = Executor(recipe, state, logger_stub, make_process_runner)
+        executor._update_state(task, {})
+        return executor
+
+    def test_an_up_to_date_task_is_checked_with_one_lookup(self):
+        """For a containerised task, each lookup starts a container."""
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "in.txt").write_text("1")
+            (project_root / "out.txt").write_text("1")
+            task = Task(name="test", cmd="x", inputs=["in.*"], outputs=["out.*"])
+            executor = self._executor_after_a_run(project_root, task)
+
+            with (
+                patch.object(
+                    HostProbe,
+                    "stat_patterns",
+                    autospec=True,
+                    side_effect=HostProbe.stat_patterns,
+                ) as look_up,
+                patch.object(HostProbe, "existing_files") as follow_up,
+            ):
+                status = executor.check_task_status(task, {}, None)
+
+            self.assertEqual(status.reason, "fresh")
+            self.assertEqual(look_up.call_count, 1)
+            follow_up.assert_not_called()
+
+    def test_changed_inputs_are_reported_before_missing_outputs(self):
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            source, output = project_root / "in.txt", project_root / "out.txt"
+            source.write_text("1")
+            output.write_text("1")
+            task = Task(name="test", cmd="x", inputs=["in.txt"], outputs=["out.txt"])
+            executor = self._executor_after_a_run(project_root, task)
+
+            output.unlink()
+            status = executor.check_task_status(task, {}, None)
+            self.assertEqual(status.reason, "outputs_missing")
+
+            later = source.stat().st_mtime + 10
+            os.utime(source, (later, later))
+            status = executor.check_task_status(task, {}, None)
+            self.assertEqual(status.reason, "inputs_changed")
+            self.assertEqual(status.changed_files, ["in.txt"])
+
+    def test_deleted_files_are_found_with_one_follow_up(self):
+        """An input is reported before an output, as with any other change."""
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            for name in ["a.in", "b.in", "a.out", "b.out"]:
+                (project_root / name).write_text("1")
+            task = Task(name="test", cmd="x", inputs=["*.in"], outputs=["*.out"])
+            executor = self._executor_after_a_run(project_root, task)
+            (project_root / "a.in").unlink()
+            (project_root / "a.out").unlink()
+
+            with patch.object(
+                HostProbe,
+                "existing_files",
+                autospec=True,
+                side_effect=HostProbe.existing_files,
+            ) as follow_up:
+                status = executor.check_task_status(task, {}, None)
+
+            self.assertEqual(status.reason, "inputs_changed")
+            self.assertEqual(status.changed_files, ["a.in"])
+            follow_up.assert_called_once()
+            self.assertEqual(follow_up.call_args.args[1], ["a.in", "a.out"])
+
+    def test_a_task_runs_if_its_files_cannot_be_looked_up(self):
+        with TemporaryDirectory() as tmpdir:
+            project_root = Path(tmpdir)
+            (project_root / "in.txt").write_text("1")
+            (project_root / "out.txt").write_text("1")
+            task = Task(name="test", cmd="x", inputs=["in.txt"], outputs=["out.txt"])
+            executor = self._executor_after_a_run(project_root, task)
+            # So that there is a tracked file to ask about
+            (project_root / "out.txt").unlink()
+
+            for lookup in ["stat_patterns", "existing_files"]:
                 with (
-                    self.subTest(check=check),
-                    patch.object(executor, check, side_effect=CannotLookUpFiles("find")),
+                    self.subTest(lookup=lookup),
+                    patch.object(HostProbe, lookup, side_effect=CannotLookUpFiles("find")),
                 ):
-                    status = executor.check_task_status(task, {}, process_runner)
+                    status = executor.check_task_status(task, {}, None)
                     self.assertTrue(status.will_run)
                     self.assertEqual(status.reason, "cannot_look_up_files")
 

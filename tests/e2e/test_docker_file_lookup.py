@@ -171,24 +171,37 @@ tasks:
         self.assertNotIn("Warning", self._run_twice("find", "[]"))
 
 
+def _run_in(image: str, options: list[str], argv: list[str], stdin: str) -> str:
+    output = subprocess.run(
+        ["docker", "run", "--rm", "-i", *options, image, *argv],
+        check=True,
+        input=stdin.encode("utf-8", errors="surrogateescape"),
+        stdout=subprocess.PIPE,
+    ).stdout
+    return output.decode("utf-8", errors="surrogateescape")
+
+
 @unittest.skipUnless(is_docker_available(), "Docker not available")
 class TestPatternsInAContainer(unittest.TestCase):
     """
     Test that patterns mean in a container what they mean on the host.
     """
 
+    # With the tools of BusyBox, of GNU, and of uutils
+    IMAGES = ["alpine:latest", "python:3.11-slim", "ubuntu:26.04"]
+
     def _check(self, create, cases) -> None:
+        for image in self.IMAGES:
+            with self.subTest(image=image):
+                self._check_in(image, create, cases)
+
+    def _check_in(self, image: str, create, cases) -> None:
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
             create(root)
 
-            def run(argv: list[str]) -> str:
-                mount = f"{root}:{root}"
-                command = ["docker", "run", "--rm", "-v", mount, "alpine:latest"]
-                output = subprocess.run(
-                    command + argv, check=True, stdout=subprocess.PIPE
-                ).stdout
-                return output.decode("utf-8", errors="surrogateescape")
+            def run(argv: list[str], stdin: str) -> str:
+                return _run_in(image, ["-v", f"{root}:{root}"], argv, stdin)
 
             result = RunnerProbe(str(root), run).stat_patterns(
                 [pattern for pattern, _ in cases]
@@ -206,6 +219,37 @@ class TestPatternsInAContainer(unittest.TestCase):
 
     def test_links(self):
         self._check(create_links, LINK_CASES)
+
+    def test_names_that_are_not_valid_text(self):
+        """They are made in the container, as not every host allows them."""
+        create = r"""
+            mkdir /files && cd /files
+            for byte in 376 377; do
+              name=$(printf "x\\$byte.txt")
+              echo 1 > "$name" && touch -d "@1$byte" "$name"
+            done
+            exec "$@"
+        """
+        times = [("\udcfe", 1376.0), ("\udcff", 1377.0)]
+        both = {f"x{byte}.txt": time for byte, time in times}
+        for image in self.IMAGES:
+            with self.subTest(image=image):
+
+                def run(argv: list[str], stdin: str) -> str:
+                    return _run_in(image, [], ["sh", "-c", create, "sh", *argv], stdin)
+
+                probe = RunnerProbe("/files", run)
+                self.assertEqual(
+                    probe.stat_patterns(["*.txt", "x\udcff*"]),
+                    {"*.txt": both, "x\udcff*": {"x\udcff.txt": 1377.0}},
+                )
+                self.assertEqual(probe.existing_files(list(both)), set(both))
+
+    def test_more_patterns_than_fit_in_a_windows_command(self):
+        absent = [(f"a/fairly/long/path/to/absent-{i}.txt", []) for i in range(1000)]
+        self.assertGreater(sum(len(pattern) for pattern, _ in absent), 32_767)
+
+        self._check(create_files, [*absent, *CASES])
 
 
 if __name__ == "__main__":

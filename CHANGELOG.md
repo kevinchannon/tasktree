@@ -3,6 +3,19 @@
 User-visible changes. GitHub releases list the merged pull requests; this file
 says what changes for someone using `tt`.
 
+## Unreleased
+
+### Containerised tasks
+
+- **Checking whether a task is up to date is faster.** It starts one container
+  to look up the task's files, not two. Recording the files after a task runs
+  takes one instead of two as well.
+- **There is no longer a limit on how many patterns a task can have on
+  Windows.** They were part of a command, whose length Windows limits.
+- **A changed file is no longer missed in an Ubuntu 26.04 image** if its name
+  has bytes that are not valid UTF-8. Two such files could be taken for one, so
+  that a task was skipped although its input had changed.
+
 ## 1.6.0
 
 ### Before you upgrade
