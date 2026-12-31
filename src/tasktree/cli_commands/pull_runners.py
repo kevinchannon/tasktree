@@ -197,8 +197,13 @@ def _name_width(runners: Iterable[DockerImageRunner], others: Iterable[str]) -> 
 
 def _pull(logger: Logger, runner: DockerImageRunner, width: int) -> None:
     check_image_name(runner)
-    with logger.status(f"Pulling {escape(runner.image)}"):
-        pulled = pull_image(runner.image, runner.platform)
+    message = f"Pulling {escape(runner.image)}"
+    with logger.status(message) as show:
+        pulled = pull_image(
+            runner.image,
+            runner.platform,
+            lambda done, total: show(f"{message} ({done}/{total} layers)"),
+        )
     _print_row(logger, pulled.name, _what_happened(runner.image, pulled), width)
 
 

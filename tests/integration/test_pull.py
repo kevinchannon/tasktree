@@ -50,14 +50,14 @@ class PullTestCase(unittest.TestCase):
         Path("tasktree.yaml").write_text(recipe, encoding="utf-8")
         with patch("tasktree.cli_commands.pull_runners.pull_image", **docker) as pull:
             result = CliRunner().invoke(app, ["--pull-runners", *args])
-        return result, [call.args for call in pull.call_args_list]
+        return result, [call.args[:2] for call in pull.call_args_list]
 
 
 class TestPull(PullTestCase):
     def test_pulls_the_image_of_each_runner_that_names_one(self):
         result, pulled = self._pull(
             RECIPE,
-            side_effect=lambda image, _platform: PulledImage(
+            side_effect=lambda image, *_: PulledImage(
                 f"docker.io/library/{image}", OLD, NEW
             ),
         )
@@ -128,7 +128,7 @@ runners:
         names = {"alpine": "docker.io/library/alpine:latest"}
         result, _ = self._pull(
             recipe,
-            side_effect=lambda image, _: PulledImage(names.get(image, image), OLD, NEW),
+            side_effect=lambda image, *_: PulledImage(names.get(image, image), OLD, NEW),
         )
 
         self.assertEqual(
@@ -350,7 +350,7 @@ class TestPullSeveral(PullTestCase):
         self.assertEqual(len(result.stdout.splitlines()), 3)
 
     def test_a_failure_does_not_stop_the_rest(self):
-        def pull(image, _platform):
+        def pull(image, *_):
             if image == "gone":
                 raise DockerError("Failed to pull gone: not found")
             return PULLED

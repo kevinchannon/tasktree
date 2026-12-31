@@ -4,10 +4,11 @@ import io
 import json
 import subprocess
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from rich.console import Console
 
+from helpers.logging import logger_stub
 from tasktree.console_logger import ConsoleLogger
 from tasktree.docker import DockerError, ImageContent, likely_full_name, pull_image
 from tasktree.logging import LogLevel
@@ -17,30 +18,71 @@ NEW_ID = "sha256:" + "b" * 64
 FULL_NAME = "docker.io/library/python:3.12-slim"
 
 
-class _FakeDocker:
-    """Stands in for subprocess.run, with an image that has an update."""
+# What Docker 29 printed for busybox:1.36. The second ID is the image's
+# configuration, which is not a layer
+PULL_OUTPUT = f"""3.12-slim: Pulling from library/python
+821d9dafb26d: Pulling fs layer
+93a1b2c3d4e5: Pulling fs layer
+821d9dafb26d: Download complete
+821d9dafb26d: Pull complete
+f015501df97a: Download complete
+93a1b2c3d4e5: Pull complete
+Digest: {NEW_ID}
+Status: Downloaded newer image for python:3.12-slim
+{FULL_NAME}
+"""
 
-    def __init__(self, present: bool = True, pull_error: str = "", config=None):
+
+class _FakeDocker:
+    """Stands in for Docker, with an image that has an update."""
+
+    def __init__(
+        self,
+        present: bool = True,
+        pull_error: str = "",
+        config=None,
+        pull_output: str = PULL_OUTPUT,
+    ):
         self.commands = []
         self._id = OLD_ID if present else ""
         self._pull_error = pull_error
+        self._pull_output = pull_output
         self._config = config
 
-    def __call__(self, cmd, **_kwargs):
+    def __enter__(self):
+        self._patches = [
+            patch("subprocess.run", self._inspect),
+            patch("subprocess.Popen", self._pull),
+        ]
+        for each in self._patches:
+            each.start()
+        return self
+
+    def __exit__(self, *_):
+        for each in self._patches:
+            each.stop()
+
+    def _inspect(self, cmd, **_kwargs):
         self.commands.append(cmd)
-        if cmd[1] == "pull":
-            if self._pull_error:
-                raise subprocess.CalledProcessError(1, cmd, stderr=self._pull_error)
-            self._id = NEW_ID
-            return Mock(stdout=f"Status: Downloaded\n{FULL_NAME}\n")
         if not self._id:
             raise subprocess.CalledProcessError(1, cmd, stderr="No such image")
         return Mock(stdout=json.dumps({"Id": self._id, "Config": self._config}))
 
+    def _pull(self, cmd, stderr, **_kwargs):
+        self.commands.append(cmd)
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.returncode = 1 if self._pull_error else 0
+        process.stdout = io.StringIO("" if self._pull_error else self._pull_output)
+        stderr.write(self._pull_error)
+        if not self._pull_error:
+            self._id = NEW_ID
+        return process
+
 
 class TestPullImage(unittest.TestCase):
     def test_gives_the_full_name_and_the_ids_before_and_after(self):
-        with patch("subprocess.run", _FakeDocker()):
+        with _FakeDocker():
             pulled = pull_image("python:3.12-slim")
 
         self.assertEqual(
@@ -58,18 +100,17 @@ class TestPullImage(unittest.TestCase):
             (None, ""),
         ):
             with self.subTest(config=config):
-                with patch("subprocess.run", _FakeDocker(config=config)):
+                with _FakeDocker(config=config):
                     pulled = pull_image("python:3.12-slim")
 
                 self.assertEqual(pulled.new.version, version)
 
     def test_an_image_that_was_not_present_has_no_old_content(self):
-        with patch("subprocess.run", _FakeDocker(present=False)):
+        with _FakeDocker(present=False):
             self.assertIsNone(pull_image("python:3.12-slim").old)
 
     def test_the_platform_reaches_every_command(self):
-        docker = _FakeDocker()
-        with patch("subprocess.run", docker):
+        with _FakeDocker() as docker:
             pull_image("python:3.12-slim", "linux/arm64")
 
         self.assertEqual(len(docker.commands), 3)
@@ -77,9 +118,26 @@ class TestPullImage(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--platform") + 1], "linux/arm64")
 
     def test_a_failed_pull_gives_dockers_own_reason(self):
-        with patch("subprocess.run", _FakeDocker(pull_error="manifest unknown\n")):
+        with _FakeDocker(pull_error="manifest unknown\n"):
             with self.assertRaisesRegex(DockerError, "manifest unknown$"):
                 pull_image("python:3.12-slim")
+
+    def _progress(self, output: str) -> list[tuple[int, int]]:
+        seen = []
+        with _FakeDocker(pull_output=output):
+            pulled = pull_image("it", on_progress=lambda *count: seen.append(count))
+        self.assertEqual(pulled.name, FULL_NAME)
+        return seen
+
+    def test_layers_are_counted_as_they_finish(self):
+        self.assertEqual(
+            self._progress(PULL_OUTPUT), [(0, 1), (0, 2), (1, 2), (2, 2)]
+        )
+
+    def test_output_that_is_not_understood_only_loses_the_count(self):
+        output = f"fetching...\nabc: Pull complete\n: : :\n\n{FULL_NAME}\n"
+
+        self.assertEqual(self._progress(output), [])
 
     def test_docker_not_being_installed_is_reported(self):
         with patch("subprocess.run", side_effect=FileNotFoundError):
@@ -113,6 +171,20 @@ class TestStatus(unittest.TestCase):
 
     def test_is_shown_in_a_terminal(self):
         self.assertIn("Pulling it", self._shown(LogLevel.INFO, terminal=True))
+
+    def test_the_message_can_be_changed(self):
+        out = io.StringIO()
+        console = Console(file=out, force_terminal=True, width=80)
+        with ConsoleLogger(console).status("Pulling it") as show:
+            show("Pulling it (1/2 layers)")
+
+        self.assertIn("(1/2 layers)", out.getvalue())
+
+    def test_changing_a_message_that_is_not_shown_does_nothing(self):
+        for logger in (ConsoleLogger(Console(), LogLevel.ERROR), logger_stub):
+            with self.subTest(logger=logger):
+                with logger.status("Pulling it") as show:
+                    show("Pulling it (1/2 layers)")
 
     def test_leaves_nothing_in_piped_output(self):
         self.assertEqual(self._shown(LogLevel.INFO, terminal=False).strip(), "")

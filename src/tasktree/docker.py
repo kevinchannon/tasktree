@@ -10,10 +10,11 @@ import json
 import os
 import platform
 import subprocess
+import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from tasktree.interpreter import Interpreter
 from tasktree.parser import DockerImageRunner
@@ -121,21 +122,25 @@ class PulledImage:
     new: ImageContent
 
 
-def pull_image(image: str, platform_name: str = "") -> PulledImage:
+def pull_image(
+    image: str,
+    platform_name: str = "",
+    on_progress: Callable[[int, int], None] = lambda done, total: None,
+) -> PulledImage:
     """
     Pull an image, whether or not there is a newer one.
+
+    Args:
+    image: Image name, as Docker is to be given it
+    platform_name: Which of a multi-platform image's variants to pull
+    on_progress: Told how many layers are done, and how many there are
 
     Raises:
     DockerError: If the image cannot be pulled, with Docker's own reason
     """
     try:
         old = _content_if_present(image, platform_name)
-        pulled = subprocess.run(
-            ["docker", "pull", *_platform_args(platform_name), image],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        name = _run_docker_pull(image, platform_name, on_progress)
         new = _image_content(image, platform_name)
     except FileNotFoundError as e:
         raise DockerError("Docker is not installed, or is not on the PATH") from e
@@ -143,7 +148,7 @@ def pull_image(image: str, platform_name: str = "") -> PulledImage:
         raise DockerError(f"Failed to pull {image}: {e.stderr.strip()}") from e
 
     return PulledImage(
-        name=_last_line(pulled.stdout) or image,
+        name=name or image,
         old=old,
         new=new,
     )
@@ -165,8 +170,68 @@ def _image_content(image: str, platform_name: str) -> ImageContent:
     return ImageContent(details["Id"], labels.get(_VERSION_LABEL, ""))
 
 
-def _last_line(text: str) -> str:
-    return text.strip().rpartition("\n")[2].strip()
+def _run_docker_pull(
+    image: str, platform_name: str, on_progress: Callable[[int, int], None]
+) -> str:
+    """
+    Run 'docker pull' and return its last line, which is the image's full name.
+
+    Raises:
+    subprocess.CalledProcessError: If the pull fails, with what Docker says
+    """
+    command = ["docker", "pull", *_platform_args(platform_name), image]
+    layers = _LayerCount()
+    last_line = ""
+    # Errors go to a file, as a pipe that nothing reads yet could fill up
+    with tempfile.TemporaryFile("w+") as errors:
+        with subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=errors, text=True
+        ) as docker:
+            for line in docker.stdout:
+                last_line = line.strip() or last_line
+                if layers.read(line):
+                    on_progress(layers.done, layers.total)
+        if docker.returncode:
+            errors.seek(0)
+            raise subprocess.CalledProcessError(
+                docker.returncode, command, stderr=errors.read()
+            )
+    return last_line
+
+
+class _LayerCount:
+    """
+    Counts layers from the lines that 'docker pull' prints.
+
+    Only for showing progress: nothing may depend on it, as Docker can change
+    what it prints.
+    """
+
+    def __init__(self):
+        self._started: set[str] = set()
+        self._finished: set[str] = set()
+
+    @property
+    def done(self) -> int:
+        return len(self._finished)
+
+    @property
+    def total(self) -> int:
+        return len(self._started)
+
+    def read(self, line: str) -> bool:
+        """
+        Take in a line, and return whether it was about a layer that counts.
+        """
+        layer, _, state = line.strip().partition(": ")
+        if state == "Pulling fs layer":
+            self._started.add(layer)
+        # Never without a start, so that the count cannot pass the total
+        elif state == "Pull complete" and layer in self._started:
+            self._finished.add(layer)
+        else:
+            return False
+        return True
 
 
 class DockerManager:

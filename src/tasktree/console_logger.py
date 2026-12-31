@@ -1,4 +1,5 @@
-from contextlib import AbstractContextManager
+from contextlib import contextmanager
+from typing import Callable, Iterator
 
 from tasktree.logging import Logger, LogLevel
 from rich.console import Console
@@ -39,13 +40,16 @@ class ConsoleLogger(Logger):
         if self._levels[-1].value >= level.value:
             self._console.print(*args, **kwargs)
 
-    def status(self, message: str) -> AbstractContextManager:
+    @contextmanager
+    def status(self, message: str) -> Iterator[Callable[[str], None]]:
         """
         Show a spinner beside a message, if messages at INFO are shown.
         """
         if self._levels[-1].value < LogLevel.INFO.value:
-            return super().status(message)
-        return self._console.status(message)
+            yield lambda _message: None
+            return
+        with self._console.status(message) as spinner:
+            yield spinner.update
 
     def push_level(self, level: LogLevel) -> None:
         """

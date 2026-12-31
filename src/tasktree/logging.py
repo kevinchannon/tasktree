@@ -8,6 +8,7 @@ from __future__ import annotations
 import enum
 from abc import abstractmethod
 from contextlib import AbstractContextManager, nullcontext
+from typing import Callable
 
 
 class LogLevel(enum.Enum):
@@ -71,12 +72,13 @@ class Logger:
         """
         pass
 
-    def status(self, message: str) -> AbstractContextManager:
+    def status(self, message: str) -> AbstractContextManager[Callable[[str], None]]:
         """
         Show a message for as long as the returned context lasts, where there
-        is a terminal to show it in.
+        is a terminal to show it in. The context gives a function that changes
+        the message.
         """
-        return nullcontext()
+        return nullcontext(lambda _message: None)
 
     def fatal(self, *args, **kwargs):
         """
