@@ -9,8 +9,10 @@ from pathlib import Path
 
 from tasktree.parser import (
     DockerImageRunner,
+    DockerRunner,
     HostRunner,
     Interpreter,
+    NixRunner,
     Runner,
     parse_recipe,
 )
@@ -66,6 +68,15 @@ class TestFallbackRunner(unittest.TestCase):
     def test_a_reference_in_a_container_field(self):
         runner = DockerImageRunner(name="default", env_vars={"TAG": "{{ var.tag }}"})
         self.assertEqual(self.evaluated_with(runner), {"tag": "3.20"})
+
+    def test_a_reference_in_what_a_runner_is_built_from(self):
+        for runner in (
+            DockerRunner(name="default", dockerfile="{{ var.tag }}/Dockerfile"),
+            DockerRunner(name="default", context="{{ var.tag }}"),
+            NixRunner(name="default", flake="./{{ var.tag }}"),
+        ):
+            with self.subTest(runner=runner):
+                self.assertEqual(self.evaluated_with(runner), {"tag": "3.20"})
 
     def test_a_variable_that_uses_another(self):
         runner = DockerImageRunner(name="default", image="{{ var.image }}")
