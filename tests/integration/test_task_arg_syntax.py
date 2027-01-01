@@ -136,9 +136,9 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertFalse(Path("loud.txt").exists())
 
 
-class TestHyphensInArgNames(unittest.TestCase):
+class TestDeclaringArgs(unittest.TestCase):
     """
-    Test that a name has hyphens on the command line and underscores in a recipe.
+    Test the names that arguments get from the ways of declaring them.
     """
 
     def setUp(self):
@@ -276,3 +276,61 @@ tasks:
 
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("dry-run:str", result.output)
+
+    def test_an_argument_with_a_short_name_is_used_by_its_longer_name(self):
+        """
+        Test the command line, a template and a dependency.
+        """
+        recipe = """
+tasks:
+  build:
+    args:
+      - f|file: { default: x }
+    cmd: echo {{ arg.file }} > out.txt
+  all:
+    deps:
+      - build: { file: from-all }
+    cmd: echo done
+"""
+        self._assert_writes("yes", self._run(recipe, "build", "--file=yes"))
+        self._assert_writes("from-all", self._run(recipe, "all"))
+
+    def test_names_that_differ_only_in_case_are_different(self):
+        """
+        Test short names, and longer ones, next to each other in one task.
+        """
+        recipe = """
+tasks:
+  build:
+    args: [f|file, F|force, n, N, x|File]
+    cmd: >-
+      echo {{ arg.file }} {{ arg.force }} {{ arg.n }} {{ arg.N }} {{ arg.File }}
+      > out.txt
+"""
+        given = ["--file=1", "--force=2", "--n=3", "--N=4", "--File=5"]
+
+        self._assert_writes("1 2 3 4 5", self._run(recipe, "build", *given))
+
+    def test_names_that_clash_are_errors(self):
+        """
+        Test that each thing typed on the command line can mean one argument.
+        """
+        clashes = {
+            "f|file, f|force": "'file' and 'force' both have the short name 'f'",
+            "f, f|force": "'f' and 'force' both have the short name 'f'",
+            "{ x: { type: bool } }, no-x": "'no-x' clashes with the --no-x that unsets 'x'",
+        }
+        for args, error in clashes.items():
+            with self.subTest(args):
+                result = self._run(
+                    f"""
+tasks:
+  build:
+    args: [{args}]
+    cmd: echo hello
+""",
+                    "build",
+                )
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn(error, " ".join(result.output.split()))

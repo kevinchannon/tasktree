@@ -9,6 +9,8 @@ import hashlib
 import json
 from typing import Any, Optional
 
+from tasktree.arg_names import without_short_name
+
 
 def _arg_sort_key(arg: str | dict[str, Any]) -> str:
     """
@@ -58,6 +60,16 @@ def _normalize_choices_lists(
             normalized_args.append(arg)
 
     return normalized_args
+
+
+def _without_short_name(arg: str | dict[str, Any]) -> str | dict[str, Any]:
+    """
+    An argument without its short name, which only changes what can be typed on
+    the command line.
+    """
+    if isinstance(arg, str):
+        return without_short_name(arg)
+    return {without_short_name(name): config for name, config in arg.items()}
 
 
 def _serialize_outputs_for_hash(outputs: list[str | dict[str, str]]) -> list[str]:
@@ -122,7 +134,10 @@ def hash_task(
         "cmd": cmd,
         "outputs": _serialize_outputs_for_hash(outputs),
         "working_dir": working_dir,
-        "args": sorted(_normalize_choices_lists(args), key=_arg_sort_key),
+        "args": sorted(
+            map(_without_short_name, _normalize_choices_lists(args)),
+            key=_arg_sort_key,
+        ),
         "env": env,
         "interpreter": interpreter,
     }

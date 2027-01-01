@@ -18,6 +18,11 @@ import click
 import typer
 from rich.markup import escape
 
+from tasktree.arg_names import (
+    arg_name_in_recipe,
+    split_short_name,
+    without_short_name,
+)
 from tasktree.logging import Logger
 from tasktree.types import get_click_type, is_among
 from tasktree.process_runner import TaskOutputTypes
@@ -421,16 +426,6 @@ class DependencyInvocation:
         return f"{self.task_name}({args_str})"
 
 
-def arg_name_in_recipe(name: str) -> str:
-    """
-    An argument's name as templates and the environment know it.
-
-    A hyphen would be a subtraction in a template, and cannot be part of the
-    name of a shell variable.
-    """
-    return name.replace("-", "_")
-
-
 @dataclass
 class ArgSpec:
     """
@@ -446,6 +441,7 @@ class ArgSpec:
     choices: List of valid choices for the argument (None if not specified)
     default_error: Why the default could not be rendered, if it could not.
     'default' then holds it as written, and must be taken with usable_default
+    short_name: The letter that can be typed after one dash (None if there is none)
     """
 
     name: str
@@ -456,6 +452,7 @@ class ArgSpec:
     max_val: int | float | None = None
     choices: list[Any] | None = None
     default_error: str | None = None
+    short_name: str | None = None
 
     @property
     def cli_name(self) -> str:
@@ -2138,6 +2135,7 @@ def _build_tasks_from_merged(merged: MergedRecipe) -> dict[str, Task]:
 
         if task.args:
             _check_for_two_spellings_of_an_arg(task.args, task_name)
+            _check_what_is_typed_means_one_arg(task.args, task_name)
             _check_case_sensitive_arg_collisions(task.args, task_name)
 
         tasks[task_name] = task
@@ -2600,12 +2598,45 @@ def _check_for_two_spellings_of_an_arg(
     """
     declared: dict[str, str] = {}
     for arg in args:
-        written = (arg if isinstance(arg, str) else next(iter(arg))).removeprefix("$")
+        declared_name = arg if isinstance(arg, str) else next(iter(arg))
+        written = without_short_name(declared_name).removeprefix("$")
         other = declared.setdefault(arg_name_in_recipe(written), written)
         if other != written:
             raise ValueError(
                 f"Task '{task_name}': '{other}' and '{written}' are the same "
                 f"argument, as hyphens in a name become underscores"
+            )
+
+
+def _check_what_is_typed_means_one_arg(
+    args: list[str | dict[str, Any]], task_name: str
+) -> None:
+    """
+    Check that no two arguments have the same short name, and that none has the
+    name that unsets a bool.
+
+    Raises:
+    ValueError: If two arguments clash
+    """
+    specs = [parse_arg_spec(arg) for arg in args]
+
+    by_short_name: dict[str, ArgSpec] = {}
+    for spec in specs:
+        if spec.short_name is None:
+            continue
+        other = by_short_name.setdefault(spec.short_name, spec)
+        if other.name != spec.name:
+            raise ValueError(
+                f"Task '{task_name}': arguments '{other.cli_name}' and "
+                f"'{spec.cli_name}' both have the short name '{spec.short_name}'"
+            )
+
+    flags = {f"no-{s.cli_name}": s for s in specs if s.arg_type == "bool"}
+    for spec in specs:
+        if spec.cli_name in flags:
+            raise ValueError(
+                f"Task '{task_name}': argument '{spec.cli_name}' clashes with the "
+                f"--{spec.cli_name} that unsets '{flags[spec.cli_name].cli_name}'"
             )
 
 
@@ -2773,6 +2804,7 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     String format (simple names only):
     - Simple name: "argname"
     - Exported (becomes env var): "$argname"
+    - With a short name: "a|argname" or "$a|argname", in either format
 
     Dictionary format:
     - argname: { default: "value" }
@@ -2812,7 +2844,9 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
         if is_exported:
             arg_name = arg_name[1:]  # Remove $ prefix
 
-        return _parse_arg_dict(arg_name_in_recipe(arg_name), config, is_exported)
+        short_name, arg_name = split_short_name(arg_name)
+        spec = _parse_arg_dict(arg_name_in_recipe(arg_name), config, is_exported)
+        return replace(spec, short_name=short_name)
 
     # Handle string format
     # Check if argument is exported (starts with $)
@@ -2830,12 +2864,13 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
             f"    - {'$' if is_exported else ''}{arg_spec.split('=')[0].split(':')[0]}: {{ default: value }}"
         )
 
-    name = arg_name_in_recipe(arg_spec)
+    short_name, name = split_short_name(arg_spec)
     arg_type = "str"
 
     # String format doesn't support min/max/choices/defaults
     return ArgSpec(
-        name=name,
+        name=arg_name_in_recipe(name),
+        short_name=short_name,
         arg_type=arg_type,
         default=None,
         is_exported=is_exported,

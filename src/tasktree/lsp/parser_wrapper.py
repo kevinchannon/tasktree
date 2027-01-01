@@ -13,7 +13,7 @@ import os
 
 from tree_sitter import Tree
 
-from tasktree.parser import arg_name_in_recipe
+from tasktree.arg_names import arg_name_in_recipe, without_short_name
 from tasktree.lsp.ts_context import (
     extract_variables as _ts_extract_variables,
     extract_task_args as _ts_extract_task_args,
@@ -52,7 +52,8 @@ def extract_task_args(tree: Tree, task_name: str) -> list[str]:
         Alphabetically sorted list of argument names, as templates use them.
         Empty list if the task is not found or has no args.
     """
-    return sorted(map(arg_name_in_recipe, _ts_extract_task_args(tree, task_name)))
+    declared = _ts_extract_task_args(tree, task_name)
+    return sorted(arg_name_in_recipe(without_short_name(name)) for name in declared)
 
 
 def extract_task_inputs(tree: Tree, task_name: str) -> list[str]:
