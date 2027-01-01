@@ -3550,7 +3550,8 @@ def _value_given(
 ) -> str:
     """
     The value for an argument that was named: the rest of the word after an
-    ``=``, or else the next word, which is taken from those following.
+    ``=``, or else the next word, which is taken from those following. A bool
+    never takes the next word, as its name is enough to set it.
 
     Raises:
     typer.Exit: If there is no next word
@@ -3558,11 +3559,44 @@ def _value_given(
     _, equals, value = word.partition("=")
     if equals:
         return value
+    if spec.arg_type == "bool":
+        return "true"
     try:
         return next(following)
     except StopIteration:
         logger.error(f"[red]No value given for argument: {spec.name}[/red]")
         raise typer.Exit(1)
+
+
+def _flag_unset_by(parsed_specs: list[ArgSpec], name: str) -> ArgSpec | None:
+    """
+    The bool argument that a ``--no-name`` unsets, or None if it is not one.
+    """
+    for spec in parsed_specs:
+        if spec.arg_type == "bool" and name == f"--no-{spec.name}":
+            return spec
+    return None
+
+
+def _match_named(
+    logger: Logger, parsed_specs: list[ArgSpec], word: str, following: Iterator[str]
+) -> tuple[ArgSpec, str]:
+    """
+    The argument that a word names, and the value that it is given.
+
+    Raises:
+    typer.Exit: If the name is unknown, has no value, or has one and cannot
+    """
+    name, equals, _ = word.partition("=")
+    flag = _flag_unset_by(parsed_specs, name)
+    if flag is None:
+        spec = _spec_named(logger, parsed_specs, word)
+        return spec, _value_given(logger, spec, word, following)
+
+    if equals:
+        logger.error(f"[red]{name} does not take a value[/red]")
+        raise typer.Exit(1)
+    return flag, "false"
 
 
 def _match_given_args(
@@ -3572,8 +3606,9 @@ def _match_given_args(
     Match the values given on the command line to the task's arguments.
 
     Named values (``name=value``, ``--name=value`` or ``--name value``) are
-    matched by name and the rest positionally, in declaration order. Every word
-    after a ``--`` is a positional value.
+    matched by name and the rest positionally, in declaration order. A bool can
+    also be given as ``--name`` or ``--no-name``. Every word after a ``--`` is a
+    positional value.
 
     Args:
     logger: Logger interface for output
@@ -3598,8 +3633,7 @@ def _match_given_args(
             continue
 
         if not only_positional and _names_an_argument(word):
-            spec = _spec_named(logger, parsed_specs, word)
-            arg_value = _value_given(logger, spec, word, words)
+            spec, arg_value = _match_named(logger, parsed_specs, word, words)
         else:
             if positional_index >= len(parsed_specs):
                 logger.error("[red]Too many arguments[/red]")

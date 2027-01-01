@@ -213,6 +213,60 @@ class TestParseTaskArgs(unittest.TestCase):
 
         self.assertEqual(result, {"environment": "production", "region": "--west"})
 
+    def test_a_bool_can_be_set_and_unset_as_a_flag(self):
+        """
+        Test that the name is enough for a bool, whatever its default.
+        """
+        given = {
+            "--verbose": True,
+            "--no-verbose": False,
+            "--verbose=true": True,
+            "--verbose=false": False,
+        }
+
+        for default in (True, False):
+            for word, expected in given.items():
+                with self.subTest(word, default=default):
+                    result = parse_task_args(
+                        logger_stub, [{"verbose": {"default": default}}], [word]
+                    )
+
+                    self.assertEqual(result, {"verbose": expected})
+
+    def test_a_flag_does_not_take_the_next_word(self):
+        """
+        Test that the word after a flag is still a positional value.
+        """
+        for word, expected in (("--verbose", True), ("--no-verbose", False)):
+            with self.subTest(word):
+                result = parse_task_args(
+                    logger_stub,
+                    ["environment", {"verbose": {"type": "bool"}}],
+                    [word, "production"],
+                )
+
+                self.assertEqual(
+                    result, {"environment": "production", "verbose": expected}
+                )
+
+    def test_misused_flags_are_errors(self):
+        """
+        Test that only a bool can be unset, only once, and without a value.
+        """
+        misused = {
+            "not a bool": ["--no-environment"],
+            "given a value": ["--no-verbose=true"],
+            "set and unset": ["--verbose", "--no-verbose"],
+        }
+        arg_specs = [
+            {"environment": {"default": "production"}},
+            {"verbose": {"default": False}},
+        ]
+
+        for description, arg_values in misused.items():
+            with self.subTest(description), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, arg_specs, arg_values)
+
     def test_an_unknown_name_with_dashes_is_an_error(self):
         """
         Test that an unknown name is not taken as a value.

@@ -18,6 +18,11 @@ tasks:
       - name: { default: world }
     # No quotes, as echo prints them on Windows
     cmd: echo {{ arg.greeting }} {{ arg.name }} > greeting.txt
+
+  shout:
+    args:
+      - loud: { type: bool, default: true }
+    cmd: echo {{ arg.loud }} > loud.txt
 """
 
 
@@ -36,8 +41,8 @@ class TestTaskArgSyntax(unittest.TestCase):
         os.chdir(folder.name)
         Path("tasktree.yaml").write_text(RECIPE)
 
-    def _run(self, *args: str) -> Result:
-        return CliRunner().invoke(app, ["greet", *args], env={"NO_COLOR": "1"})
+    def _run(self, *args: str, task: str = "greet") -> Result:
+        return CliRunner().invoke(app, [task, *args], env={"NO_COLOR": "1"})
 
     def test_named_and_positional_values_can_be_mixed(self):
         """
@@ -106,3 +111,24 @@ class TestTaskArgSyntax(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(Path("greeting.txt").read_text().strip(), "--hello Ada")
+
+    def test_a_bool_can_be_set_and_unset_as_a_flag(self):
+        """
+        Test that the task sees the same values as for loud=true and loud=false.
+        """
+        for word, expected in (("--loud", "true"), ("--no-loud", "false")):
+            with self.subTest(word):
+                result = self._run(word, task="shout")
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(Path("loud.txt").read_text().strip(), expected)
+
+    def test_unsetting_a_flag_with_a_value_is_an_error(self):
+        """
+        Test that the error says what is wrong, not that the name is unknown.
+        """
+        result = self._run("--no-loud=true", task="shout")
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("--no-loud does not take a value", result.output)
+        self.assertFalse(Path("loud.txt").exists())
