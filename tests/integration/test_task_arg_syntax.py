@@ -16,7 +16,8 @@ tasks:
     args:
       - greeting: { default: hello }
       - name: { default: world }
-    cmd: echo "{{ arg.greeting }} {{ arg.name }}" > greeting.txt
+    # No quotes, as echo prints them on Windows
+    cmd: echo {{ arg.greeting }} {{ arg.name }} > greeting.txt
 """
 
 
