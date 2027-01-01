@@ -35,6 +35,11 @@ Some commands and recipes that worked before need to change:
 A task that has an argument with a hyphen in its name may run once more after
 you upgrade.
 
+### Editor support
+
+- **Completion no longer suggests exported arguments after `{{ arg.`**, where
+  they cannot be used.
+
 ## 1.7.0
 
 ### Updating runner images

@@ -69,6 +69,7 @@ tasks:
 
 **Important**:
 - `arg.*` completions are scoped to the task containing the cursor. Arguments from other tasks are not suggested.
+- Exported arguments (`$name`) are not suggested, as they are environment variables and templates cannot use them.
 - `arg.*` completions are available in: `cmd`, `working_dir`, `outputs` and `deps` fields
 
 **Example in different fields**:
