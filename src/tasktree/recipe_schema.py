@@ -16,6 +16,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tasktree.arg_names import split_declared_name
+
 if TYPE_CHECKING:
     from jsonschema import ValidationError
 
@@ -243,14 +245,43 @@ def _plain_reason(error: "ValidationError") -> str:
     """
     The reason a value was rejected, without schema internals.
 
-    Two constructs need rewording; the rest of jsonschema's messages are
+    Some constructs need rewording; the rest of jsonschema's messages are
     already plain enough ("'cmd' is a required property").
     """
+    if name_reason := _arg_name_reason(error):
+        return name_reason
     if error.validator in {"oneOf", "anyOf"}:
         return _accepted_forms_reason(error)
     if error.validator == "not":
         return _wrong_kind_reason(error)
     return error.message
+
+
+def _arg_name_reason(error: "ValidationError") -> str:
+    """
+    What is wrong with the name of the task argument the error is about, or an
+    empty string if that is not the problem.
+
+    The schema can only quote the pattern that the name does not match.
+    """
+    path = list(error.absolute_path)
+    if len(path) != 4 or path[0] != "tasks" or path[2] != "args":
+        return ""
+
+    arg = error.instance
+    if isinstance(arg, dict) and len(arg) == 1:
+        arg = next(iter(arg))
+        named = {arg: {}}
+    else:
+        named = arg
+    if not isinstance(arg, str):
+        return ""
+
+    try:
+        split_declared_name(named)
+    except ValueError as e:
+        return str(e)
+    return ""
 
 
 def _short(value: Any, limit: int = 120) -> str:

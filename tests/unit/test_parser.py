@@ -176,6 +176,51 @@ class TestShortArgNames(unittest.TestCase):
             parse_arg_spec("h|host")
 
 
+class TestArgNamesThatCannotBeUsed(unittest.TestCase):
+    """
+    Test the names that could not be typed, or used in a template.
+    """
+
+    def test_dashes_before_the_name(self):
+        """
+        Test that the error gives the name to declare instead.
+        """
+        names = {
+            "--foo": "foo",
+            "-x": "x",
+            "$--out-dir": "$out-dir",
+            "f|--file": "f|file",
+            "$f|-file": "$f|file",
+        }
+        for declared, instead in names.items():
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    with self.assertRaises(ValueError) as raised:
+                        parse_arg_spec(arg)
+
+                    self.assertIn(f"'{declared}'", str(raised.exception))
+                    self.assertIn(f"Declare it as '{instead}'", str(raised.exception))
+
+    def test_spaces_and_punctuation(self):
+        """
+        Test that the error says what a name can have in it.
+        """
+        for declared in ("a b", "a.b", "a/b", "f|a b", "$$a", "f|$file", "a\n", "", "$", "--"):
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    with self.assertRaisesRegex(ValueError, "letters, digits, hyphens"):
+                        parse_arg_spec(arg)
+
+    def test_names_that_can_be_used(self):
+        """
+        Test that the rule is no stricter than it needs to be.
+        """
+        for declared in ("a", "out-dir", "out_dir", "_x", "a--b", "x2", "2fa", "été"):
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    self.assertEqual(parse_arg_spec(arg).name, declared.replace("-", "_"))
+
+
 class TestParseArgSpecYAML(unittest.TestCase):
     """
     Tests for YAML-based argument syntax.

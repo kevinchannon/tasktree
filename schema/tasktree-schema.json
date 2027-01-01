@@ -256,12 +256,13 @@
                 "oneOf": [
                   {
                     "type": "string",
+                    "allOf": [{ "$ref": "#/$defs/argName" }],
                     "description": "Simple argument name (e.g., 'port') or exported argument (e.g., '$SERVER'). Exported arguments (prefixed with $) become environment variables. A short name can come first (e.g., 'p|port' or '$s|SERVER'), for -p on the command line. Hyphens in a name become underscores in templates and environment variables."
                   },
                   {
                     "type": "object",
                     "description": "Argument with configuration (single key: argument name, value: config object). The name can have a '$' prefix or a short name, as for a simple argument.",
-                    "propertyNames": {"minLength": 1},
+                    "propertyNames": { "$ref": "#/$defs/argName" },
                     "minProperties": 1,
                     "maxProperties": 1,
                     "additionalProperties": {
@@ -373,6 +374,11 @@
     { "required": ["variables"] }
   ],
   "$defs": {
+    "argName": {
+      "description": "Name of a task argument, as in 'file', '$file', 'f|file' or '$f|file'",
+      "pattern": "^\\$?([A-Za-gi-z]\\|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]+|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]*)$",
+      "patternErrorMessage": "Use letters, digits, hyphens and underscores, without dashes before the name. A '$' exports the argument, and a short name is one letter, as in 'f|file' or '$f|file'. 'h' cannot be a short name."
+    },
     "plainValue": {
       "description": "Text, a number or true/false. Dates need quotes",
       "oneOf": [

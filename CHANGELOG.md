@@ -25,6 +25,9 @@ Some commands and recipes that worked before need to change:
   others were ignored.
 - **An exported argument with a hyphen in its name has an underscore in the
   environment**: `$dry-run` sets `dry_run`, not `dry-run`.
+- **An argument's name can only have letters, digits, hyphens and underscores**,
+  and cannot start with a hyphen. Declare `file`, not `--file`. Editors that use
+  the schema point out a name that is not valid.
 - **These cannot be declared in the same task**: two arguments with the same
   name, two whose names differ only in hyphens and underscores, and `no-name`
   next to a `bool` called `name`.

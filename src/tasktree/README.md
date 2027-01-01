@@ -1094,6 +1094,7 @@ tasks:
 
 - A name with hyphens has underscores inside the recipe: `out-dir` is `{{ arg.out_dir }}`. On the command line it is `--out-dir`, even if it is declared as `out_dir`. Without the dashes, both `out-dir=x` and `out_dir=x` work.
 - A short name is one letter, and `-f` and `-F` are different. It is only for the command line: use `file` in templates and `deps`. `-h` is reserved.
+- A name has letters, digits, hyphens and underscores, and does not start with a hyphen: declare `file`, not `--file`.
 - An argument whose whole name is one letter, such as `n`, can be given as `-n 3` or `--n 3`.
 - Two arguments of a task cannot have the same name or the same short name. An argument also cannot be called `no-verbose` if there is a `bool` called `verbose`.
 

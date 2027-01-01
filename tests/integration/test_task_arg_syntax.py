@@ -194,6 +194,31 @@ tasks:
 """
                 self._assert_writes("yes", self._run(recipe, "build", "--dry-run=yes"))
 
+    def test_name_with_dashes_before_it_is_an_error(self):
+        """
+        Test that it stops the task that has it, and not another one.
+        """
+        recipe = """
+tasks:
+  build:
+    args:
+      - --foo: { default: x }
+    cmd: echo built > out.txt
+  other:
+    cmd: echo other > out.txt
+"""
+        for args in (["build"], ["--list"], ["--show", "build"]):
+            with self.subTest(args):
+                result = self._run(recipe, *args)
+
+                self.assertNotEqual(result.exit_code, 0)
+                output = " ".join(result.output.split())
+                self.assertIn("Declare it as 'foo'", output)
+                self.assertIn("build", output)
+                self.assertFalse(Path("out.txt").exists())
+
+        self._assert_writes("other", self._run(recipe, "other"))
+
     def test_environment_variable_has_underscores(self):
         """
         Test that an exported argument gets a name that a shell can read.

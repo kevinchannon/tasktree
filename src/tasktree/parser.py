@@ -20,7 +20,7 @@ from rich.markup import escape
 
 from tasktree.arg_names import (
     arg_name_in_recipe,
-    split_short_name,
+    split_declared_name,
     without_short_name,
 )
 from tasktree.logging import Logger
@@ -2848,44 +2848,20 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     Raises:
     ValueError: If argument specification is invalid
     """
-    # Handle dictionary format: { argname: { type: ..., default: ... } }
+    is_exported, short_name, name = split_declared_name(arg_spec)
+    name = arg_name_in_recipe(name)
+
     if isinstance(arg_spec, dict):
-        # Extract the argument name and its configuration
-        arg_name, config = next(iter(arg_spec.items()))
-
-        # Check if argument is exported (name starts with $)
-        is_exported = arg_name.startswith("$")
-        if is_exported:
-            arg_name = arg_name[1:]  # Remove $ prefix
-
-        short_name, arg_name = split_short_name(arg_name)
-        spec = _parse_arg_dict(arg_name_in_recipe(arg_name), config, is_exported)
-        return replace(spec, short_name=short_name)
-
-    # Handle string format
-    # Check if argument is exported (starts with $)
-    is_exported = arg_spec.startswith("$")
-    if is_exported:
-        arg_spec = arg_spec[1:]  # Remove $ prefix
-
-    # String format only supports simple names (no = or :)
-    if "=" in arg_spec or ":" in arg_spec:
-        raise ValueError(
-            f"Invalid argument syntax: {'$' if is_exported else ''}{arg_spec}\n\n"
-            f"String format only supports simple argument names.\n"
-            f"Use YAML dict format for type annotations, defaults, or constraints:\n"
-            f"  args:\n"
-            f"    - {'$' if is_exported else ''}{arg_spec.split('=')[0].split(':')[0]}: {{ default: value }}"
+        config = next(iter(arg_spec.values()))
+        return replace(
+            _parse_arg_dict(name, config, is_exported), short_name=short_name
         )
-
-    short_name, name = split_short_name(arg_spec)
-    arg_type = "str"
 
     # String format doesn't support min/max/choices/defaults
     return ArgSpec(
-        name=arg_name_in_recipe(name),
+        name=name,
         short_name=short_name,
-        arg_type=arg_type,
+        arg_type="str",
         default=None,
         is_exported=is_exported,
         min_val=None,

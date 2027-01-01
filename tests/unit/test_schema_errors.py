@@ -58,6 +58,30 @@ class TestRemediationHints(unittest.TestCase):
                 self.assertIn(f"tasks.top.deps[0].report{where}", message)
                 self.assertIn("Put the date in quotes", message)
 
+    def test_an_argument_name_that_cannot_be_used_says_why(self):
+        """The same reason as the parser gives, and not the schema's pattern."""
+        reasons = {
+            "--foo": "Declare it as 'foo'",
+            "a b": "letters, digits, hyphens",
+            "h|host": "-h is for help",
+            "fi|file": "one letter before one longer name",
+        }
+        for name, reason in reasons.items():
+            for arg in (name, {name: {"type": "str"}}):
+                with self.subTest(arg):
+                    message = _message({"tasks": {"t": {"cmd": "x", "args": ["ok", arg]}}})
+                    self.assertIn("tasks.t.args[1]", message)
+                    self.assertIn(reason, message)
+                    self.assertNotIn("does not match", message)
+
+    def test_settings_in_an_argument_name_says_how_to_write_them(self):
+        message = _message({"tasks": {"t": {"cmd": "x", "args": ["port:int"]}}})
+        self.assertIn("- port: { default: value }", message)
+
+    def test_other_mistakes_in_an_argument_are_not_about_its_name(self):
+        message = _message({"tasks": {"t": {"cmd": "x", "args": [{"x": {"type": "no"}}]}}})
+        self.assertNotIn("Invalid argument", message)
+
     def test_hint_is_specific_to_the_field(self):
         """A wrong type elsewhere gets no args advice."""
         message = _message({"tasks": {"build": {"cmd": "make", "inputs": 42}}})

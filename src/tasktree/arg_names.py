@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
+# What a name can be made of: letters of any language, digits, hyphens and
+# underscores, which is everything but spaces and other punctuation. The
+# pattern in the schema's argName is the same, and is written with only what
+# editors' regular expressions have too.
+_NAME = re.compile(r"[^\s!-/:-@\[-^`{-~][^\s!-,./:-@\[-^`{-~]*")
+
 
 def without_short_name(declared: str) -> str:
     """
@@ -19,6 +28,54 @@ def arg_name_in_recipe(name: str) -> str:
     name of a shell variable.
     """
     return name.replace("-", "_")
+
+
+def split_declared_name(arg: str | dict[str, Any]) -> tuple[bool, str | None, str]:
+    """
+    Whether an argument is exported, its short name, and its longer one.
+
+    Args:
+    arg: The argument as declared, which is its name or has that as its key
+
+    Raises:
+    ValueError: If the name could not be typed, or used in a template
+    """
+    declared = arg if isinstance(arg, str) else next(iter(arg))
+    if isinstance(arg, str):
+        _check_has_no_settings(declared)
+
+    short, name = split_short_name(declared.removeprefix("$"))
+    _check_name(name, declared)
+    return declared.startswith("$"), short, name
+
+
+def _check_has_no_settings(declared: str) -> None:
+    if "=" in declared or ":" in declared:
+        name = re.split("[=:]", declared)[0]
+        raise ValueError(
+            f"Invalid argument syntax: {declared}\n\n"
+            f"String format only supports simple argument names.\n"
+            f"Use YAML dict format for type annotations, defaults, or constraints:\n"
+            f"  args:\n"
+            f"    - {name}: {{ default: value }}"
+        )
+
+
+def _check_name(name: str, declared: str) -> None:
+    if _NAME.fullmatch(name):
+        return
+
+    without_dashes = name.lstrip("-")
+    if name.startswith("-") and _NAME.fullmatch(without_dashes):
+        raise ValueError(
+            f"Invalid argument name '{declared}': the dashes are only for the "
+            f"command line. Declare it as "
+            f"'{declared.removesuffix(name)}{without_dashes}'"
+        )
+    raise ValueError(
+        f"Invalid argument name '{declared}': a name can only have letters, "
+        f"digits, hyphens and underscores, and cannot start with a hyphen"
+    )
 
 
 def split_short_name(declared: str) -> tuple[str | None, str]:
