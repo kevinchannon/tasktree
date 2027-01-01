@@ -1,16 +1,20 @@
 """E2E test for what the built wheel actually contains."""
 
+import re
 import shutil
 import subprocess
-import unittest
 import tarfile
+import unittest
 import zipfile
+from email import message_from_bytes
+from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 REPO_ROOT = Path(__file__).parents[2]
 PACKAGED_SCHEMA = "tasktree/schema/tasktree-schema.json"
 PACKAGED_README = "tasktree/README.md"
+CHANGELOG_LINK = "What's new? See the [changelog](#changelog)."
 
 
 @unittest.skipIf(shutil.which("uv") is None, "wheel build needs the uv CLI")
@@ -63,6 +67,43 @@ class TestWheelContents(unittest.TestCase):
         authored = (REPO_ROOT / "src" / "tasktree" / "README.md").read_bytes()
         with zipfile.ZipFile(self.wheel) as wheel:
             self.assertEqual(wheel.read(PACKAGED_README), authored)
+
+    def test_pypi_page_ends_with_the_changelog(self):
+        """Its links to the guide stay on the page, which has the guide too."""
+        changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        expected = changelog.replace("](src/tasktree/README.md#", "](#")
+        self.assertTrue(self._pypi_page().rstrip().endswith(expected.rstrip()))
+
+    def test_pypi_page_has_no_links_to_files_in_the_repo(self):
+        """They work on GitHub, but PyPI does not have the files."""
+        links = re.findall(r"\]\(([^)\s]+)\)", self._pypi_page())
+        broken = [link for link in links if not link.startswith(("#", "https://"))]
+        self.assertEqual(broken, [])
+
+    def test_pypi_page_is_the_user_readme_with_a_changelog_link_at_the_top(self):
+        readme = (REPO_ROOT / "src" / "tasktree" / "README.md").read_text(
+            encoding="utf-8"
+        )
+        page = self._pypi_page()
+
+        self.assertIn(CHANGELOG_LINK, page.splitlines()[:5])
+        self.assertTrue(page.replace(f"{CHANGELOG_LINK}\n\n", "").startswith(readme))
+
+    def test_pypi_sidebar_links_to_the_changelog(self):
+        links = self._metadata().get_all("Project-URL", [])
+        self.assertTrue(any(link.startswith("Changelog, ") for link in links))
+
+    def _pypi_page(self) -> str:
+        return self._metadata().get_payload(decode=True).decode("utf-8")
+
+    def _metadata(self) -> Message:
+        with zipfile.ZipFile(self.wheel) as wheel:
+            name = next(
+                name
+                for name in wheel.namelist()
+                if name.endswith(".dist-info/METADATA")
+            )
+            return message_from_bytes(wheel.read(name))
 
 
 @unittest.skipIf(shutil.which("uv") is None, "sdist build needs the uv CLI")

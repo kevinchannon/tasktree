@@ -37,7 +37,10 @@
               --replace-fail 'version = "${project.version}"' 'version = "${version}"'
           '';
 
-          build-system = [ pkgs.python3Packages.hatchling ];
+          build-system = with pkgs.python3Packages; [
+            hatchling
+            hatch-fancy-pypi-readme
+          ];
 
           # Keep in step with the dependencies in pyproject.toml
           dependencies = with pkgs.python3Packages; [
