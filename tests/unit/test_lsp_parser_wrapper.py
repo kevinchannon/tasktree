@@ -152,6 +152,24 @@ tasks:
         result = extract_task_args(parse_document(text), "build")
         self.assertEqual(result, ["dry_run", "out_dir"])
 
+    def test_exported_args_are_left_out(self):
+        """Test every way to declare one, as templates cannot use them."""
+        text = """
+tasks:
+  build:
+    args:
+      - $server
+      - $port: { default: "80" }
+      - $u|user
+      - $dry-run
+      - f|file
+      - mode: { default: fast }
+    cmd: echo"""
+        for rest_of_cmd in ("", ' "{{ arg.'):
+            with self.subTest(rest_of_cmd):
+                result = extract_task_args(parse_document(text + rest_of_cmd), "build")
+                self.assertEqual(result, ["file", "mode"])
+
     def test_extract_args_dict_format(self):
         """Test extracting args in dict format (with type/default/etc)."""
         text = """

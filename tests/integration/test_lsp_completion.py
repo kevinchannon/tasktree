@@ -714,6 +714,34 @@ class TestLSPCompletionIntegration(unittest.TestCase):
         output_names = {item.label for item in result.items}
         self.assertEqual(output_names, {"binary", "report"})
 
+    def test_arg_completion_leaves_out_exported_args(self):
+        """Test that only what a template can use is offered."""
+        server = create_server()
+        text = """tasks:
+  deploy:
+    args:
+      - $server
+      - file
+    cmd: echo "{{ arg."""
+        uri = "file:///test/project/tasktree.yaml"
+        server.handlers["textDocument/didOpen"](
+            DidOpenTextDocumentParams(
+                text_document=TextDocumentItem(
+                    uri=uri, language_id="yaml", version=1, text=text
+                )
+            )
+        )
+
+        lines = text.splitlines()
+        result = server.handlers["textDocument/completion"](
+            CompletionParams(
+                text_document=TextDocumentIdentifier(uri=uri),
+                position=Position(line=len(lines) - 1, character=len(lines[-1])),
+            )
+        )
+
+        self.assertEqual([item.label for item in result.items], ["file"])
+
     def test_arg_completion_in_working_dir(self):
         """Test arg.* completion works in working_dir field."""
         server = create_server()

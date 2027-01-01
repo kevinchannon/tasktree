@@ -39,7 +39,10 @@ def extract_variables(tree: Tree) -> list[str]:
 
 
 def extract_task_args(tree: Tree, task_name: str) -> list[str]:
-    """Extract argument names for a specific task.
+    """Extract the names of a task's arguments that templates can use.
+
+    That is not the exported ones, which only reach the command as environment
+    variables.
 
     Handles both the string format (``- arg_name``) and the dict format
     (``- arg_name: {type: str, …}``).
@@ -53,7 +56,11 @@ def extract_task_args(tree: Tree, task_name: str) -> list[str]:
         Empty list if the task is not found or has no args.
     """
     declared = _ts_extract_task_args(tree, task_name)
-    return sorted(arg_name_in_recipe(without_short_name(name)) for name in declared)
+    return sorted(
+        arg_name_in_recipe(without_short_name(name))
+        for name in declared
+        if not name.startswith("$")
+    )
 
 
 def extract_task_inputs(tree: Tree, task_name: str) -> list[str]:
