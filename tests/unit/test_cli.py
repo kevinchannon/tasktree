@@ -298,6 +298,72 @@ class TestParseTaskArgs(unittest.TestCase):
                     logger_stub, [{"dry-run": {"default": False}}], [word]
                 )
 
+    def test_a_short_name_can_be_given(self):
+        """
+        Test that what follows -f is its value, whatever it looks like.
+        """
+        for words in (["-f", "x"], ["-f=x"], ["-f", "-5"], ["-f", "--force"], ["-f="]):
+            with self.subTest(words):
+                result = parse_task_args(
+                    logger_stub, ["f|file", {"F|force": {"default": "no"}}], words
+                )
+
+                value = words[1] if len(words) > 1 else words[0].removeprefix("-f=")
+                self.assertEqual(result, {"file": value, "force": "no"})
+
+    def test_short_names_keep_their_case(self):
+        """
+        Test that -f and -F set different arguments.
+        """
+        result = parse_task_args(
+            logger_stub, ["f|file", "F|force"], ["-F", "yes", "-f", "x"]
+        )
+
+        self.assertEqual(result, {"file": "x", "force": "yes"})
+
+    def test_a_short_name_sets_a_bool(self):
+        """
+        Test that -v does not take the next word.
+        """
+        result = parse_task_args(
+            logger_stub, [{"v|verbose": {"type": "bool"}}, "file"], ["-v", "file=x"]
+        )
+
+        self.assertEqual(result, {"verbose": True, "file": "x"})
+
+    def test_a_name_of_one_letter_can_have_one_dash_or_two(self):
+        """
+        Test that the letter is both the name and the short name.
+        """
+        for words in (["-n", "3"], ["--n", "3"], ["n=3"]):
+            with self.subTest(words):
+                result = parse_task_args(logger_stub, ["n"], words)
+
+                self.assertEqual(result, {"n": "3"})
+
+    def test_numbers_and_a_dash_are_not_names(self):
+        """
+        Test that a dash only starts a name if a letter follows it.
+        """
+        for value in ("-5", "-.5", "-"):
+            with self.subTest(value):
+                result = parse_task_args(logger_stub, ["f|file"], [value])
+
+                self.assertEqual(result, {"file": value})
+
+    def test_what_a_short_name_cannot_do(self):
+        """
+        Test that near misses are errors, not positional values.
+        """
+        arg_specs = [
+            {"f|file": {"default": "x"}},
+            {"v|verbose": {"default": False}},
+            {"_z": {"default": "x"}},
+        ]
+        for word in ("-x", "-vf", "-fvalue", "-file=x", "f=x", "--f=x", "-h", "-z=x"):
+            with self.subTest(word), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, arg_specs, [word])
+
     def test_an_unknown_name_with_dashes_is_an_error(self):
         """
         Test that an unknown name is not taken as a value.
@@ -311,12 +377,13 @@ class TestParseTaskArgs(unittest.TestCase):
         Test that no combination of forms lets a later value replace an earlier.
         """
         # A default for region, so that leaving it out is not the error
-        arg_specs = ["environment", {"region": {"default": "us-west-1"}}]
+        arg_specs = ["e|environment", {"region": {"default": "us-west-1"}}]
         given_twice = {
             "named then positional": ["environment=production", "staging"],
             "positional then named": ["production", "environment=staging"],
             "named twice": ["environment=production", "environment=staging"],
             "named in two forms": ["environment=production", "--environment=staging"],
+            "short and long": ["-e=production", "--environment=staging"],
             "same value": ["environment=production", "environment=production"],
         }
 

@@ -462,6 +462,14 @@ class ArgSpec:
         """
         return self.name[:1] + self.name[1:].replace("_", "-")
 
+    @property
+    def dashed_names(self) -> set[str]:
+        """
+        What can be typed to name the argument, such as ``-f`` and ``--file``.
+        """
+        short = {f"-{self.short_name}"} if self.short_name else set()
+        return short | {f"--{self.cli_name}"}
+
     def usable_default(self) -> str | None:
         """
         The default, for a caller about to give the argument that value.
@@ -3592,17 +3600,17 @@ def _convert_arg_value(
 
 def _names_after_dashes(parsed_specs: list[ArgSpec]) -> set[str]:
     """
-    Every ``--name`` and ``--no-name`` that the arguments can be given as.
+    Every ``-n``, ``--name`` and ``--no-name`` that the arguments can be given as.
     """
     flags = {f"--no-{s.cli_name}" for s in parsed_specs if s.arg_type == "bool"}
-    return flags | {f"--{s.cli_name}" for s in parsed_specs}
+    return flags.union(*(s.dashed_names for s in parsed_specs))
 
 
 def _spec_named(
     logger: Logger, parsed_specs: list[ArgSpec], given: str
 ) -> ArgSpec:
     """
-    The argument that a ``name=value``, ``--name=value`` or ``--name`` is for.
+    The argument that a ``name=value``, or a name with dashes, is for.
 
     Args:
     logger: Logger interface for output
@@ -3614,9 +3622,11 @@ def _spec_named(
     """
     given_name = given.split("=", 1)[0]
     for spec in parsed_specs:
-        if given_name == f"--{spec.cli_name}":
+        if given_name in spec.dashed_names:
             return spec
-        if arg_name_in_recipe(given_name) == spec.name:
+        if not given_name.startswith("-") and (
+            arg_name_in_recipe(given_name) == spec.name
+        ):
             return spec
 
     logger.error(f"[red]Unknown argument: {escape(given_name)}[/red]")
@@ -3633,8 +3643,11 @@ def _names_an_argument(word: str) -> bool:
     """
     Whether a word from the command line starts with the name of an argument,
     rather than being a positional value.
+
+    A single dash needs a letter after it, as ``-5`` is a number and ``-`` often
+    means standard input.
     """
-    return "=" in word or word.startswith("--")
+    return "=" in word or re.match(r"--|-[a-zA-Z]", word) is not None
 
 
 def _value_given(
@@ -3699,8 +3712,8 @@ def _match_given_args(
 
     Named values (``name=value``, ``--name=value`` or ``--name value``) are
     matched by name and the rest positionally, in declaration order. A bool can
-    also be given as ``--name`` or ``--no-name``. Every word after a ``--`` is a
-    positional value.
+    also be given as ``--name`` or ``--no-name``. ``-n`` can stand for ``--name``
+    if it is the short name. Every word after a ``--`` is a positional value.
 
     Args:
     logger: Logger interface for output

@@ -295,6 +295,22 @@ tasks:
         self._assert_writes("yes", self._run(recipe, "build", "--file=yes"))
         self._assert_writes("from-all", self._run(recipe, "all"))
 
+    def test_short_names_reach_the_task(self):
+        """
+        Test that -f is the task's, although tt has an option of that name.
+        """
+        recipe = """
+tasks:
+  build:
+    args:
+      - f|file
+      - v|verbose: { default: false }
+    cmd: echo {{ arg.file }} {{ arg.verbose }} > out.txt
+"""
+        result = self._run(recipe, "build", "-v", "-f", "x.txt")
+
+        self._assert_writes("x.txt true", result)
+
     def test_names_that_differ_only_in_case_are_different(self):
         """
         Test short names, and longer ones, next to each other in one task.
