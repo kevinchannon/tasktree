@@ -44,7 +44,7 @@ tasks:
       - src/**/*.py
       - src/tasktree/README.md
       - schema/*.json
-      - '{pyproject.toml,uv.lock,.python-version,flake.nix,flake.lock,LICENSE}'
+      - '{pyproject.toml,uv.lock,.python-version,flake.nix,flake.lock,LICENSE,CHANGELOG.md}'
       - tests/{{ arg.suite }}/**/*.{py,yaml,nix,lock}
       - tests/{*,helpers/*}.py
       - tests/fixtures/**
@@ -120,7 +120,7 @@ tasks:
   build:
     desc: Build distribution packages (wheel and sdist)
     deps: [test]
-    inputs: [src/**/*.py, pyproject.toml, README.md]
+    inputs: [src/**/*.py, pyproject.toml, src/tasktree/README.md, CHANGELOG.md]
     outputs: [dist/*.whl, dist/*.tar.gz]
     cmd: uv build
 

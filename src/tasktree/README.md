@@ -311,7 +311,7 @@ vim.lsp.start({
 })
 ```
 
-For complete LSP documentation and editor-specific setup instructions, see [lsp/README.md](lsp/README.md).
+For complete LSP documentation and editor-specific setup instructions, see [lsp/README.md](https://github.com/kevinchannon/tasktree/blob/main/src/tasktree/lsp/README.md).
 
 ## Core Concepts
 
