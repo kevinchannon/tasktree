@@ -1412,6 +1412,40 @@ def _resolve_eval_variable(
     return output
 
 
+class EvalCommands:
+    """
+    Runs the commands of 'eval:' variables, each at most once, even if it fails.
+
+    Recipes can rely on that, so whatever may evaluate the same variables more
+    than once in a command has to share one of these.
+    """
+
+    def __init__(self) -> None:
+        self._outcomes: dict[str, str | ValueError] = {}
+
+    def output(
+        self, var_name: str, command: str, recipe_file_path: Path, recipe_data: dict
+    ) -> str:
+        """
+        The output of a variable's command, as _resolve_eval_variable gives it.
+
+        Raises:
+        ValueError: If the command fails, or did so before
+        """
+        if var_name not in self._outcomes:
+            try:
+                self._outcomes[var_name] = _resolve_eval_variable(
+                    var_name, command, recipe_file_path, recipe_data
+                )
+            except ValueError as e:
+                self._outcomes[var_name] = e
+
+        outcome = self._outcomes[var_name]
+        if isinstance(outcome, ValueError):
+            raise outcome
+        return outcome
+
+
 def _resolve_variable_value(
     name: str,
     raw_value: Any,
@@ -1420,6 +1454,7 @@ def _resolve_variable_value(
     recipe_data: dict | None = None,
     builtins: dict[str, str] | None = None,
     templates: dict[str, str] | None = None,
+    eval_commands: EvalCommands | None = None,
 ) -> str:
     """
     Work out the value of a single variable.
@@ -1437,6 +1472,7 @@ def _resolve_variable_value(
     builtins: Built-in variable values that a command in { eval: ... } can use
     templates: The text of the variables, of those before it, that are filled in
     where they are used
+    eval_commands: Runs the command in { eval: ... }, or remembers its output
 
     Returns:
     Resolved string value. For a variable that is itself filled in where it is
@@ -1451,7 +1487,8 @@ def _resolve_variable_value(
             raw_value["eval"],
             build_eval_config(resolved, builtins or {}, templates),
         )
-        return _resolve_eval_variable(name, command, file_path, recipe_data)
+        eval_commands = eval_commands or EvalCommands()
+        return eval_commands.output(name, command, file_path, recipe_data)
 
     if _is_file_read_reference(raw_value):
         filepath = raw_value["read"]
@@ -1607,6 +1644,7 @@ def _evaluate_variable_subset(
     data: dict,
     tolerate_failures: bool = False,
     builtins: dict[str, str] | None = None,
+    eval_commands: EvalCommands | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """
     Evaluate only specified variables from raw specs (for lazy evaluation).
@@ -1625,6 +1663,7 @@ def _evaluate_variable_subset(
     tolerate_failures: Leave out a variable that cannot be evaluated, rather
     than raising
     builtins: Built-in variable values that eval commands can use
+    eval_commands: What runs the eval commands, if some may have run already
 
     Returns:
     The values of the specified variables and their dependencies, and the text
@@ -1657,6 +1696,7 @@ def _evaluate_variable_subset(
                     data,
                     builtins,
                     templates,
+                    eval_commands,
                 )
                 text = _text_that_becomes_the_value(raw_value)
                 if _needs_more_than_variables(text, templates):
@@ -3411,6 +3451,7 @@ class LoadedRecipe:
     # None means the recipe file's parent
     project_root: Optional[Path]
     merged: MergedRecipe
+    eval_commands: EvalCommands = field(default_factory=EvalCommands)
 
     def task_names(self) -> frozenset[str]:
         return frozenset(self.merged.data.get("tasks") or {})
@@ -3456,7 +3497,12 @@ def fill_in_runner_fields(
         loaded.project_root or loaded.path.parent, loaded.path
     )
     variables, templates = _evaluate_variable_subset(
-        raw_variables, used, loaded.path, loaded.merged.data, builtins=builtins
+        raw_variables,
+        used,
+        loaded.path,
+        loaded.merged.data,
+        builtins=builtins,
+        eval_commands=loaded.eval_commands,
     )
     context = build_runner_config(
         variables=variables, builtins=builtins, variable_templates=templates

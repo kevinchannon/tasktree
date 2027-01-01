@@ -340,7 +340,7 @@ def _fill_in(
     """
     Fill in the runners' fields, and give the errors of those that cannot be.
     """
-    # Together if possible, so that an 'eval:' they share runs only once
+    # Together if possible, as that checks the variables they share only once
     try:
         return fill_in_runner_fields(loaded, fields), {}
     except ValueError:
