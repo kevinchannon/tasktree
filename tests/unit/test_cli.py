@@ -267,6 +267,37 @@ class TestParseTaskArgs(unittest.TestCase):
             with self.subTest(description), self.assertRaises(typer.Exit):
                 parse_task_args(logger_stub, arg_specs, arg_values)
 
+    def test_hyphens_and_underscores_name_the_same_argument(self):
+        """
+        Test that the result has underscores, however the name was declared.
+        """
+        for declared in ("dry-run", "dry_run"):
+            for words in (["--dry-run=x"], ["--dry-run", "x"], ["dry-run=x"], ["dry_run=x"]):
+                with self.subTest(declared=declared, words=words):
+                    result = parse_task_args(logger_stub, [declared], words)
+
+                    self.assertEqual(result, {"dry_run": "x"})
+
+    def test_a_flag_is_unset_by_its_hyphenated_name(self):
+        """
+        Test that --no- goes with the name as it is typed.
+        """
+        result = parse_task_args(
+            logger_stub, [{"dry_run": {"default": True}}], ["--no-dry-run"]
+        )
+
+        self.assertEqual(result, {"dry_run": False})
+
+    def test_underscores_are_not_accepted_after_dashes(self):
+        """
+        Test that there is one way to write a name after --.
+        """
+        for word in ("--dry_run", "--dry_run=true", "--no-dry_run"):
+            with self.subTest(word), self.assertRaises(typer.Exit):
+                parse_task_args(
+                    logger_stub, [{"dry-run": {"default": False}}], [word]
+                )
+
     def test_an_unknown_name_with_dashes_is_an_error(self):
         """
         Test that an unknown name is not taken as a value.

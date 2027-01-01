@@ -139,6 +139,19 @@ variables:
 class TestExtractTaskArgs(unittest.TestCase):
     """Test task argument extraction from YAML."""
 
+    def test_arg_names_are_those_that_templates_use(self):
+        """Test that a hyphenated name is offered with underscores."""
+        text = """
+tasks:
+  build:
+    args:
+      - dry-run
+      - out-dir: { type: path }
+    cmd: echo
+"""
+        result = extract_task_args(parse_document(text), "build")
+        self.assertEqual(result, ["dry_run", "out_dir"])
+
     def test_extract_args_dict_format(self):
         """Test extracting args in dict format (with type/default/etc)."""
         text = """

@@ -151,7 +151,7 @@ def _format_task_arguments(arg_specs: list[str | dict]) -> str:
 
         # Format: name:type {choice|choice} [=default], the last two if any
         # Argument names in normal intensity, types and defaults in dim
-        arg_part = f"{parsed.name}[dim]:{parsed.arg_type}[/dim]"
+        arg_part = f"{parsed.cli_name}[dim]:{parsed.arg_type}[/dim]"
 
         if parsed.choices is not None:
             arg_part += f" [dim]{_format_choices(parsed.choices)}[/dim]"

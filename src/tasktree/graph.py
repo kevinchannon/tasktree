@@ -41,22 +41,7 @@ def _get_exported_arg_names(task: Task) -> set[str]:
     Task with args: ["$server", "port"]
     Returns: {"server"}
     """
-    if not task.args:
-        return set()
-
-    exported = set()
-    for arg_spec in task.args:
-        if isinstance(arg_spec, str):
-            # Simple string format: "$argname" or "argname"
-            if arg_spec.startswith("$"):
-                exported.add(arg_spec[1:])  # Remove '$' prefix
-        elif isinstance(arg_spec, dict):
-            # Dictionary format: {"$argname": {...}} or {"argname": {...}}
-            for arg_name in arg_spec.keys():
-                if arg_name.startswith("$"):
-                    exported.add(arg_name[1:])  # Remove '$' prefix
-
-    return exported
+    return {spec.name for spec in map(parse_arg_spec, task.args) if spec.is_exported}
 
 
 def resolve_dependency_invocation(

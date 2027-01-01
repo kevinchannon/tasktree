@@ -134,3 +134,145 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("--no-loud does not take a value", result.output)
         self.assertFalse(Path("loud.txt").exists())
+
+
+class TestHyphensInArgNames(unittest.TestCase):
+    """
+    Test that a name has hyphens on the command line and underscores in a recipe.
+    """
+
+    def setUp(self):
+        """
+        Work in an empty project.
+        """
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
+    def _run(self, recipe: str, *args: str) -> Result:
+        Path("tasktree.yaml").write_text(recipe)
+        return CliRunner().invoke(app, args, env={"NO_COLOR": "1"})
+
+    def _assert_writes(self, expected: str, result: Result) -> None:
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("out.txt").read_text().strip(), expected)
+
+    def test_template_uses_underscores(self):
+        """
+        Test both ways of declaring the argument.
+        """
+        for declared in ("dry-run", "dry_run"):
+            with self.subTest(declared):
+                recipe = f"""
+tasks:
+  build:
+    args: [{declared}]
+    cmd: echo {{{{ arg.dry_run }}}} > out.txt
+"""
+                self._assert_writes("yes", self._run(recipe, "build", "--dry-run=yes"))
+
+    def test_environment_variable_has_underscores(self):
+        """
+        Test that an exported argument gets a name that a shell can read.
+        """
+        variable = "%dry_run%" if os.name == "nt" else "$dry_run"
+        recipe = f"""
+tasks:
+  build:
+    args: [$dry-run]
+    cmd: echo {variable} > out.txt
+"""
+        self._assert_writes("yes", self._run(recipe, "build", "--dry-run=yes"))
+
+    def test_dependency_can_be_given_either_spelling(self):
+        """
+        Test passing the argument by name from another task.
+        """
+        for given in ("dry-run", "dry_run"):
+            with self.subTest(given):
+                recipe = f"""
+tasks:
+  build:
+    args: [dry-run]
+    cmd: echo {{{{ arg.dry_run }}}} > out.txt
+  all:
+    deps:
+      - build: {{ {given}: {given}-value }}
+    cmd: echo done
+"""
+                self._assert_writes(f"{given}-value", self._run(recipe, "all"))
+
+    def test_dependency_cannot_be_given_both_spellings(self):
+        """
+        Test that one of two values is not quietly dropped.
+        """
+        result = self._run(
+            """
+tasks:
+  build:
+    args: [dry-run]
+    cmd: echo {{ arg.dry_run }} > out.txt
+  all:
+    deps:
+      - build: { dry-run: a, dry_run: b }
+    cmd: echo done
+""",
+            "all",
+        )
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("is given argument 'dry_run' more than once", result.output)
+
+    def test_declaring_both_spellings_is_an_error(self):
+        """
+        Test that two arguments of a task cannot end up with the same name.
+        """
+        for first, second in (("dry-run", "dry_run"), ("$dry-run", "dry_run")):
+            with self.subTest(first):
+                result = self._run(
+                    f"""
+tasks:
+  build:
+    args: [{first}, {second}]
+    cmd: echo hello
+""",
+                    "build",
+                    "a",
+                    "b",
+                )
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                output = " ".join(result.output.split())
+                self.assertIn("'dry-run' and 'dry_run' are the same argument", output)
+
+    def test_underscores_after_dashes_suggest_hyphens(self):
+        """
+        Test that the error gives the name to type.
+        """
+        recipe = """
+tasks:
+  build:
+    args: [dry_run]
+    cmd: echo {{ arg.dry_run }} > out.txt
+"""
+        result = self._run(recipe, "build", "--dry_run=yes")
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("Unknown argument: --dry_run", result.output)
+        self.assertIn("Did you mean --dry-run?", result.output)
+
+    def test_list_shows_the_name_to_type(self):
+        """
+        Test that --list does not show the spelling that -- refuses.
+        """
+        recipe = """
+tasks:
+  build:
+    args: [dry_run]
+    cmd: echo hello
+"""
+        result = self._run(recipe, "--list")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("dry-run:str", result.output)
