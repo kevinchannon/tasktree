@@ -72,9 +72,8 @@ class TestTaskHelp(unittest.TestCase):
         self._assert_shows_help(result)
         self.assertIn("Usage: tt deploy [ARGUMENTS]", result.output)
         self.assertIn("Deploy to the cloud", result.output)
-        names = [line.strip() for line in result.output.splitlines()]
-        for name in ("--region", "-e, --env", "--dry-run", "-v, --verbose / --no-verbose"):
-            self.assertIn(name, names)
+        for names in ("--region", "-e, --env", "--dry-run", "-v, --verbose / --no-verbose"):
+            self.assertIn(f"  {names} ", result.output)
         self.assertRegex(result.output, r"-h, --help +Show this message")
 
     def test_works_wherever_it_is_typed(self):
@@ -141,19 +140,19 @@ class TestTaskHelp(unittest.TestCase):
 
     def test_arguments_that_are_not_valid_are_an_error(self):
         """
-        Test that the error says what is wrong with them.
+        Test one that can only be found once its variable is filled in.
         """
         Path("tasktree.yaml").write_text(
             "variables: { size: big }\n"
             "tasks:\n  build:\n    args:\n"
-            '      - count: { type: int, default: "{{ var.size }}" }\n'
+            '      - size: { choices: [s, m], default: "{{ var.size }}" }\n'
             "    cmd: echo\n"
         )
         result = self._run("build", "--help")
 
         self.assertEqual(result.exit_code, 1, result.output)
-        self.assertIn("count", result.output)
-        self.assertNotIn("Traceback", result.output)
+        self.assertIn("Error in the arguments of task 'build'", result.output)
+        self.assertIn("argument 'size' (big)", result.output)
 
     def test_help_of_tt_is_unchanged(self):
         """
@@ -165,3 +164,100 @@ class TestTaskHelp(unittest.TestCase):
 
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertIn("--log-level", result.output)
+
+
+class TestArgumentDetailsInHelp(unittest.TestCase):
+    """
+    Test what the help says about each argument.
+    """
+
+    def setUp(self):
+        """
+        Work in an empty project.
+        """
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
+    def _help_for(self, *args: str) -> str:
+        """
+        The help of a task with these arguments, with runs of spaces as one.
+        """
+        return " ".join(self._help_as_printed(*args).split())
+
+    def _help_as_printed(self, *args: str, width: int = 100) -> str:
+        listed = "".join(f"      - {arg}\n" for arg in args)
+        Path("tasktree.yaml").write_text(
+            "variables:\n"
+            "  place: here\n"
+            "  broken: { read: missing.txt }\n"
+            f"tasks:\n  build:\n    args:\n{listed}    cmd: echo\n"
+        )
+        result = CliRunner().invoke(
+            app, ["build", "--help"], env={"NO_COLOR": "1", "COLUMNS": str(width)}
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        return result.output
+
+    def test_details(self):
+        """
+        Test each kind of argument, and each thing that is said about one.
+        """
+        cases = {
+            "region": "--region TEXT [required]",
+            "region: { desc: Where to go }": "--region TEXT Where to go [required]",
+            "$host: { desc: Server }": "--host TEXT Server [required]",
+            "o|out: { type: path, default: dist }": "-o, --out PATH [default: dist]",
+            'tag: { default: "" }': '--tag TEXT [default: ""]',
+            "day: { type: datetime }": "--day DATETIME [required]",
+            "n: { type: int, min: 1, max: 9 }": "-n, --n INTEGER [1 to 9] [required]",
+            "n: { type: int, min: 0, default: 2 }": "INTEGER [at least 0] [default: 2]",
+            "x: { type: float, max: 0.5, default: 0.1 }": "FLOAT [at most 0.5] [default: 0.1]",
+            "env: { choices: [dev, prod], default: dev }": "--env [dev|prod] [default: dev]",
+            "level: { choices: [1, 2] }": "--level [1|2] [required]",
+            "dry-run: { type: bool, default: false }": "--dry-run / --no-dry-run [default: no]",
+            "dry-run: { type: bool, default: true }": "--dry-run / --no-dry-run [default: yes]",
+            "dry-run: { type: bool }": "--dry-run / --no-dry-run [required]",
+        }
+        for arg, expected in cases.items():
+            with self.subTest(arg):
+                self.assertIn(expected, self._help_for(arg))
+
+    def test_variables_are_filled_in(self):
+        """
+        Test that one that cannot be is shown as it is written.
+        """
+        shown = self._help_for(
+            'a: { default: "{{ var.place }}", desc: "Used {{ var.place }}" }',
+            'b: { default: "{{ var.broken }}", desc: "Used {{ var.broken }}" }',
+        )
+
+        self.assertIn("--a TEXT Used here [default: here]", shown)
+        self.assertIn(
+            "--b TEXT Used {{ var.broken }} [default: {{ var.broken }}]", shown
+        )
+
+    def test_text_like_markup_is_shown_as_it_is(self):
+        """
+        Test that Rich does not take it for a style.
+        """
+        shown = self._help_for('a: { default: "[red]", desc: "Like [bold]this[/bold]" }')
+
+        self.assertIn("Like [bold]this[/bold] [default: [red]]", shown)
+
+    def test_nothing_is_cut_short_in_a_narrow_terminal(self):
+        """
+        Test a list of choices that is longer than a line, and has no spaces.
+        """
+        choices = [f"option-number-{i}" for i in range(12)]
+        shown = self._help_as_printed(
+            f"pick: {{ choices: [{', '.join(choices)}], desc: Which one }}", width=60
+        )
+
+        lines = shown.partition("Arguments:\n")[2].splitlines()
+        details_start = lines[-1].index("Show this message")
+        names = "".join(line[:details_start].strip() for line in lines)
+        details = " ".join(line[details_start:].strip() for line in lines)
+        self.assertIn(f"[{'|'.join(choices)}]", names)
+        self.assertIn("Which one [required]", " ".join(details.split()))

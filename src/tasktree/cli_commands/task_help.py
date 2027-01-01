@@ -7,8 +7,9 @@ from typing import Optional
 import typer
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
-from tasktree.cli_commands.unresolved import marked
+from tasktree.cli_commands.unresolved import UNRESOLVED, UNRESOLVED_STYLE
 from tasktree.logging import Logger
 from tasktree.parser import (
     ArgSpec,
@@ -19,6 +20,10 @@ from tasktree.parser import (
     may_ask_for_help,
     parse_arg_spec,
 )
+from tasktree.types import get_click_type
+
+# What to call the types that have shorter names in a recipe
+_TYPE_LABELS = {"str": "TEXT", "int": "INTEGER"}
 
 
 def shows_help_instead_of_running(
@@ -75,26 +80,72 @@ def _arguments_or_exit(logger: Logger, recipe: Recipe, task: Task) -> list[ArgSp
 
 def _show_help(logger: Logger, task: Task, specs: list[ArgSpec]) -> None:
     usage = f"Usage: tt {task.name}" + (" [ARGUMENTS]" if specs else "")
-    logger.info(f"{escape(usage)}\n")
+    logger.info(Text(f"{usage}\n"))
     if task.desc:
-        logger.info(f"{marked(escape(task.desc.strip()))}\n")
+        logger.info(_as_written(f"{task.desc.strip()}\n"))
     logger.info("Arguments:")
     logger.info(_arguments_table(specs))
 
 
+def _as_written(text: str) -> Text:
+    """
+    Text in which Rich looks for no markup, with any variable that could not be
+    filled in made to stand out.
+    """
+    shown = Text(text)
+    shown.highlight_regex(UNRESOLVED.pattern, UNRESOLVED_STYLE)
+    return shown
+
+
 def _arguments_table(specs: list[ArgSpec]) -> Table:
     table = Table(show_edge=False, show_header=False, box=None, padding=(0, 2))
-    table.add_column("Names", style="bold cyan", no_wrap=True)
-    table.add_column("Description")
+    # A long list of choices has no spaces to wrap at, and would be cut short
+    table.add_column("Names", style="bold cyan", overflow="fold")
+    table.add_column("Description", overflow="fold")
     for spec in specs:
-        table.add_row(escape(_names_to_type(spec)), "")
+        table.add_row(_as_written(_what_to_type(spec)), _as_written(_details(spec)))
     table.add_row("-h, --help", "Show this message")
     return table
 
 
-def _names_to_type(spec: ArgSpec) -> str:
+def _what_to_type(spec: ArgSpec) -> str:
     """
-    Every way to name an argument, such as ``-v, --verbose / --no-verbose``.
+    Every way to name an argument, and the kind of value that it takes, such as
+    ``-o, --out PATH`` or ``-v, --verbose / --no-verbose``.
     """
     names = ", ".join(sorted(spec.dashed_names, key=len))
-    return f"{names} / {spec.unset_name}" if spec.unset_name else names
+    if spec.unset_name:
+        return f"{names} / {spec.unset_name}"
+    if spec.choices is not None:
+        return f"{names} [{'|'.join(map(str, spec.choices))}]"
+    return f"{names} {_TYPE_LABELS.get(spec.arg_type, spec.arg_type.upper())}"
+
+
+def _details(spec: ArgSpec) -> str:
+    """
+    What an argument is for, its limits, and what it is if it is not given.
+    """
+    default = "required" if spec.default is None else f"default: {_default(spec)}"
+    notes = [f"[{note}]" for note in (_limits(spec), default) if note]
+    return " ".join([spec.desc.strip(), *notes]).strip()
+
+
+def _limits(spec: ArgSpec) -> str:
+    if spec.min_val is not None and spec.max_val is not None:
+        return f"{spec.min_val} to {spec.max_val}"
+    if spec.min_val is not None:
+        return f"at least {spec.min_val}"
+    if spec.max_val is not None:
+        return f"at most {spec.max_val}"
+    return ""
+
+
+def _default(spec: ArgSpec) -> str:
+    """
+    The default, with something to see if it is empty, and as yes or no if it is
+    for a flag.
+    """
+    if spec.arg_type == "bool":
+        is_set = get_click_type("bool").convert(spec.default, None, None)
+        return "yes" if is_set else "no"
+    return spec.default or '""'
