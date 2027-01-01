@@ -256,11 +256,11 @@
                 "oneOf": [
                   {
                     "type": "string",
-                    "description": "Simple argument name (e.g., 'port') or exported argument (e.g., '$SERVER'). Exported arguments (prefixed with $) become environment variables."
+                    "description": "Simple argument name (e.g., 'port') or exported argument (e.g., '$SERVER'). Exported arguments (prefixed with $) become environment variables. A short name can come first (e.g., 'p|port' or '$s|SERVER'), for -p on the command line. Hyphens in a name become underscores in templates and environment variables."
                   },
                   {
                     "type": "object",
-                    "description": "Argument with configuration (single key: argument name, value: config object)",
+                    "description": "Argument with configuration (single key: argument name, value: config object). The name can have a '$' prefix or a short name, as for a simple argument.",
                     "propertyNames": {"minLength": 1},
                     "minProperties": 1,
                     "maxProperties": 1,

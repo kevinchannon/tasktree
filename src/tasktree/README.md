@@ -1040,7 +1040,7 @@ tasks:
       aws lambda update-function-code --function-name app-{{ arg.environment }}
 ```
 
-Invoke with: `tt deploy production` or `tt deploy staging us-east-1` or `tt deploy staging region=us-east-1`.
+Invoke with: `tt deploy --environment staging --region us-east-1`, or any of the [other ways of giving arguments](#giving-arguments-on-the-command-line).
 
 If you try an invalid environment like `tt deploy testing`, you'll get a clear error showing the valid choices.
 
@@ -1057,7 +1057,45 @@ args:
   - environment: { choices: ["dev", "prod"] }     # Type inferred as str from choices
   - priority: { type: int, choices: [1, 2, 3], default: 2 }  # With choices and default
   - since: { type: datetime, default: "2026-01-01" }  # Dates need quotes
+  - f|file: { type: path }                        # With a short name, for -f
 ```
+
+#### Giving arguments on the command line
+
+For a task with these arguments:
+
+```yaml
+tasks:
+  convert:
+    args:
+      - f|file: { type: path }
+      - out-dir: { default: dist }
+      - v|verbose: { type: bool, default: false }
+    cmd: ./convert.sh "{{ arg.file }}" "{{ arg.out_dir }}" {{ arg.verbose }}
+```
+
+| To do this | Type any of these |
+|------------|-------------------|
+| Give a value | `--file a.txt`, `--file=a.txt`, `file=a.txt` |
+| Use the short name | `-f a.txt`, `-f=a.txt` |
+| Set a `bool` | `--verbose`, `-v`, `--verbose=true`, `verbose=true` |
+| Unset a `bool` | `--no-verbose`, `--verbose=false`, `verbose=false` |
+| Give values by position | `a.txt build`, in the order that the arguments are declared |
+
+- **Options of `tt` itself go before the task's name**: `tt --force convert -f a.txt`. Everything after the name is for the task.
+- **The word after `--file` or `-f` is always its value**, even if it looks like another name.
+- **A `bool` never takes the next word**: in `--verbose false`, the `false` is a positional value. Use `--verbose=false` or `--no-verbose`.
+- **Everything after `--` is a positional value**. Use it for a value that starts with a dash or contains `=`, as in `tt convert -- --odd-name.txt`, or name the argument, as in `file=--odd-name.txt`. Numbers such as `-5`, and `-` by itself, do not need it.
+- **Positions do not change when other arguments are named**: the first positional value is always for the first argument, so `tt convert file=a.txt build` gives `file` two values.
+- **Giving an argument two values is an error**, however they are given.
+- **Short names cannot be joined**: use `-v -f a.txt`, not `-vf a.txt` or `-fa.txt`.
+
+**Names:**
+
+- A name with hyphens has underscores inside the recipe: `out-dir` is `{{ arg.out_dir }}`. On the command line it is `--out-dir`, even if it is declared as `out_dir`. Without the dashes, both `out-dir=x` and `out_dir=x` work.
+- A short name is one letter, and `-f` and `-F` are different. It is only for the command line: use `file` in templates and `deps`. `-h` is reserved.
+- An argument whose whole name is one letter, such as `n`, can be given as `-n 3` or `--n 3`.
+- Two arguments of a task cannot have the same name or the same short name. An argument also cannot be called `no-verbose` if there is a `bool` called `verbose`.
 
 **Range constraints** (min/max):
 
@@ -1166,12 +1204,14 @@ tasks:
 
 **Invocation examples:**
 
-```bash
-# Positional arguments (exported and regular mixed)
-tt deploy prod-server admin port=9000
+Exported arguments are [given in the same ways](#giving-arguments-on-the-command-line) as regular ones, without the `$`:
 
+```bash
 # Named arguments
-tt deploy server=prod-server user=admin port=9000
+tt deploy --server prod-server --user admin --port 9000
+
+# Positional arguments (exported and regular mixed)
+tt deploy prod-server admin --port 9000
 
 # Using defaults
 tt deploy prod-server  # user defaults to "admin"
@@ -1181,6 +1221,8 @@ tt deploy prod-server  # user defaults to "admin"
 
 - **Exported arguments are always strings**: Even numeric-looking defaults like `$port=8080` result in the string `"8080"`. When using boolean-like values in shell scripts, use string comparison: `[ "$verbose" = "true" ]`
 - **Case preservation**: Environment variable names preserve the case exactly as written. `$Server` and `$server` are distinct variables (except on Windows where environment variables are case-insensitive)
+- **Hyphens become underscores**: `$dry-run` is exported as `dry_run`, as a shell cannot read a variable with a hyphen in its name
+- **Short names**: The `$` comes first, as in `$s|server`
 - **Environment variable precedence**: Exported arguments override any existing environment variables with the same name
 - **Cannot use template substitution**: Exported arguments are **not** available for `{{ arg.name }}` substitution. Attempting to use `{{ arg.server }}` when `server` is defined as `$server` results in an error
 
@@ -2698,6 +2740,7 @@ Changes to these don't invalidate cached state:
 - Description
 - Dependencies (only affects execution order)
 - Explicit inputs (tracked by timestamp, not definition)
+- Short names of arguments
 
 ### Automatic Cleanup
 
