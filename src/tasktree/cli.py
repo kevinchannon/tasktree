@@ -330,7 +330,7 @@ def main(
     if task_args and not _lists_instead_of_running(
         logger, task_args, loaded, run_flags
     ):
-        if shows_help_instead_of_running(logger, task_args, tasks_file):
+        if loaded and shows_help_instead_of_running(logger, task_args, loaded):
             raise typer.Exit()
         # --only implies --force
         force_execution = force or only or False

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any
 
 import typer
 from rich.markup import escape
@@ -13,6 +13,7 @@ from tasktree.cli_commands.unresolved import UNRESOLVED, UNRESOLVED_STYLE
 from tasktree.logging import Logger
 from tasktree.parser import (
     ArgSpec,
+    LoadedRecipe,
     Recipe,
     Task,
     asks_for_help,
@@ -27,7 +28,7 @@ _TYPE_LABELS = {"str": "TEXT", "int": "INTEGER"}
 
 
 def shows_help_instead_of_running(
-    logger: Logger, args: list[str], tasks_file: Optional[str] = None
+    logger: Logger, args: list[str], loaded: LoadedRecipe
 ) -> bool:
     """
     Show the help of a task, if that is what the command line asks for.
@@ -35,36 +36,44 @@ def shows_help_instead_of_running(
     Args:
     logger: Logger interface for output
     args: The task's name, and what was typed after it
-    tasks_file: Path to recipe file (optional)
+    loaded: The recipe, which has the task. It can only still be built if the
+    task is to run
 
     Returns:
     True if that was done, False if the task is to run
 
     Raises:
-    typer.Exit: If the task's arguments are not valid
+    typer.Exit: If the recipe or the task's arguments are not valid
     """
     task_name, words = args[0], args[1:]
     if not may_ask_for_help(words):
         return False
+    if not asks_for_help(_arguments_as_written(loaded, task_name), words):
+        return False
 
-    # Loaded again by a run, as building the recipe leaves out what is not shown
     recipe = get_recipe(
         logger,
-        tasks_file,
         root_task=task_name,
         prune_unreachable=True,
         for_display=True,
+        loaded=loaded,
     )
-    if recipe is None:
-        return False
-
     task = recipe.get_task(task_name)
-    specs = _arguments_or_exit(logger, recipe, task)
-    if not asks_for_help(specs, words):
-        return False
-
-    _show_help(logger, task, specs)
+    _show_help(logger, task, _arguments_or_exit(logger, recipe, task))
     return True
+
+
+def _arguments_as_written(loaded: LoadedRecipe, task_name: str) -> list[ArgSpec]:
+    """
+    A task's arguments before any variable is filled in, which is enough to know
+    their names and which are flags. There are none if they are not valid, as
+    building the recipe reports that.
+    """
+    try:
+        args = loaded.merged.data["tasks"][task_name].get("args") or []
+        return [parse_arg_spec(arg) for arg in args]
+    except Exception:
+        return []
 
 
 def _arguments_or_exit(logger: Logger, recipe: Recipe, task: Task) -> list[ArgSpec]:
@@ -82,9 +91,17 @@ def _show_help(logger: Logger, task: Task, specs: list[ArgSpec]) -> None:
     usage = f"Usage: tt {task.name}" + (" [ARGUMENTS]" if specs else "")
     logger.info(Text(f"{usage}\n"))
     if task.desc:
-        logger.info(_as_written(f"{task.desc.strip()}\n"))
+        logger.info(_as_written(f"{_description(task.desc)}\n"))
     logger.info("Arguments:")
     logger.info(_arguments_table(specs))
+
+
+def _description(desc: Any) -> str:
+    """
+    A description as text, which only the schema makes sure of, and it is not
+    checked when nothing runs.
+    """
+    return str(desc or "").strip()
 
 
 def _as_written(text: str) -> Text:
@@ -127,7 +144,7 @@ def _details(spec: ArgSpec) -> str:
     """
     default = "required" if spec.default is None else f"default: {_default(spec)}"
     notes = [f"[{note}]" for note in (_limits(spec), default) if note]
-    return " ".join([spec.desc.strip(), *notes]).strip()
+    return " ".join([_description(spec.desc), *notes]).strip()
 
 
 def _limits(spec: ArgSpec) -> str:

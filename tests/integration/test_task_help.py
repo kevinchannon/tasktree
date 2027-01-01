@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from click import unstyle
 from click.testing import Result
 from typer.testing import CliRunner
 
@@ -111,6 +112,42 @@ class TestTaskHelp(unittest.TestCase):
                 self.assertEqual(Path("deployed.txt").read_text().strip(), expected)
                 self.assertTrue(Path("prepared.txt").exists())
 
+    def test_variables_are_evaluated_once_when_it_is_a_value(self):
+        """
+        Test that deciding what --help means does not evaluate any.
+        """
+        Path("tasktree.yaml").write_text(
+            "variables:\n"
+            "  place: { eval: echo x >> evaluated.txt && echo here }\n"
+            "tasks:\n  build:\n"
+            '    desc: "In {{ var.place }}"\n'
+            "    args:\n"
+            "      - name\n"
+            '      - where: { default: "{{ var.place }}" }\n'
+            "    cmd: echo {{ arg.name }} {{ arg.where }} > out.txt\n"
+        )
+        result = self._run("build", "--name", "--help")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("out.txt").read_text().strip(), "--help here")
+        self.assertEqual(Path("evaluated.txt").read_text().split(), ["x"])
+
+    def test_mistakes_in_how_arguments_are_declared_are_an_error(self):
+        """
+        Test ones that are found before any variable is filled in.
+        """
+        for arg in ("--foo", "5: { default: x }", "a: { min: 2, max: 1 }"):
+            with self.subTest(arg):
+                Path("tasktree.yaml").write_text(
+                    f"tasks:\n  build:\n    args:\n      - {arg}\n"
+                    "    cmd: echo built > out.txt\n"
+                )
+                result = self._run("build", "--help")
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("Error parsing recipe", result.output)
+                self.assertFalse(Path("out.txt").exists())
+
     def test_task_without_arguments_or_description(self):
         """
         Test that the usage does not offer any arguments.
@@ -163,7 +200,8 @@ class TestTaskHelp(unittest.TestCase):
                 result = self._run(*words)
 
                 self.assertEqual(result.exit_code, 0, result.output)
-                self.assertIn("--log-level", result.output)
+                # Styled on GitHub, in spite of NO_COLOR
+                self.assertIn("--log-level", unstyle(result.output))
 
 
 class TestArgumentDetailsInHelp(unittest.TestCase):
@@ -210,6 +248,7 @@ class TestArgumentDetailsInHelp(unittest.TestCase):
             "$host: { desc: Server }": "--host TEXT Server [required]",
             "o|out: { type: path, default: dist }": "-o, --out PATH [default: dist]",
             'tag: { default: "" }': '--tag TEXT [default: ""]',
+            "count: { type: int, default: 0 }": "--count INTEGER [default: 0]",
             "day: { type: datetime }": "--day DATETIME [required]",
             "n: { type: int, min: 1, max: 9 }": "-n, --n INTEGER [1 to 9] [required]",
             "n: { type: int, min: 0, default: 2 }": "INTEGER [at least 0] [default: 2]",
@@ -223,6 +262,23 @@ class TestArgumentDetailsInHelp(unittest.TestCase):
         for arg, expected in cases.items():
             with self.subTest(arg):
                 self.assertIn(expected, self._help_for(arg))
+
+    def test_descriptions_that_are_not_text_are_shown(self):
+        """
+        Test that they are, as in --list, though running the task is an error.
+        """
+        Path("tasktree.yaml").write_text(
+            "tasks:\n  build:\n    desc: 2024\n    args:\n"
+            "      - a: { desc: 5 }\n"
+            "      - b: { desc: }\n"
+            "    cmd: echo\n"
+        )
+        result = CliRunner().invoke(app, ["build", "--help"], env={"NO_COLOR": "1"})
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        shown = " ".join(result.output.split())
+        self.assertIn("[ARGUMENTS] 2024 Arguments:", shown)
+        self.assertIn("--a TEXT 5 [required] -b, --b TEXT [required]", shown)
 
     def test_variables_are_filled_in(self):
         """
