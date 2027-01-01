@@ -114,6 +114,15 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(Path("greeting.txt").read_text().strip(), "--hello Ada")
 
+    def test_only_the_first_two_dashes_are_not_a_value(self):
+        """
+        Test that a second -- is passed on like anything else after the first.
+        """
+        result = self._run("--", "--", "Ada")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("greeting.txt").read_text().strip(), "-- Ada")
+
     def test_a_bool_can_be_set_and_unset_as_a_flag(self):
         """
         Test that the task sees the same values as for loud=true and loud=false.
@@ -328,6 +337,25 @@ tasks:
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("Unknown argument: --dry_run", result.output)
         self.assertIn("Did you mean --dry-run?", result.output)
+
+    def test_underscore_before_the_name_is_kept_in_the_suggestion(self):
+        """
+        Test that the suggested name is one that works.
+        """
+        recipe = """
+tasks:
+  build:
+    args: [_dry_run]
+    cmd: echo {{ arg._dry_run }} > out.txt
+"""
+        for given in ("--_dry_run", "---dry-run"):
+            with self.subTest(given):
+                result = self._run(recipe, "build", f"{given}=yes")
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("Did you mean --_dry-run?", result.output)
+
+        self._assert_writes("yes", self._run(recipe, "build", "--_dry-run=yes"))
 
     def test_list_shows_the_name_to_type(self):
         """

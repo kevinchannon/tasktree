@@ -3588,6 +3588,19 @@ def _names_after_dashes(parsed_specs: list[ArgSpec]) -> set[str]:
     return flags.union(*(s.dashed_names for s in parsed_specs))
 
 
+def _name_spelled_like(given_name: str, parsed_specs: list[ArgSpec]) -> str | None:
+    """
+    The name with two dashes that differs from the given one only in hyphens and
+    underscores, if there is one.
+    """
+    for name in _names_after_dashes(parsed_specs):
+        if name.startswith("--") and (
+            arg_name_in_recipe(name) == arg_name_in_recipe(given_name)
+        ):
+            return name
+    return None
+
+
 def _spec_named(
     logger: Logger, parsed_specs: list[ArgSpec], given: str
 ) -> ArgSpec:
@@ -3612,9 +3625,9 @@ def _spec_named(
             return spec
 
     logger.error(f"[red]Unknown argument: {escape(given_name)}[/red]")
-    hyphenated = given_name.replace("_", "-")
-    if hyphenated in _names_after_dashes(parsed_specs):
-        logger.error(f"Did you mean {escape(hyphenated)}?")
+    meant = _name_spelled_like(given_name, parsed_specs)
+    if meant is not None:
+        logger.error(f"Did you mean {escape(meant)}?")
         raise typer.Exit(1)
     logger.error("To pass it as a value, put it after '--':")
     logger.error(f"  -- {escape(given)}")
