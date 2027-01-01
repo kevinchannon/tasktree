@@ -187,6 +187,32 @@ class TestParseTaskArgs(unittest.TestCase):
 
         self.assertEqual(result, {"environment": "production", "region": "us-east-1"})
 
+    def test_everything_after_two_dashes_is_a_positional_value(self):
+        """
+        Test that what looks like a name is a value once -- has been given.
+        """
+        for value in ("--verbose", "--environment=x", "environment=x", "--", "x"):
+            with self.subTest(value=value):
+                result = parse_task_args(
+                    logger_stub,
+                    ["environment", "region"],
+                    ["--region", "us-east-1", "--", value],
+                )
+
+                self.assertEqual(
+                    result, {"environment": value, "region": "us-east-1"}
+                )
+
+    def test_positional_values_carry_on_after_two_dashes(self):
+        """
+        Test that -- is not a value itself, and does not restart the order.
+        """
+        result = parse_task_args(
+            logger_stub, ["environment", "region"], ["production", "--", "--west"]
+        )
+
+        self.assertEqual(result, {"environment": "production", "region": "--west"})
+
     def test_an_unknown_name_with_dashes_is_an_error(self):
         """
         Test that an unknown name is not taken as a value.

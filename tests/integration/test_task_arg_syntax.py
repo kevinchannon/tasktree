@@ -75,7 +75,8 @@ class TestTaskArgSyntax(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("Unknown argument: --colour", result.output)
-        self.assertIn("greeting=--colour=[red]", result.output)
+        self.assertIn("put it after '--'", result.output)
+        self.assertIn("-- --colour=[red]", result.output)
         self.assertFalse(Path("greeting.txt").exists())
 
     def test_a_value_can_follow_its_name(self):
@@ -96,3 +97,12 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("No value given for argument: name", result.output)
         self.assertFalse(Path("greeting.txt").exists())
+
+    def test_everything_after_two_dashes_is_a_positional_value(self):
+        """
+        Test that the -- reaches the parsing of the task's arguments.
+        """
+        result = self._run("--name", "Ada", "--", "--hello")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("greeting.txt").read_text().strip(), "--hello Ada")

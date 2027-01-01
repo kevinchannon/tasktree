@@ -3532,8 +3532,8 @@ def _spec_named(
 
     logger.error(f"[red]Unknown argument: {escape(given_name)}[/red]")
     if has_dashes:
-        logger.error("To pass it as a value, name the argument that it is for:")
-        logger.error(f"  {escape(f'{parsed_specs[0].name}={given}')}")
+        logger.error("To pass it as a value, put it after '--':")
+        logger.error(f"  -- {escape(given)}")
     raise typer.Exit(1)
 
 
@@ -3542,7 +3542,7 @@ def _names_an_argument(word: str) -> bool:
     Whether a word from the command line starts with the name of an argument,
     rather than being a positional value.
     """
-    return "=" in word or (word.startswith("--") and word != "--")
+    return "=" in word or word.startswith("--")
 
 
 def _value_given(
@@ -3572,7 +3572,8 @@ def _match_given_args(
     Match the values given on the command line to the task's arguments.
 
     Named values (``name=value``, ``--name=value`` or ``--name value``) are
-    matched by name and the rest positionally, in declaration order.
+    matched by name and the rest positionally, in declaration order. Every word
+    after a ``--`` is a positional value.
 
     Args:
     logger: Logger interface for output
@@ -3588,10 +3589,15 @@ def _match_given_args(
     """
     args_dict: dict[str, Any] = {}
     positional_index = 0
+    only_positional = False
 
     words = iter(arg_values)
     for word in words:
-        if _names_an_argument(word):
+        if word == "--" and not only_positional:
+            only_positional = True
+            continue
+
+        if not only_positional and _names_an_argument(word):
             spec = _spec_named(logger, parsed_specs, word)
             arg_value = _value_given(logger, spec, word, words)
         else:
