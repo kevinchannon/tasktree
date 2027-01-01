@@ -2142,7 +2142,7 @@ def _build_tasks_from_merged(merged: MergedRecipe) -> dict[str, Task]:
         )
 
         if task.args:
-            _check_for_two_spellings_of_an_arg(task.args, task_name)
+            _check_arg_names_are_unique(task.args, task_name)
             _check_what_is_typed_means_one_arg(task.args, task_name)
             _check_case_sensitive_arg_collisions(task.args, task_name)
 
@@ -2594,12 +2594,12 @@ def _check_case_sensitive_arg_collisions(args: list[str], task_name: str) -> Non
             seen_lower[lower_name] = name
 
 
-def _check_for_two_spellings_of_an_arg(
+def _check_arg_names_are_unique(
     args: list[str | dict[str, Any]], task_name: str
 ) -> None:
     """
-    Check that no two arguments differ only in hyphens and underscores, as they
-    would have the same name.
+    Check that no two arguments have the same name, which they also do if they
+    differ only in hyphens and underscores.
 
     Raises:
     ValueError: If two do
@@ -2608,12 +2608,18 @@ def _check_for_two_spellings_of_an_arg(
     for arg in args:
         declared_name = arg if isinstance(arg, str) else next(iter(arg))
         written = without_short_name(declared_name).removeprefix("$")
-        other = declared.setdefault(arg_name_in_recipe(written), written)
-        if other != written:
+        name = arg_name_in_recipe(written)
+        other = declared.get(name)
+        if other == written:
+            raise ValueError(
+                f"Task '{task_name}': argument '{written}' is declared more than once"
+            )
+        if other is not None:
             raise ValueError(
                 f"Task '{task_name}': '{other}' and '{written}' are the same "
                 f"argument, as hyphens in a name become underscores"
             )
+        declared[name] = written
 
 
 def _check_what_is_typed_means_one_arg(
@@ -2633,7 +2639,7 @@ def _check_what_is_typed_means_one_arg(
         if spec.short_name is None:
             continue
         other = by_short_name.setdefault(spec.short_name, spec)
-        if other.name != spec.name:
+        if other is not spec:
             raise ValueError(
                 f"Task '{task_name}': arguments '{other.cli_name}' and "
                 f"'{spec.cli_name}' both have the short name '{spec.short_name}'"

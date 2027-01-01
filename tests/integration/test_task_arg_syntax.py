@@ -224,6 +224,26 @@ tasks:
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("is given argument 'dry_run' more than once", result.output)
 
+    def test_declaring_a_name_twice_is_an_error(self):
+        """
+        Test that only one of them could be given a value.
+        """
+        for args in ("a, a", "$a, a", "x|aa, y|aa", "a, { a: { type: int } }"):
+            with self.subTest(args):
+                result = self._run(
+                    f"""
+tasks:
+  build:
+    args: [{args}]
+    cmd: echo hello
+""",
+                    "build",
+                )
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                output = " ".join(result.output.split())
+                self.assertRegex(output, "argument 'aa?' is declared more than once")
+
     def test_declaring_both_spellings_is_an_error(self):
         """
         Test that two arguments of a task cannot end up with the same name.
