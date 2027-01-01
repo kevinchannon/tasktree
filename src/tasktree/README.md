@@ -184,7 +184,7 @@ From version 1.6.0, each release can be used as a [Nix flake](https://nix.dev/co
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     tasktree = {
-      url = "https://github.com/kevinchannon/tasktree/releases/download/v1.6.0/tasktree-1.6.0.tar.gz";
+      url = "https://github.com/kevinchannon/tasktree/releases/download/v1.7.0/tasktree-1.7.0.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -210,7 +210,7 @@ If the build says that a dependency is missing or is the wrong version, your `ni
 To run Task Tree without installing it:
 
 ```bash
-nix run https://github.com/kevinchannon/tasktree/releases/download/v1.6.0/tasktree-1.6.0.tar.gz -- --list
+nix run https://github.com/kevinchannon/tasktree/releases/download/v1.7.0/tasktree-1.7.0.tar.gz -- --list
 ```
 
 For the latest unreleased version, use `github:kevinchannon/tasktree` as the URL. `tt --version` then shows the commit in place of a release's version.
