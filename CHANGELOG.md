@@ -39,6 +39,13 @@ you upgrade.
   before. `tt --list` and error messages show the name with hyphens, even if it
   is declared as `out_dir`.
 
+### Help for tasks
+
+- **`tt <task> --help` shows what a task is for and the arguments it takes**, and
+  runs nothing. `-h` does the same.
+- **Arguments can have a description.** Add a `desc` to one to show it in the
+  task's help.
+
 ### Editor support
 
 - **Completion no longer suggests exported arguments after `{{ arg.`**, where

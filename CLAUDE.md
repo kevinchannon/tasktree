@@ -230,6 +230,7 @@ tasks:
     args:
       - name: arg-name  # 'a|arg-name' gives it the short name -a; {{ arg.arg_name }} in templates
         type: str|int|float|bool|path|datetime|hostname|email|ip|ipv4|ipv6
+        desc: What it is for  # Optional, shown by 'tt <task> --help'
         default: value
         choices: [option1, option2]  # Optional constraint
         min: value  # Optional for numeric types

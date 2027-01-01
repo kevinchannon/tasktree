@@ -1058,6 +1058,7 @@ args:
   - priority: { type: int, choices: [1, 2, 3], default: 2 }  # With choices and default
   - since: { type: datetime, default: "2026-01-01" }  # Dates need quotes
   - f|file: { type: path }                        # With a short name, for -f
+  - tag: { default: latest, desc: "Image tag" }   # With a description, for tt <task> --help
 ```
 
 #### Giving arguments on the command line
@@ -1093,10 +1094,48 @@ tasks:
 **Names:**
 
 - A name with hyphens has underscores inside the recipe: `out-dir` is `{{ arg.out_dir }}`. On the command line it is `--out-dir`, even if it is declared as `out_dir`. Without the dashes, both `out-dir=x` and `out_dir=x` work.
-- A short name is one letter, and `-f` and `-F` are different. It is only for the command line: use `file` in templates and `deps`. `-h` is reserved.
+- A short name is one letter, and `-f` and `-F` are different. It is only for the command line: use `file` in templates and `deps`. `-h` is reserved for [help](#help-for-a-task), and so is the name `help`.
 - A name has letters, digits, hyphens and underscores, and does not start with a hyphen: declare `file`, not `--file`.
 - An argument whose whole name is one letter, such as `n`, can be given as `-n 3` or `--n 3`.
 - Two arguments of a task cannot have the same name or the same short name. An argument also cannot be called `no-verbose` if there is a `bool` called `verbose`.
+
+#### Help for a task
+
+`tt <task> --help`, or `-h`, shows what a task is for and the arguments that it takes. Give an argument a `desc` to say what it is for:
+
+```yaml
+tasks:
+  deploy:
+    desc: Deploy the service
+    args:
+      - region: { desc: Where to deploy to }
+      - e|env: { desc: The environment to use, choices: [staging, prod], default: staging }
+      - replicas: { type: int, min: 1, max: 10, default: 2 }
+      - dry-run: { type: bool, default: false, desc: Only print what would happen }
+    cmd: ./deploy.sh
+```
+
+```
+$ tt deploy --help
+Usage: tt deploy [ARGUMENTS]
+
+Deploy the service
+
+Arguments:
+  --region TEXT               Where to deploy to [required]
+  -e, --env [staging|prod]    The environment to use [default: staging]
+  --replicas INTEGER          [1 to 10] [default: 2]
+  --dry-run / --no-dry-run    Only print what would happen [default: no]
+  -h, --help                  Show this message
+```
+
+- **Nothing runs**, including dependencies. Only the variables that the task's description and arguments use are evaluated.
+- **It can go anywhere after the task's name**, whatever else has been typed: `tt deploy --env prod --help` shows help too. Before the name, `--help` is about `tt` itself.
+- **It is a value where one is expected**: in `tt deploy --region --help` and `tt deploy -- --help`, the region is `--help`.
+- **Exported arguments are shown without the `$`**, as that is how they are given.
+- **A `desc` can use the same [templates](#templates-in-argument-definitions)** as a `default`. Changing it does not make the task run again.
+
+#### Limits and choices
 
 **Range constraints** (min/max):
 
@@ -1256,7 +1295,7 @@ If your script reports an undefined variable:
 
 **Problem: How to debug which args are exported vs regular**
 
-Use `tt --show <task-name>` to view the task definition:
+Use `tt <task-name> --help` to see [how to run the task](#help-for-a-task), or `tt --show <task-name>` to view its definition:
 ```bash
 tt --show deploy
 ```
@@ -2738,7 +2777,7 @@ Tasks are re-run when their definition changes, inputs are newer than the last r
 Changes to these don't invalidate cached state:
 
 - Task name (tasks can be renamed freely)
-- Description
+- Descriptions of the task and its arguments
 - Dependencies (only affects execution order)
 - Explicit inputs (tracked by timestamp, not definition)
 - Short names of arguments
@@ -2817,6 +2856,10 @@ tt -O none build               # Short form
 # List all available tasks
 tt --list
 tt -l
+
+# Show what a task is for and the arguments it takes
+tt deploy --help
+tt deploy -h
 
 # Show detailed task definition
 tt --show build
