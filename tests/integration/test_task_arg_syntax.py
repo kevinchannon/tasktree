@@ -72,17 +72,19 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(Path("greeting.txt").read_text().strip(), "good morning Ada")
 
-    def test_unknown_name_with_dashes_says_how_to_pass_it_as_a_value(self):
+    def test_unknown_name_says_how_to_pass_it_as_a_value(self):
         """
         Test that the error helps someone who meant the text as a value.
         """
-        result = self._run("--colour=[red]")
+        for name in ("--colour", "colour"):
+            with self.subTest(name):
+                result = self._run(f"{name}=[red]")
 
-        self.assertEqual(result.exit_code, 1, result.output)
-        self.assertIn("Unknown argument: --colour", result.output)
-        self.assertIn("put it after '--'", result.output)
-        self.assertIn("-- --colour=[red]", result.output)
-        self.assertFalse(Path("greeting.txt").exists())
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn(f"Unknown argument: {name}", result.output)
+                self.assertIn("put it after '--'", result.output)
+                self.assertIn(f"-- {name}=[red]", result.output)
+                self.assertFalse(Path("greeting.txt").exists())
 
     def test_a_value_can_follow_its_name(self):
         """

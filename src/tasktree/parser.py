@@ -3523,7 +3523,6 @@ def _spec_named(
     typer.Exit: If the task has no argument of that name
     """
     given_name = given.split("=", 1)[0]
-    has_dashes = given_name.startswith("--")
     name = given_name.removeprefix("--")
 
     for spec in parsed_specs:
@@ -3531,9 +3530,8 @@ def _spec_named(
             return spec
 
     logger.error(f"[red]Unknown argument: {escape(given_name)}[/red]")
-    if has_dashes:
-        logger.error("To pass it as a value, put it after '--':")
-        logger.error(f"  -- {escape(given)}")
+    logger.error("To pass it as a value, put it after '--':")
+    logger.error(f"  -- {escape(given)}")
     raise typer.Exit(1)
 
 
