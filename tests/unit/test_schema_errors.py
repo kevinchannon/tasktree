@@ -64,6 +64,7 @@ class TestRemediationHints(unittest.TestCase):
             "--foo": "Declare it as 'foo'",
             "a b": "letters, digits, hyphens",
             "h|host": "-h is for help",
+            "help": "--help is for help",
             "fi|file": "one letter before one longer name",
         }
         for name, reason in reasons.items():

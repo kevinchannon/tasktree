@@ -5,16 +5,7 @@ says what changes for someone using `tt`.
 
 ## 1.8.0
 
-### Giving arguments to tasks
-
-- **Arguments can be given as `--name value` or `--name=value`**, as well as
-  `name=value`.
-- **A `bool` argument is a flag**: `--name` sets it and `--no-name` unsets it.
-- **Arguments can have short names.** Declare `f|file` to use `-f value`.
-- **Arguments can have hyphens in their names.** `out-dir` is `--out-dir` on the
-  command line and `{{ arg.out_dir }}` in the recipe, where it could not be used
-  before. `tt --list` and error messages show the name with hyphens, even if it
-  is declared as `out_dir`.
+### Before you upgrade
 
 Some commands and recipes that worked before need to change:
 
@@ -28,12 +19,25 @@ Some commands and recipes that worked before need to change:
 - **An argument's name can only have letters, digits, hyphens and underscores**,
   and cannot start with a hyphen. Declare `file`, not `--file`. Editors that use
   the schema point out a name that is not valid.
+- **An argument cannot be called `help`**, as `--help` is for help. Give it
+  another name.
 - **These cannot be declared in the same task**: two arguments with the same
   name, two whose names differ only in hyphens and underscores, and `no-name`
   next to a `bool` called `name`.
 
 A task that has an argument with a hyphen in its name may run once more after
 you upgrade.
+
+### Giving arguments to tasks
+
+- **Arguments can be given as `--name value` or `--name=value`**, as well as
+  `name=value`.
+- **A `bool` argument is a flag**: `--name` sets it and `--no-name` unsets it.
+- **Arguments can have short names.** Declare `f|file` to use `-f value`.
+- **Arguments can have hyphens in their names.** `out-dir` is `--out-dir` on the
+  command line and `{{ arg.out_dir }}` in the recipe, where it could not be used
+  before. `tt --list` and error messages show the name with hyphens, even if it
+  is declared as `out_dir`.
 
 ### Editor support
 

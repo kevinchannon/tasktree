@@ -228,11 +228,12 @@ class TestArgNameSchema(unittest.TestCase):
     GOOD = (
         "a", "h", "file", "out-dir", "out_dir", "_x", "a--b", "x2", "2fa", "été",
         "$server", "f|file", "$f|file", "F|file", "H|host", "$d|dry-run",
+        "helper", "no-help", "x|help-text",
     )
     BAD = (
         "", "$", "--foo", "-x", "$-x", "a b", "a.b", "a/b", "a=1", "a:int", "$$a",
         "h|host", "|file", "f|", "fi|file", "f|g", "5|five", "f|a|b", "f|--file",
-        "f|$file",
+        "f|$file", "help", "$help", "x|help", "$x|help",
     )
 
     def test_names(self):

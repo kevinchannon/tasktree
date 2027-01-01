@@ -230,6 +230,16 @@ class TestArgNamesThatCannotBeUsed(unittest.TestCase):
                     self.assertIn(f"'{declared}'", str(raised.exception))
                     self.assertIn(f"Declare it as '{instead}'", str(raised.exception))
 
+    def test_help_is_reserved(self):
+        """
+        Test that the error says why, as the name looks like any other.
+        """
+        for declared in ("help", "$help", "x|help"):
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    with self.assertRaisesRegex(ValueError, "--help is for help"):
+                        parse_arg_spec(arg)
+
     def test_spaces_and_punctuation(self):
         """
         Test that the error says what a name can have in it.
