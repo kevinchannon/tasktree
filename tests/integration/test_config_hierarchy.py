@@ -367,13 +367,10 @@ def _shell_config(body: str = "", preamble: str = "") -> str:
     )
 
 
-class TestConfigRunnerUsesRecipeVariables(unittest.TestCase):
+class ConfigFileTestCase(unittest.TestCase):
     """
-    A config file's runner can use the recipe's variables, whether or not the
-    task being run mentions them.
+    Runs a recipe with a project config, in a directory of its own.
     """
-
-    VARIABLES = "variables:\n  tag: from-the-recipe\n"
 
     def setUp(self):
         self._tmp = TemporaryDirectory()
@@ -395,6 +392,15 @@ class TestConfigRunnerUsesRecipeVariables(unittest.TestCase):
         (self.root / "tasktree.yaml").write_text(recipe, encoding="utf-8")
         result = CliRunner().invoke(app, list(args), env={"NO_COLOR": "1"})
         return result.exit_code, strip_ansi_codes(result.output)
+
+
+class TestConfigRunnerUsesRecipeVariables(ConfigFileTestCase):
+    """
+    A config file's runner can use the recipe's variables, whether or not the
+    task being run mentions them.
+    """
+
+    VARIABLES = "variables:\n  tag: from-the-recipe\n"
 
     def test_whether_or_not_the_task_mentions_the_variable(self):
         recipe = (
@@ -505,6 +511,51 @@ class TestConfigRunnerUsesRecipeVariables(unittest.TestCase):
         )
         self.assertNotEqual(code, 0, output)
         self.assertNotIn("Failed to load project config", output)
+
+
+class TestConfigRunnerFreshness(ConfigFileTestCase):
+    """
+    A task that uses a config file's runner is skipped while nothing it depends
+    on has changed, like any other.
+    """
+
+    TASK = (
+        "tasks:\n  a:\n    inputs: [in.txt]\n    outputs: [out.txt]\n"
+        "    cmd: echo ran> {{ tt.project_root }}/out.txt\n"
+    )
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "in.txt").write_text("in", encoding="utf-8")
+
+    def ran(self, config: str, recipe: str) -> bool:
+        code, output = self.run_task(config, recipe, "a")
+        self.assertEqual(code, 0, output)
+        return "Running: a" in output
+
+    def test_a_second_run_is_skipped(self):
+        for name, config in (
+            ("interpreter", _shell_config()),
+            ("working_dir", _shell_config("    working_dir: .\n")),
+        ):
+            with self.subTest(name):
+                self.assertTrue(self.ran(config, self.TASK))
+                self.assertFalse(self.ran(config, self.TASK))
+
+    def test_a_changed_definition_runs_it_again(self):
+        self.ran(_shell_config(), self.TASK)
+        changed = _shell_config("    working_dir: .\n")
+        self.assertTrue(self.ran(changed, self.TASK))
+        self.assertFalse(self.ran(changed, self.TASK))
+
+    def test_a_changed_variable_runs_it_again(self):
+        config = _shell_config('    working_dir: "{{ var.dir }}"\n')
+        # The same folder, so that only the variable changes and not the files
+        for folder in (".", "./."):
+            recipe = f"variables: {{ dir: {folder} }}\n{self.TASK}"
+            with self.subTest(folder):
+                self.assertTrue(self.ran(config, recipe))
+                self.assertFalse(self.ran(config, recipe))
 
 
 if __name__ == "__main__":

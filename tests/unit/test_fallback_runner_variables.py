@@ -2,10 +2,12 @@
 Which variables are evaluated for the runner that a config file gives.
 """
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tasktree.parser import (
     DockerImageRunner,
@@ -83,6 +85,28 @@ class TestFallbackRunner(unittest.TestCase):
         self.assertEqual(
             self.evaluated_with(runner), {"tag": "3.20", "image": "alpine:3.20"}
         )
+
+    def test_its_values_count_only_for_a_task_that_runs_in_it(self):
+        with patch.dict(os.environ, {"TT_TEST_PORT": "80"}):
+            recipe = parse_recipe(
+                self.write_recipe(self.RECIPE),
+                root_task="t",
+                prune_unreachable=True,
+                fallback_runner=DockerImageRunner(
+                    name="default",
+                    image="{{ var.image }}",
+                    ports=["{{ env.TT_TEST_PORT }}:80"],
+                ),
+            )
+            self.assertEqual(
+                recipe.referenced_values("t", "default"),
+                {
+                    "var.image": "alpine:3.20",
+                    "var.tag": "3.20",
+                    "env.TT_TEST_PORT": "80",
+                },
+            )
+            self.assertEqual(recipe.referenced_values("t", "other"), {})
 
     def test_without_pruning(self):
         runner = HostRunner(name="default", working_dir="{{ var.tag }}")

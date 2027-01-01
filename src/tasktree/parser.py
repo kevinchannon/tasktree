@@ -578,6 +578,10 @@ class Recipe:
         raw_runner = (self._original_yaml_data.get("runners") or {}).get(runner_name)
         if raw_runner is not None:
             subtrees.append(raw_runner)
+        fallback = self.fallback_runner
+        if fallback is not None and runner_name == fallback.name:
+            # From a config file, so not in the raw tree
+            subtrees.append(asdict(fallback))
         if interpreter is not None:
             # Exactly the fields Executor._render_interpreter renders: what
             # is rendered is what the hash has to cover.

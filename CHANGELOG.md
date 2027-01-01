@@ -28,6 +28,8 @@ says what changes for someone using `tt`.
 - **The default runner in a configuration file can use a recipe's variables in
   every task.** A task failed with "Variable 'tag' is not defined" unless
   something else in the run used the variable too.
+- **A task that uses that runner is skipped when nothing has changed.** It ran
+  every time. Each such task runs once more after you upgrade.
 
 ### Python versions
 
