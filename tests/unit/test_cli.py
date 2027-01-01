@@ -147,6 +147,23 @@ class TestParseTaskArgs(unittest.TestCase):
             {"environment": "production", "region": "us-east-1", "verbose": True},
         )
 
+    def test_an_argument_cannot_be_set_twice(self):
+        """
+        Test that no combination of forms lets a later value replace an earlier.
+        """
+        # A default for region, so that leaving it out is not the error
+        arg_specs = ["environment", {"region": {"default": "us-west-1"}}]
+        given_twice = {
+            "named then positional": ["environment=production", "staging"],
+            "positional then named": ["production", "environment=staging"],
+            "named twice": ["environment=production", "environment=staging"],
+            "same value": ["environment=production", "environment=production"],
+        }
+
+        for description, arg_values in given_twice.items():
+            with self.subTest(description), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, arg_specs, arg_values)
+
 
 class TestLogLevelParsing(unittest.TestCase):
     """

@@ -1,0 +1,58 @@
+"""Integration tests for the ways to set a task's arguments on the command line."""
+
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from click.testing import Result
+from typer.testing import CliRunner
+
+from tasktree.cli import app
+
+RECIPE = """
+tasks:
+  greet:
+    args:
+      - greeting: { default: hello }
+      - name: { default: world }
+    cmd: echo "{{ arg.greeting }} {{ arg.name }}" > greeting.txt
+"""
+
+
+class TestTaskArgSyntax(unittest.TestCase):
+    """
+    Test setting arguments of a task that is run from the command line.
+    """
+
+    def setUp(self):
+        """
+        Work in a project that has the recipe.
+        """
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        Path("tasktree.yaml").write_text(RECIPE)
+
+    def _run(self, *args: str) -> Result:
+        return CliRunner().invoke(app, ["greet", *args], env={"NO_COLOR": "1"})
+
+    def test_named_and_positional_values_can_be_mixed(self):
+        """
+        Test that a positional value still works alongside a named one.
+        """
+        result = self._run("hi", "name=Ada")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("greeting.txt").read_text().strip(), "hi Ada")
+
+    def test_setting_an_argument_twice_is_an_error(self):
+        """
+        Test that the task does not run, and the error names the argument.
+        """
+        result = self._run("greeting=hi", "Ada")
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("Argument given more than once: greeting", result.output)
+        self.assertFalse(Path("greeting.txt").exists())

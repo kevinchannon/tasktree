@@ -3526,8 +3526,8 @@ def _match_given_args(
     Converted values for the arguments that were given, by name
 
     Raises:
-    typer.Exit: If a name is unknown, there are too many values, or a value
-    is invalid
+    typer.Exit: If a name is unknown, an argument is given more than once,
+    there are too many values, or a value is invalid
     """
     args_dict: dict[str, Any] = {}
     positional_index = 0
@@ -3546,6 +3546,10 @@ def _match_given_args(
             spec = parsed_specs[positional_index]
             arg_value = value_str
             positional_index += 1
+
+        if spec.name in args_dict:
+            logger.error(f"[red]Argument given more than once: {spec.name}[/red]")
+            raise typer.Exit(1)
 
         args_dict[spec.name] = _convert_arg_value(logger, spec, arg_value, "value")
 
