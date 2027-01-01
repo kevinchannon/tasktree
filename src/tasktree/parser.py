@@ -3710,6 +3710,26 @@ def _match_named(
     return flag, "false"
 
 
+def _log_how_to_give_a_flag_a_value(
+    logger: Logger, parsed_specs: list[ArgSpec], previous: str, word: str
+) -> None:
+    """
+    Explain an error that comes from ``--flag true``, where the value is read as
+    a positional one. Does nothing if that is not what was typed.
+
+    Args:
+    logger: Logger interface for output
+    parsed_specs: The task's parsed argument specifications
+    previous: The word before the one that the error is about
+    word: The word that the error is about
+    """
+    flags = (s for s in parsed_specs if s.arg_type == "bool")
+    if word.lower() in ("true", "false") and any(
+        previous in flag.dashed_names for flag in flags
+    ):
+        logger.error(f"Did you mean {previous}={word}?")
+
+
 def _match_given_args(
     logger: Logger, parsed_specs: list[ArgSpec], arg_values: list[str]
 ) -> dict[str, Any]:
@@ -3736,6 +3756,7 @@ def _match_given_args(
     args_dict: dict[str, Any] = {}
     positional_index = 0
     only_positional = False
+    previous = ""
 
     words = iter(arg_values)
     for word in words:
@@ -3755,9 +3776,11 @@ def _match_given_args(
 
         if spec.name in args_dict:
             logger.error(f"[red]Argument given more than once: {spec.cli_name}[/red]")
+            _log_how_to_give_a_flag_a_value(logger, parsed_specs, previous, word)
             raise typer.Exit(1)
 
         args_dict[spec.name] = _convert_arg_value(logger, spec, arg_value, "value")
+        previous = word
 
     return args_dict
 

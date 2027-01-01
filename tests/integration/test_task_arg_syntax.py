@@ -125,6 +125,28 @@ class TestTaskArgSyntax(unittest.TestCase):
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertEqual(Path("loud.txt").read_text().strip(), expected)
 
+    def test_a_value_after_a_flag_says_what_to_type(self):
+        """
+        Test that the error explains itself, as true is read as positional.
+        """
+        for value in ("true", "false"):
+            with self.subTest(value):
+                result = self._run("--loud", value, task="shout")
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn(f"Did you mean --loud={value}?", result.output)
+
+    def test_other_positional_mistakes_do_not_suggest_a_flag(self):
+        """
+        Test that only true or false right after a flag gets the suggestion.
+        """
+        for words in (("--loud", "yes please"), ("loud=true", "true")):
+            with self.subTest(words):
+                result = self._run(*words, task="shout")
+
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertNotIn("Did you mean", result.output)
+
     def test_unsetting_a_flag_with_a_value_is_an_error(self):
         """
         Test that the error says what is wrong, not that the name is unknown.
