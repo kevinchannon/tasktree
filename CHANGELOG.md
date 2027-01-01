@@ -46,6 +46,13 @@ you upgrade.
 - **Arguments can have a description.** Add a `desc` to one to show it in the
   task's help.
 
+### Variables
+
+- **Each `eval:` variable runs at most once per `tt` command**, and only if
+  something uses it. Recipes can now rely on this. It was already so, except that
+  `tt --pull-runners` and `tt --check-runner-updates` could run one again for
+  each runner if there was a mistake in any of them, or if its command failed.
+
 ### Editor support
 
 - **Completion no longer suggests exported arguments after `{{ arg.`**, where

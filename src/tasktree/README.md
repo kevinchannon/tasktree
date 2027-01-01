@@ -2410,6 +2410,7 @@ tasks:
 **Execution:**
 
 - Commands are executed when `tt` starts (parse time), before any task execution
+- Each variable's command runs [at most once per `tt` command](#how-often-commands-run)
 - The command is filled in before it runs. It can use `{{ var.* }}`, `{{ env.* }}` and the `{{ tt.* }}` that do not depend on a task, such as `cat "{{ var.path }}"`. As in a task's `cmd`, values go in as they are, so quote them if they may hold spaces or other special characters.
 - `{{ arg.* }}`, `{{ self.* }}`, `{{ dep.* }}`, `{{ tt.task_name }}`, `{{ tt.working_dir }}` and the timestamps cannot be used, because no task is running yet
 - The output is [used exactly as it is](#text-is-expanded-once)
@@ -2430,6 +2431,14 @@ stderr: fatal: not a git repository (or any of the parent directories): .git
 
 Ensure the command succeeds when run from the recipe file location.
 ```
+
+#### How often commands run
+
+Each `eval:` variable runs at most once per `tt` command, and only if something uses it. Everything in that run sees the same value: tasks, their dependencies, arguments and runners, and other variables. You can rely on this.
+
+- **The next `tt` command runs it again**, including one that only prints, such as `tt --list`, if it shows something that uses the variable. Avoid commands with side effects.
+- **A `tt` in a task's `cmd` is a command of its own**, so it evaluates the variables that it uses again.
+- **Two variables with the same command each run it.** To run it once, use one variable in the other: `image_tag: "{{ var.git_hash }}"`.
 
 **⚠️ Security Warning**
 
