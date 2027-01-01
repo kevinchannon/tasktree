@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from collections.abc import Callable, Collection, KeysView
+from collections.abc import Callable, Collection, Iterator, KeysView
 from typing import Any, Iterable, Optional
 
 import click
@@ -3512,7 +3512,7 @@ def _spec_named(
     logger: Logger, parsed_specs: list[ArgSpec], given: str
 ) -> ArgSpec:
     """
-    The argument that a ``name=value`` or ``--name=value`` is for.
+    The argument that a ``name=value``, ``--name=value`` or ``--name`` is for.
 
     Args:
     logger: Logger interface for output
@@ -3537,14 +3537,42 @@ def _spec_named(
     raise typer.Exit(1)
 
 
+def _names_an_argument(word: str) -> bool:
+    """
+    Whether a word from the command line starts with the name of an argument,
+    rather than being a positional value.
+    """
+    return "=" in word or (word.startswith("--") and word != "--")
+
+
+def _value_given(
+    logger: Logger, spec: ArgSpec, word: str, following: Iterator[str]
+) -> str:
+    """
+    The value for an argument that was named: the rest of the word after an
+    ``=``, or else the next word, which is taken from those following.
+
+    Raises:
+    typer.Exit: If there is no next word
+    """
+    _, equals, value = word.partition("=")
+    if equals:
+        return value
+    try:
+        return next(following)
+    except StopIteration:
+        logger.error(f"[red]No value given for argument: {spec.name}[/red]")
+        raise typer.Exit(1)
+
+
 def _match_given_args(
     logger: Logger, parsed_specs: list[ArgSpec], arg_values: list[str]
 ) -> dict[str, Any]:
     """
     Match the values given on the command line to the task's arguments.
 
-    Named values (``name=value`` or ``--name=value``) are matched by name and
-    the rest positionally, in declaration order.
+    Named values (``name=value``, ``--name=value`` or ``--name value``) are
+    matched by name and the rest positionally, in declaration order.
 
     Args:
     logger: Logger interface for output
@@ -3556,21 +3584,22 @@ def _match_given_args(
 
     Raises:
     typer.Exit: If a name is unknown, an argument is given more than once,
-    there are too many values, or a value is invalid
+    a name has no value, there are too many values, or a value is invalid
     """
     args_dict: dict[str, Any] = {}
     positional_index = 0
 
-    for value_str in arg_values:
-        if "=" in value_str:
-            spec = _spec_named(logger, parsed_specs, value_str)
-            arg_value = value_str.split("=", 1)[1]
+    words = iter(arg_values)
+    for word in words:
+        if _names_an_argument(word):
+            spec = _spec_named(logger, parsed_specs, word)
+            arg_value = _value_given(logger, spec, word, words)
         else:
             if positional_index >= len(parsed_specs):
                 logger.error("[red]Too many arguments[/red]")
                 raise typer.Exit(1)
             spec = parsed_specs[positional_index]
-            arg_value = value_str
+            arg_value = word
             positional_index += 1
 
         if spec.name in args_dict:

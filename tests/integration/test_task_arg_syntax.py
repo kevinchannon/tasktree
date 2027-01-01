@@ -77,3 +77,22 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertIn("Unknown argument: --colour", result.output)
         self.assertIn("greeting=--colour=[red]", result.output)
         self.assertFalse(Path("greeting.txt").exists())
+
+    def test_a_value_can_follow_its_name(self):
+        """
+        Test that --name value reaches the task, and not the options of tt.
+        """
+        result = self._run("--name", "Ada", "--greeting", "good morning")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("greeting.txt").read_text().strip(), "good morning Ada")
+
+    def test_a_name_with_no_value_after_it_is_an_error(self):
+        """
+        Test that the task does not run, and the error names the argument.
+        """
+        result = self._run("--name")
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("No value given for argument: name", result.output)
+        self.assertFalse(Path("greeting.txt").exists())

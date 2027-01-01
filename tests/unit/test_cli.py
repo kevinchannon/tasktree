@@ -159,12 +159,41 @@ class TestParseTaskArgs(unittest.TestCase):
 
                 self.assertEqual(result, {"environment": value})
 
+    def test_a_value_can_follow_its_name(self):
+        """
+        Test that the word after --name is its value, whatever it looks like.
+        """
+        for value in ("production", "", "a=b", "--verbose", "--region", "--"):
+            with self.subTest(value=value):
+                result = parse_task_args(
+                    logger_stub,
+                    ["environment", {"region": {"default": "us-west-1"}}],
+                    ["--environment", value],
+                )
+
+                self.assertEqual(
+                    result, {"environment": value, "region": "us-west-1"}
+                )
+
+    def test_a_value_that_follows_its_name_is_not_positional(self):
+        """
+        Test that the words after it are still matched in declaration order.
+        """
+        result = parse_task_args(
+            logger_stub,
+            ["environment", "region"],
+            ["--region", "us-east-1", "production"],
+        )
+
+        self.assertEqual(result, {"environment": "production", "region": "us-east-1"})
+
     def test_an_unknown_name_with_dashes_is_an_error(self):
         """
-        Test that --name=value is not taken as a value if the name is unknown.
+        Test that an unknown name is not taken as a value.
         """
-        with self.assertRaises(typer.Exit):
-            parse_task_args(logger_stub, ["environment"], ["--region=us-east-1"])
+        for arg_values in (["--region=us-east-1"], ["--region", "x"], ["--region"]):
+            with self.subTest(arg_values), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, ["environment"], arg_values)
 
     def test_an_argument_cannot_be_set_twice(self):
         """
