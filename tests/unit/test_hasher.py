@@ -60,6 +60,22 @@ class TestHasher(unittest.TestCase):
         hash2 = hash_task("echo hello", ["output.txt"], ".", [], interpreter="bash")
         self.assertEqual(hash1, hash2)
 
+    def test_hash_task_ignores_short_names_of_args(self):
+        """
+        Test that giving an argument a short name does not make a task run again.
+        """
+
+        def hash_of(*args) -> str:
+            return hash_task("echo", [], ".", list(args))
+
+        self.assertEqual(hash_of("zone", "file"), hash_of("zone", "a|file"))
+        self.assertEqual(hash_of("$file"), hash_of("$f|file"))
+        self.assertEqual(
+            hash_of({"env": {"choices": ["a", "b"]}}),
+            hash_of({"e|env": {"choices": ["a", "b"]}}),
+        )
+        self.assertNotEqual(hash_of("f|file"), hash_of("f|folder"))
+
     def test_hash_args_stability(self):
         """
         Test that args hashing is stable for same inputs.

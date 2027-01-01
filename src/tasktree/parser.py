@@ -11,13 +11,18 @@ import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from collections.abc import Callable, Collection, KeysView
+from collections.abc import Callable, Collection, Iterator, KeysView
 from typing import Any, Iterable, Optional
 
 import click
 import typer
 from rich.markup import escape
 
+from tasktree.arg_names import (
+    arg_name_in_recipe,
+    split_declared_name,
+    without_short_name,
+)
 from tasktree.logging import Logger
 from tasktree.types import get_click_type, is_among
 from tasktree.process_runner import TaskOutputTypes
@@ -427,7 +432,7 @@ class ArgSpec:
     Represents a parsed argument specification.
 
     Attributes:
-    name: Argument name
+    name: Argument name, as arg_name_in_recipe gives it
     arg_type: Type of the argument (str, int, float, bool, path)
     default: Default value as a string (None if no default)
     is_exported: Whether the argument is exported as an environment variable
@@ -436,6 +441,7 @@ class ArgSpec:
     choices: List of valid choices for the argument (None if not specified)
     default_error: Why the default could not be rendered, if it could not.
     'default' then holds it as written, and must be taken with usable_default
+    short_name: The letter that can be typed after one dash (None if there is none)
     """
 
     name: str
@@ -446,6 +452,23 @@ class ArgSpec:
     max_val: int | float | None = None
     choices: list[Any] | None = None
     default_error: str | None = None
+    short_name: str | None = None
+
+    @property
+    def cli_name(self) -> str:
+        """
+        The name as it is typed after ``--``. A leading underscore stays, as
+        ``---name`` would be hard to read.
+        """
+        return self.name[:1] + self.name[1:].replace("_", "-")
+
+    @property
+    def dashed_names(self) -> set[str]:
+        """
+        What can be typed to name the argument, such as ``-f`` and ``--file``.
+        """
+        short = {f"-{self.short_name}"} if self.short_name else set()
+        return short | {f"--{self.cli_name}"}
 
     def usable_default(self) -> str | None:
         """
@@ -2119,6 +2142,8 @@ def _build_tasks_from_merged(merged: MergedRecipe) -> dict[str, Task]:
         )
 
         if task.args:
+            _check_arg_names_are_unique(task.args, task_name)
+            _check_what_is_typed_means_one_arg(task.args, task_name)
             _check_case_sensitive_arg_collisions(task.args, task_name)
 
         tasks[task_name] = task
@@ -2569,6 +2594,66 @@ def _check_case_sensitive_arg_collisions(args: list[str], task_name: str) -> Non
             seen_lower[lower_name] = name
 
 
+def _check_arg_names_are_unique(
+    args: list[str | dict[str, Any]], task_name: str
+) -> None:
+    """
+    Check that no two arguments have the same name, which they also do if they
+    differ only in hyphens and underscores.
+
+    Raises:
+    ValueError: If two do
+    """
+    declared: dict[str, str] = {}
+    for arg in args:
+        declared_name = arg if isinstance(arg, str) else next(iter(arg))
+        written = without_short_name(declared_name).removeprefix("$")
+        name = arg_name_in_recipe(written)
+        other = declared.get(name)
+        if other == written:
+            raise ValueError(
+                f"Task '{task_name}': argument '{written}' is declared more than once"
+            )
+        if other is not None:
+            raise ValueError(
+                f"Task '{task_name}': '{other}' and '{written}' are the same "
+                f"argument, as hyphens in a name become underscores"
+            )
+        declared[name] = written
+
+
+def _check_what_is_typed_means_one_arg(
+    args: list[str | dict[str, Any]], task_name: str
+) -> None:
+    """
+    Check that no two arguments have the same short name, and that none has the
+    name that unsets a bool.
+
+    Raises:
+    ValueError: If two arguments clash
+    """
+    specs = [parse_arg_spec(arg) for arg in args]
+
+    by_short_name: dict[str, ArgSpec] = {}
+    for spec in specs:
+        if spec.short_name is None:
+            continue
+        other = by_short_name.setdefault(spec.short_name, spec)
+        if other is not spec:
+            raise ValueError(
+                f"Task '{task_name}': arguments '{other.cli_name}' and "
+                f"'{spec.cli_name}' both have the short name '{spec.short_name}'"
+            )
+
+    flags = {f"no-{s.cli_name}": s for s in specs if s.arg_type == "bool"}
+    for spec in specs:
+        if spec.cli_name in flags:
+            raise ValueError(
+                f"Task '{task_name}': argument '{spec.cli_name}' clashes with the "
+                f"--{spec.cli_name} that unsets '{flags[spec.cli_name].cli_name}'"
+            )
+
+
 _STATIC_RENDERABLE_PREFIXES = frozenset({"var", "env", "tt"})
 
 # A description or argument spec belongs to one known task, so it may name
@@ -2733,6 +2818,7 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     String format (simple names only):
     - Simple name: "argname"
     - Exported (becomes env var): "$argname"
+    - With a short name: "a|argname" or "$a|argname", in either format
 
     Dictionary format:
     - argname: { default: "value" }
@@ -2762,41 +2848,20 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     Raises:
     ValueError: If argument specification is invalid
     """
-    # Handle dictionary format: { argname: { type: ..., default: ... } }
+    is_exported, short_name, name = split_declared_name(arg_spec)
+    name = arg_name_in_recipe(name)
+
     if isinstance(arg_spec, dict):
-        # Extract the argument name and its configuration
-        arg_name, config = next(iter(arg_spec.items()))
-
-        # Check if argument is exported (name starts with $)
-        is_exported = arg_name.startswith("$")
-        if is_exported:
-            arg_name = arg_name[1:]  # Remove $ prefix
-
-        return _parse_arg_dict(arg_name, config, is_exported)
-
-    # Handle string format
-    # Check if argument is exported (starts with $)
-    is_exported = arg_spec.startswith("$")
-    if is_exported:
-        arg_spec = arg_spec[1:]  # Remove $ prefix
-
-    # String format only supports simple names (no = or :)
-    if "=" in arg_spec or ":" in arg_spec:
-        raise ValueError(
-            f"Invalid argument syntax: {'$' if is_exported else ''}{arg_spec}\n\n"
-            f"String format only supports simple argument names.\n"
-            f"Use YAML dict format for type annotations, defaults, or constraints:\n"
-            f"  args:\n"
-            f"    - {'$' if is_exported else ''}{arg_spec.split('=')[0].split(':')[0]}: {{ default: value }}"
+        config = next(iter(arg_spec.values()))
+        return replace(
+            _parse_arg_dict(name, config, is_exported), short_name=short_name
         )
-
-    name = arg_spec
-    arg_type = "str"
 
     # String format doesn't support min/max/choices/defaults
     return ArgSpec(
         name=name,
-        arg_type=arg_type,
+        short_name=short_name,
+        arg_type="str",
         default=None,
         is_exported=is_exported,
         min_val=None,
@@ -3251,16 +3316,23 @@ def _parse_named_dependency_args(
     spec_map = {spec.name: spec for spec in parsed_specs}
 
     # Validate all provided arg names exist
-    for arg_name in args_dict:
-        if arg_name not in spec_map:
+    given: dict[str, Any] = {}
+    for arg_name, value in args_dict.items():
+        name = arg_name_in_recipe(arg_name)
+        if name not in spec_map:
             raise ValueError(f"Task '{task_name}' has no argument named '{arg_name}'")
+        if name in given:
+            raise ValueError(
+                f"Task '{task_name}' is given argument '{name}' more than once"
+            )
+        given[name] = value
 
     # Build normalized args dict with defaults
     normalized_args = {}
     for spec in parsed_specs:
-        if spec.name in args_dict:
+        if spec.name in given:
             # Use provided value with type conversion (only convert strings)
-            value = args_dict[spec.name]
+            value = given[spec.name]
             if isinstance(value, str):
                 normalized_args[spec.name] = dependency_value(task_name, spec, value)
             else:
@@ -3497,15 +3569,154 @@ def _convert_arg_value(
         # name it does not know. Anything else is a fault in Tasktree, and
         # dressing it up as "invalid value" would send the user looking in
         # their recipe for a bug that is not there.
-        logger.error(f"[red]Invalid {what} for {spec.name}: {e}[/red]")
+        logger.error(f"[red]Invalid {what} for {spec.cli_name}: {e}[/red]")
         raise typer.Exit(1)
 
     if not spec.allows(converted):
-        logger.error(f"[red]Invalid {what} for {spec.name}: {converted!r}[/red]")
+        logger.error(f"[red]Invalid {what} for {spec.cli_name}: {converted!r}[/red]")
         _log_choices(logger, spec)
         raise typer.Exit(1)
 
     return converted
+
+
+def _names_after_dashes(parsed_specs: list[ArgSpec]) -> set[str]:
+    """
+    Every ``-n``, ``--name`` and ``--no-name`` that the arguments can be given as.
+    """
+    flags = {f"--no-{s.cli_name}" for s in parsed_specs if s.arg_type == "bool"}
+    return flags.union(*(s.dashed_names for s in parsed_specs))
+
+
+def _name_spelled_like(given_name: str, parsed_specs: list[ArgSpec]) -> str | None:
+    """
+    The name with two dashes that differs from the given one only in hyphens and
+    underscores, if there is one.
+    """
+    for name in _names_after_dashes(parsed_specs):
+        if name.startswith("--") and (
+            arg_name_in_recipe(name) == arg_name_in_recipe(given_name)
+        ):
+            return name
+    return None
+
+
+def _spec_named(
+    logger: Logger, parsed_specs: list[ArgSpec], given: str
+) -> ArgSpec:
+    """
+    The argument that a ``name=value``, or a name with dashes, is for.
+
+    Args:
+    logger: Logger interface for output
+    parsed_specs: The task's parsed argument specifications
+    given: The text from the command line
+
+    Raises:
+    typer.Exit: If the task has no argument of that name
+    """
+    given_name = given.split("=", 1)[0]
+    for spec in parsed_specs:
+        if given_name in spec.dashed_names:
+            return spec
+        if not given_name.startswith("-") and (
+            arg_name_in_recipe(given_name) == spec.name
+        ):
+            return spec
+
+    logger.error(f"[red]Unknown argument: {escape(given_name)}[/red]")
+    meant = _name_spelled_like(given_name, parsed_specs)
+    if meant is not None:
+        logger.error(f"Did you mean {escape(meant)}?")
+        raise typer.Exit(1)
+    logger.error("To pass it as a value, put it after '--':")
+    logger.error(f"  -- {escape(given)}")
+    raise typer.Exit(1)
+
+
+def _names_an_argument(word: str) -> bool:
+    """
+    Whether a word from the command line starts with the name of an argument,
+    rather than being a positional value.
+
+    A single dash needs a letter after it, as ``-5`` is a number and ``-`` often
+    means standard input.
+    """
+    return "=" in word or re.match(r"--|-[a-zA-Z]", word) is not None
+
+
+def _value_given(
+    logger: Logger, spec: ArgSpec, word: str, following: Iterator[str]
+) -> str:
+    """
+    The value for an argument that was named: the rest of the word after an
+    ``=``, or else the next word, which is taken from those following. A bool
+    never takes the next word, as its name is enough to set it.
+
+    Raises:
+    typer.Exit: If there is no next word
+    """
+    _, equals, value = word.partition("=")
+    if equals:
+        return value
+    if spec.arg_type == "bool":
+        return "true"
+    try:
+        return next(following)
+    except StopIteration:
+        logger.error(f"[red]No value given for argument: {spec.cli_name}[/red]")
+        raise typer.Exit(1)
+
+
+def _flag_unset_by(parsed_specs: list[ArgSpec], name: str) -> ArgSpec | None:
+    """
+    The bool argument that a ``--no-name`` unsets, or None if it is not one.
+    """
+    for spec in parsed_specs:
+        if spec.arg_type == "bool" and name == f"--no-{spec.cli_name}":
+            return spec
+    return None
+
+
+def _match_named(
+    logger: Logger, parsed_specs: list[ArgSpec], word: str, following: Iterator[str]
+) -> tuple[ArgSpec, str]:
+    """
+    The argument that a word names, and the value that it is given.
+
+    Raises:
+    typer.Exit: If the name is unknown, has no value, or has one and cannot
+    """
+    name, equals, _ = word.partition("=")
+    flag = _flag_unset_by(parsed_specs, name)
+    if flag is None:
+        spec = _spec_named(logger, parsed_specs, word)
+        return spec, _value_given(logger, spec, word, following)
+
+    if equals:
+        logger.error(f"[red]{name} does not take a value[/red]")
+        raise typer.Exit(1)
+    return flag, "false"
+
+
+def _log_how_to_give_a_flag_a_value(
+    logger: Logger, parsed_specs: list[ArgSpec], previous: str, word: str
+) -> None:
+    """
+    Explain an error that comes from ``--flag true``, where the value is read as
+    a positional one. Does nothing if that is not what was typed.
+
+    Args:
+    logger: Logger interface for output
+    parsed_specs: The task's parsed argument specifications
+    previous: The word before the one that the error is about
+    word: The word that the error is about
+    """
+    flags = (s for s in parsed_specs if s.arg_type == "bool")
+    if word.lower() in ("true", "false") and any(
+        previous in flag.dashed_names for flag in flags
+    ):
+        logger.error(f"Did you mean {previous}={word}?")
 
 
 def _match_given_args(
@@ -3514,8 +3725,10 @@ def _match_given_args(
     """
     Match the values given on the command line to the task's arguments.
 
-    Named values (``name=value``) are matched by name and the rest
-    positionally, in declaration order.
+    Named values (``name=value``, ``--name=value`` or ``--name value``) are
+    matched by name and the rest positionally, in declaration order. A bool can
+    also be given as ``--name`` or ``--no-name``. ``-n`` can stand for ``--name``
+    if it is the short name. Every word after a ``--`` is a positional value.
 
     Args:
     logger: Logger interface for output
@@ -3526,28 +3739,37 @@ def _match_given_args(
     Converted values for the arguments that were given, by name
 
     Raises:
-    typer.Exit: If a name is unknown, there are too many values, or a value
-    is invalid
+    typer.Exit: If a name is unknown, an argument is given more than once,
+    a name has no value, there are too many values, or a value is invalid
     """
     args_dict: dict[str, Any] = {}
     positional_index = 0
+    only_positional = False
+    previous = ""
 
-    for value_str in arg_values:
-        if "=" in value_str:
-            arg_name, arg_value = value_str.split("=", 1)
-            spec = next((s for s in parsed_specs if s.name == arg_name), None)
-            if spec is None:
-                logger.error(f"[red]Unknown argument: {arg_name}[/red]")
-                raise typer.Exit(1)
+    words = iter(arg_values)
+    for word in words:
+        if word == "--" and not only_positional:
+            only_positional = True
+            continue
+
+        if not only_positional and _names_an_argument(word):
+            spec, arg_value = _match_named(logger, parsed_specs, word, words)
         else:
             if positional_index >= len(parsed_specs):
                 logger.error("[red]Too many arguments[/red]")
                 raise typer.Exit(1)
             spec = parsed_specs[positional_index]
-            arg_value = value_str
+            arg_value = word
             positional_index += 1
 
+        if spec.name in args_dict:
+            logger.error(f"[red]Argument given more than once: {spec.cli_name}[/red]")
+            _log_how_to_give_a_flag_a_value(logger, parsed_specs, previous, word)
+            raise typer.Exit(1)
+
         args_dict[spec.name] = _convert_arg_value(logger, spec, arg_value, "value")
+        previous = word
 
     return args_dict
 
@@ -3573,7 +3795,7 @@ def _fill_missing_args(
         if spec.name in args_dict:
             continue
         if spec.default is None:
-            logger.error(f"[red]Missing required argument: {spec.name}[/red]")
+            logger.error(f"[red]Missing required argument: {spec.cli_name}[/red]")
             _log_choices(logger, spec)
             raise typer.Exit(1)
         try:

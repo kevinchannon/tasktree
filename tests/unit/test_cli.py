@@ -147,6 +147,250 @@ class TestParseTaskArgs(unittest.TestCase):
             {"environment": "production", "region": "us-east-1", "verbose": True},
         )
 
+    def test_a_name_can_be_given_with_dashes(self):
+        """
+        Test that --name=value sets the argument, whatever the value contains.
+        """
+        for value in ("production", "", "a=b", "--verbose", "two words"):
+            with self.subTest(value=value):
+                result = parse_task_args(
+                    logger_stub, ["environment"], [f"--environment={value}"]
+                )
+
+                self.assertEqual(result, {"environment": value})
+
+    def test_a_value_can_follow_its_name(self):
+        """
+        Test that the word after --name is its value, whatever it looks like.
+        """
+        for value in ("production", "", "a=b", "--verbose", "--region", "--"):
+            with self.subTest(value=value):
+                result = parse_task_args(
+                    logger_stub,
+                    ["environment", {"region": {"default": "us-west-1"}}],
+                    ["--environment", value],
+                )
+
+                self.assertEqual(
+                    result, {"environment": value, "region": "us-west-1"}
+                )
+
+    def test_a_value_that_follows_its_name_is_not_positional(self):
+        """
+        Test that the words after it are still matched in declaration order.
+        """
+        result = parse_task_args(
+            logger_stub,
+            ["environment", "region"],
+            ["--region", "us-east-1", "production"],
+        )
+
+        self.assertEqual(result, {"environment": "production", "region": "us-east-1"})
+
+    def test_everything_after_two_dashes_is_a_positional_value(self):
+        """
+        Test that what looks like a name is a value once -- has been given.
+        """
+        for value in ("--verbose", "--environment=x", "environment=x", "--", "x"):
+            with self.subTest(value=value):
+                result = parse_task_args(
+                    logger_stub,
+                    ["environment", "region"],
+                    ["--region", "us-east-1", "--", value],
+                )
+
+                self.assertEqual(
+                    result, {"environment": value, "region": "us-east-1"}
+                )
+
+    def test_positional_values_carry_on_after_two_dashes(self):
+        """
+        Test that -- is not a value itself, and does not restart the order.
+        """
+        result = parse_task_args(
+            logger_stub, ["environment", "region"], ["production", "--", "--west"]
+        )
+
+        self.assertEqual(result, {"environment": "production", "region": "--west"})
+
+    def test_a_bool_can_be_set_and_unset_as_a_flag(self):
+        """
+        Test that the name is enough for a bool, whatever its default.
+        """
+        given = {
+            "--verbose": True,
+            "--no-verbose": False,
+            "--verbose=true": True,
+            "--verbose=false": False,
+        }
+
+        for default in (True, False):
+            for word, expected in given.items():
+                with self.subTest(word, default=default):
+                    result = parse_task_args(
+                        logger_stub, [{"verbose": {"default": default}}], [word]
+                    )
+
+                    self.assertEqual(result, {"verbose": expected})
+
+    def test_a_flag_does_not_take_the_next_word(self):
+        """
+        Test that the word after a flag is still a positional value.
+        """
+        for word, expected in (("--verbose", True), ("--no-verbose", False)):
+            with self.subTest(word):
+                result = parse_task_args(
+                    logger_stub,
+                    ["environment", {"verbose": {"type": "bool"}}],
+                    [word, "production"],
+                )
+
+                self.assertEqual(
+                    result, {"environment": "production", "verbose": expected}
+                )
+
+    def test_misused_flags_are_errors(self):
+        """
+        Test that only a bool can be unset, only once, and without a value.
+        """
+        misused = {
+            "not a bool": ["--no-environment"],
+            "given a value": ["--no-verbose=true"],
+            "set and unset": ["--verbose", "--no-verbose"],
+        }
+        arg_specs = [
+            {"environment": {"default": "production"}},
+            {"verbose": {"default": False}},
+        ]
+
+        for description, arg_values in misused.items():
+            with self.subTest(description), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, arg_specs, arg_values)
+
+    def test_hyphens_and_underscores_name_the_same_argument(self):
+        """
+        Test that the result has underscores, however the name was declared.
+        """
+        for declared in ("dry-run", "dry_run"):
+            for words in (["--dry-run=x"], ["--dry-run", "x"], ["dry-run=x"], ["dry_run=x"]):
+                with self.subTest(declared=declared, words=words):
+                    result = parse_task_args(logger_stub, [declared], words)
+
+                    self.assertEqual(result, {"dry_run": "x"})
+
+    def test_a_flag_is_unset_by_its_hyphenated_name(self):
+        """
+        Test that --no- goes with the name as it is typed.
+        """
+        result = parse_task_args(
+            logger_stub, [{"dry_run": {"default": True}}], ["--no-dry-run"]
+        )
+
+        self.assertEqual(result, {"dry_run": False})
+
+    def test_underscores_are_not_accepted_after_dashes(self):
+        """
+        Test that there is one way to write a name after --.
+        """
+        for word in ("--dry_run", "--dry_run=true", "--no-dry_run"):
+            with self.subTest(word), self.assertRaises(typer.Exit):
+                parse_task_args(
+                    logger_stub, [{"dry-run": {"default": False}}], [word]
+                )
+
+    def test_a_short_name_can_be_given(self):
+        """
+        Test that what follows -f is its value, whatever it looks like.
+        """
+        for words in (["-f", "x"], ["-f=x"], ["-f", "-5"], ["-f", "--force"], ["-f="]):
+            with self.subTest(words):
+                result = parse_task_args(
+                    logger_stub, ["f|file", {"F|force": {"default": "no"}}], words
+                )
+
+                value = words[1] if len(words) > 1 else words[0].removeprefix("-f=")
+                self.assertEqual(result, {"file": value, "force": "no"})
+
+    def test_short_names_keep_their_case(self):
+        """
+        Test that -f and -F set different arguments.
+        """
+        result = parse_task_args(
+            logger_stub, ["f|file", "F|force"], ["-F", "yes", "-f", "x"]
+        )
+
+        self.assertEqual(result, {"file": "x", "force": "yes"})
+
+    def test_a_short_name_sets_a_bool(self):
+        """
+        Test that -v does not take the next word.
+        """
+        result = parse_task_args(
+            logger_stub, [{"v|verbose": {"type": "bool"}}, "file"], ["-v", "file=x"]
+        )
+
+        self.assertEqual(result, {"verbose": True, "file": "x"})
+
+    def test_a_name_of_one_letter_can_have_one_dash_or_two(self):
+        """
+        Test that the letter is both the name and the short name.
+        """
+        for words in (["-n", "3"], ["--n", "3"], ["n=3"]):
+            with self.subTest(words):
+                result = parse_task_args(logger_stub, ["n"], words)
+
+                self.assertEqual(result, {"n": "3"})
+
+    def test_numbers_and_a_dash_are_not_names(self):
+        """
+        Test that a dash only starts a name if a letter follows it.
+        """
+        for value in ("-5", "-.5", "-"):
+            with self.subTest(value):
+                result = parse_task_args(logger_stub, ["f|file"], [value])
+
+                self.assertEqual(result, {"file": value})
+
+    def test_what_a_short_name_cannot_do(self):
+        """
+        Test that near misses are errors, not positional values.
+        """
+        arg_specs = [
+            {"f|file": {"default": "x"}},
+            {"v|verbose": {"default": False}},
+            {"_z": {"default": "x"}},
+        ]
+        for word in ("-x", "-vf", "-fvalue", "-file=x", "f=x", "--f=x", "-h", "-z=x"):
+            with self.subTest(word), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, arg_specs, [word])
+
+    def test_an_unknown_name_with_dashes_is_an_error(self):
+        """
+        Test that an unknown name is not taken as a value.
+        """
+        for arg_values in (["--region=us-east-1"], ["--region", "x"], ["--region"]):
+            with self.subTest(arg_values), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, ["environment"], arg_values)
+
+    def test_an_argument_cannot_be_set_twice(self):
+        """
+        Test that no combination of forms lets a later value replace an earlier.
+        """
+        # A default for region, so that leaving it out is not the error
+        arg_specs = ["e|environment", {"region": {"default": "us-west-1"}}]
+        given_twice = {
+            "named then positional": ["environment=production", "staging"],
+            "positional then named": ["production", "environment=staging"],
+            "named twice": ["environment=production", "environment=staging"],
+            "named in two forms": ["environment=production", "--environment=staging"],
+            "short and long": ["-e=production", "--environment=staging"],
+            "same value": ["environment=production", "environment=production"],
+        }
+
+        for description, arg_values in given_twice.items():
+            with self.subTest(description), self.assertRaises(typer.Exit):
+                parse_task_args(logger_stub, arg_specs, arg_values)
+
 
 class TestLogLevelParsing(unittest.TestCase):
     """

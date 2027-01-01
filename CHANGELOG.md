@@ -3,6 +3,38 @@
 User-visible changes. GitHub releases list the merged pull requests; this file
 says what changes for someone using `tt`.
 
+## 1.8.0
+
+### Giving arguments to tasks
+
+- **Arguments can be given as `--name value` or `--name=value`**, as well as
+  `name=value`.
+- **A `bool` argument is a flag**: `--name` sets it and `--no-name` unsets it.
+- **Arguments can have short names.** Declare `f|file` to use `-f value`.
+- **Arguments can have hyphens in their names.** `out-dir` is `--out-dir` on the
+  command line and `{{ arg.out_dir }}` in the recipe, where it could not be used
+  before. `tt --list` and error messages show the name with hyphens, even if it
+  is declared as `out_dir`.
+
+Some commands and recipes that worked before need to change:
+
+- **Text that starts with `--`, or with a dash and a letter, is the name of an
+  argument.** To give it as a positional value, put it after `--`, as in
+  `tt test -- --verbose`, or name the argument, as in `tt test flags=--verbose`.
+- **Giving an argument two values is an error.** The last one was used, and the
+  others were ignored.
+- **An exported argument with a hyphen in its name has an underscore in the
+  environment**: `$dry-run` sets `dry_run`, not `dry-run`.
+- **An argument's name can only have letters, digits, hyphens and underscores**,
+  and cannot start with a hyphen. Declare `file`, not `--file`. Editors that use
+  the schema point out a name that is not valid.
+- **These cannot be declared in the same task**: two arguments with the same
+  name, two whose names differ only in hyphens and underscores, and `no-name`
+  next to a `bool` called `name`.
+
+A task that has an argument with a hyphen in its name may run once more after
+you upgrade.
+
 ## 1.7.0
 
 ### Updating runner images

@@ -9,6 +9,8 @@ from pathlib import Path
 import jsonschema
 import yaml
 
+from tasktree.parser import parse_arg_spec
+
 REPO_ROOT = Path(__file__).parents[2]
 SCHEMA_PATH = REPO_ROOT / "schema" / "tasktree-schema.json"
 FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures"
@@ -215,6 +217,47 @@ class TestVariableSchema(unittest.TestCase):
     def test_list_value_invalid(self):
         with self.assertRaises(jsonschema.ValidationError):
             _validate({"variables": {"parts": ["a", "b"]}})
+
+
+class TestArgNameSchema(unittest.TestCase):
+    """
+    Tests for the names an argument can be declared with, which an editor can
+    only report if the schema states them.
+    """
+
+    GOOD = (
+        "a", "h", "file", "out-dir", "out_dir", "_x", "a--b", "x2", "2fa", "été",
+        "$server", "f|file", "$f|file", "F|file", "H|host", "$d|dry-run",
+    )
+    BAD = (
+        "", "$", "--foo", "-x", "$-x", "a b", "a.b", "a/b", "a=1", "a:int", "$$a",
+        "h|host", "|file", "f|", "fi|file", "f|g", "5|five", "f|a|b", "f|--file",
+        "f|$file",
+    )
+
+    def test_names(self):
+        for valid, names in ((True, self.GOOD), (False, self.BAD)):
+            for name in names:
+                for arg in (name, {name: {"default": "x"}}):
+                    with self.subTest(arg):
+                        recipe = {"tasks": {"t": {"cmd": "x", "args": [arg]}}}
+                        if valid:
+                            _validate(recipe)
+                        else:
+                            with self.assertRaises(jsonschema.ValidationError):
+                                _validate(recipe)
+
+    def test_the_parser_agrees(self):
+        """An editor must not accept what tt rejects, or the other way round."""
+        for valid, names in ((True, self.GOOD), (False, self.BAD)):
+            for name in names:
+                for arg in (name, {name: {"default": "x"}}):
+                    with self.subTest(arg):
+                        if valid:
+                            parse_arg_spec(arg)
+                        else:
+                            with self.assertRaises(ValueError):
+                                parse_arg_spec(arg)
 
 
 class TestTypedFieldsRejectTemplates(unittest.TestCase):

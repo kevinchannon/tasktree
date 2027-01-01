@@ -4,6 +4,7 @@ Tests for parser module.
 
 import os
 import platform
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -124,6 +125,100 @@ args:
         data = yaml.safe_load(yaml_text)
         self.assertEqual(data["args"][0], "$server")
         self.assertEqual(data["args"][1], "environment")
+
+
+class TestShortArgNames(unittest.TestCase):
+    """
+    Test the short name of an argument, declared as in f|file.
+    """
+
+    def test_short_name_is_split_from_the_name(self):
+        """
+        Test every form that an argument can be declared in.
+        """
+        for declared in ("f|file", {"f|file": {"type": "path"}}):
+            with self.subTest(declared):
+                spec = parse_arg_spec(declared)
+
+                self.assertEqual((spec.short_name, spec.name), ("f", "file"))
+                self.assertFalse(spec.is_exported)
+
+        for declared in ("$d|dry-run", {"$d|dry-run": {"default": "x"}}):
+            with self.subTest(declared):
+                spec = parse_arg_spec(declared)
+
+                self.assertEqual((spec.short_name, spec.name), ("d", "dry_run"))
+                self.assertTrue(spec.is_exported)
+
+    def test_a_name_of_one_letter_is_its_own_short_name(self):
+        """
+        Test that -h is still left for help, and that a digit is not a letter.
+        """
+        for name, short_name in {"n": "n", "h": None, "5": None, "file": None}.items():
+            with self.subTest(name):
+                self.assertEqual(parse_arg_spec(name).short_name, short_name)
+
+    def test_names_that_are_not_one_letter_and_a_longer_name(self):
+        """
+        Test that the error says what was written.
+        """
+        bad = ("|file", "f|", "fi|file", "file|f", "f|g", "5|five", "-|x-y", "f|a|b", "é|été")
+        for declared in bad:
+            with self.subTest(declared):
+                with self.assertRaisesRegex(ValueError, re.escape(f"'{declared}'")):
+                    parse_arg_spec(declared)
+
+    def test_short_name_for_help_is_reserved(self):
+        """
+        Test that the error says why, as h is a letter.
+        """
+        with self.assertRaisesRegex(ValueError, "-h is for help"):
+            parse_arg_spec("h|host")
+
+
+class TestArgNamesThatCannotBeUsed(unittest.TestCase):
+    """
+    Test the names that could not be typed, or used in a template.
+    """
+
+    def test_dashes_before_the_name(self):
+        """
+        Test that the error gives the name to declare instead.
+        """
+        names = {
+            "--foo": "foo",
+            "-x": "x",
+            "$--out-dir": "$out-dir",
+            "f|--file": "f|file",
+            "$f|-file": "$f|file",
+        }
+        for declared, instead in names.items():
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    with self.assertRaises(ValueError) as raised:
+                        parse_arg_spec(arg)
+
+                    self.assertIn(f"'{declared}'", str(raised.exception))
+                    self.assertIn(f"Declare it as '{instead}'", str(raised.exception))
+
+    def test_spaces_and_punctuation(self):
+        """
+        Test that the error says what a name can have in it.
+        """
+        for declared in ("a b", "a.b", "a/b", "f|a b", "$$a", "f|$file", "a\n", "", "$", "--"):
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    with self.assertRaisesRegex(ValueError, "letters, digits, hyphens"):
+                        parse_arg_spec(arg)
+
+    def test_names_that_can_be_used(self):
+        """
+        Test that the rule is no stricter than it needs to be.
+        """
+        for declared in ("a", "out-dir", "out_dir", "_x", "a--b", "x2", "2fa", "été"):
+            for arg in (declared, {declared: {"default": "x"}}):
+                with self.subTest(arg):
+                    self.assertEqual(parse_arg_spec(arg).name, declared.replace("-", "_"))
 
 
 class TestParseArgSpecYAML(unittest.TestCase):

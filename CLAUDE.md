@@ -90,6 +90,7 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--pull-runners`, `--check-runner-updates`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
 - **`src/tasktree/cli_commands/runner_images.py`** (~380 lines): Finds the images that a recipe's runners use, without building the recipe. `pull_runners.py` and `check_runners.py` both start from it, so they cover the same runners
 - **`src/tasktree/state.py`** (~320 lines): Where each recipe's state file goes (`.tasktree/state/`), taking over the `.tasktree-state` of older versions, task execution state tracking, name-aware pruning
+- **`src/tasktree/arg_names.py`** (~130 lines): Which names an argument can be declared with, and how one (`$f|out-dir`) splits into the names used in recipes and on the command line, shared by the parser, the hasher, the schema's error messages and the language server. The schema's `argName` pattern states the same rule for editors
 - **`src/tasktree/types.py`** (~180 lines): Custom Click parameter types for argument validation (hostname, email, IP, IPv4, IPv6, datetime)
 - **`src/tasktree/nix.py`** (~170 lines): Nix devShell realisation for `type: nix` runners
 - **`src/tasktree/temp_script.py`** (~150 lines): Writes a task's command to a temporary script for the interpreter to run
@@ -227,7 +228,7 @@ tasks:
     runner: runner-name  # Reference to runner definition, or a full inline runner definition
     interpreter: name  # Interpreter override: a name from 'interpreters', an inline {cmd, ext?, preamble?} definition, or {use: name}
     args:
-      - name: arg-name
+      - name: arg-name  # 'a|arg-name' gives it the short name -a; {{ arg.arg_name }} in templates
         type: str|int|float|bool|path|datetime|hostname|email|ip|ipv4|ipv6
         default: value
         choices: [option1, option2]  # Optional constraint
