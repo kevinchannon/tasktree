@@ -72,6 +72,33 @@ def _without_short_name(arg: str | dict[str, Any]) -> str | dict[str, Any]:
     return {without_short_name(name): config for name, config in arg.items()}
 
 
+def without_description(arg: str | dict[str, Any]) -> str | dict[str, Any]:
+    """
+    An argument without its description, which only says what it is for.
+
+    One that has nothing else is the same argument as its name alone.
+    """
+    if isinstance(arg, str):
+        return arg
+    name, config = next(iter(arg.items()))
+    if "desc" not in config:
+        return arg
+    rest = {key: value for key, value in config.items() if key != "desc"}
+    return {name: rest} if rest else name
+
+
+def _what_matters_of_args(
+    args: list[str | dict[str, Any]],
+) -> list[str | dict[str, Any]]:
+    """
+    The arguments without what cannot change how the task runs.
+    """
+    return [
+        _without_short_name(without_description(arg))
+        for arg in _normalize_choices_lists(args)
+    ]
+
+
 def _serialize_outputs_for_hash(outputs: list[str | dict[str, str]]) -> list[str]:
     """
     Serialize outputs to consistent list of strings for hashing.
@@ -134,10 +161,7 @@ def hash_task(
         "cmd": cmd,
         "outputs": _serialize_outputs_for_hash(outputs),
         "working_dir": working_dir,
-        "args": sorted(
-            map(_without_short_name, _normalize_choices_lists(args)),
-            key=_arg_sort_key,
-        ),
+        "args": sorted(_what_matters_of_args(args), key=_arg_sort_key),
         "env": env,
         "interpreter": interpreter,
     }

@@ -23,6 +23,7 @@ from tasktree.arg_names import (
     split_declared_name,
     without_short_name,
 )
+from tasktree.hasher import without_description
 from tasktree.logging import Logger
 from tasktree.types import get_click_type, is_among
 from tasktree.process_runner import TaskOutputTypes
@@ -442,6 +443,7 @@ class ArgSpec:
     default_error: Why the default could not be rendered, if it could not.
     'default' then holds it as written, and must be taken with usable_default
     short_name: The letter that can be typed after one dash (None if there is none)
+    desc: What the argument is for (empty if it does not say)
     """
 
     name: str
@@ -453,6 +455,7 @@ class ArgSpec:
     choices: list[Any] | None = None
     default_error: str | None = None
     short_name: str | None = None
+    desc: str = ""
 
     @property
     def cli_name(self) -> str:
@@ -469,6 +472,13 @@ class ArgSpec:
         """
         short = {f"-{self.short_name}"} if self.short_name else set()
         return short | {f"--{self.cli_name}"}
+
+    @property
+    def unset_name(self) -> str | None:
+        """
+        What can be typed to unset the argument, if it is a bool.
+        """
+        return f"--no-{self.cli_name}" if self.arg_type == "bool" else None
 
     def usable_default(self) -> str | None:
         """
@@ -597,7 +607,9 @@ class Recipe:
         if raw_task is None:
             return {}
 
-        subtrees: list[Any] = [raw_task]
+        # A description does not change what the task does
+        args = list(map(without_description, raw_task.get("args") or []))
+        subtrees: list[Any] = [{**raw_task, "args": args}]
         raw_runner = (self._original_yaml_data.get("runners") or {}).get(runner_name)
         if raw_runner is not None:
             subtrees.append(raw_runner)
@@ -2791,8 +2803,12 @@ def render_arg_spec(
         where_in_task = f"{where}, argument '{arg_name}'"
         if isinstance(details, dict):
             rendered[arg_name] = {
+                key: _render_if_possible(
+                    value, variables, builtins or {}, templates or {}
+                )
+                if key == "desc"
                 # Whoever takes a default that failed names the argument
-                key: _render_default(value, variables, builtins, where, templates)
+                else _render_default(value, variables, builtins, where, templates)
                 if key == "default"
                 else map_strings(
                     value,
@@ -2854,7 +2870,9 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     if isinstance(arg_spec, dict):
         config = next(iter(arg_spec.values()))
         return replace(
-            _parse_arg_dict(name, config, is_exported), short_name=short_name
+            _parse_arg_dict(name, config, is_exported),
+            short_name=short_name,
+            desc=config.get("desc", ""),
         )
 
     # String format doesn't support min/max/choices/defaults
@@ -3584,7 +3602,7 @@ def _names_after_dashes(parsed_specs: list[ArgSpec]) -> set[str]:
     """
     Every ``-n``, ``--name`` and ``--no-name`` that the arguments can be given as.
     """
-    flags = {f"--no-{s.cli_name}" for s in parsed_specs if s.arg_type == "bool"}
+    flags = {s.unset_name for s in parsed_specs if s.unset_name}
     return flags.union(*(s.dashed_names for s in parsed_specs))
 
 
@@ -3634,6 +3652,9 @@ def _spec_named(
     raise typer.Exit(1)
 
 
+_HELP_NAMES = frozenset({"--help", "-h"})
+
+
 def _names_an_argument(word: str) -> bool:
     """
     Whether a word from the command line starts with the name of an argument,
@@ -3643,6 +3664,39 @@ def _names_an_argument(word: str) -> bool:
     means standard input.
     """
     return "=" in word or re.match(r"--|-[a-zA-Z]", word) is not None
+
+
+def may_ask_for_help(words: list[str]) -> bool:
+    """
+    Whether what was typed after a task's name has a ``--help`` or ``-h`` in it.
+
+    It may still be the value of an argument: see asks_for_help.
+    """
+    return not _HELP_NAMES.isdisjoint(words)
+
+
+def asks_for_help(parsed_specs: list[ArgSpec], words: list[str]) -> bool:
+    """
+    Whether what was typed after a task's name asks for its help.
+
+    A ``--help`` or ``-h`` does, unless it comes after a ``--``, or is where an
+    argument that was just named has its value. Nothing else has to be valid.
+    """
+    takes_next_word = {
+        name
+        for spec in parsed_specs
+        if spec.arg_type != "bool"
+        for name in spec.dashed_names
+    }
+    following = iter(words)
+    for word in following:
+        if word == "--":
+            return False
+        if word in _HELP_NAMES:
+            return True
+        if word in takes_next_word:
+            next(following, None)
+    return False
 
 
 def _value_given(
@@ -3673,7 +3727,7 @@ def _flag_unset_by(parsed_specs: list[ArgSpec], name: str) -> ArgSpec | None:
     The bool argument that a ``--no-name`` unsets, or None if it is not one.
     """
     for spec in parsed_specs:
-        if spec.arg_type == "bool" and name == f"--no-{spec.cli_name}":
+        if name == spec.unset_name:
             return spec
     return None
 

@@ -38,7 +38,7 @@ def split_declared_name(arg: str | dict[str, Any]) -> tuple[bool, str | None, st
     arg: The argument as declared, which is its name or has that as its key
 
     Raises:
-    ValueError: If the name could not be typed, or used in a template
+    ValueError: If the name could not be typed or used in a template, or is reserved
     """
     declared = arg if isinstance(arg, str) else next(iter(arg))
     if isinstance(arg, str):
@@ -62,6 +62,8 @@ def _check_has_no_settings(declared: str) -> None:
 
 
 def _check_name(name: str, declared: str) -> None:
+    if name == "help":
+        raise ValueError(f"Invalid argument name '{declared}': --help is for help")
     if _NAME.fullmatch(name):
         return
 

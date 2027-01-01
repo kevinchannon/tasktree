@@ -268,6 +268,10 @@
                     "additionalProperties": {
                       "type": "object",
                       "properties": {
+                        "desc": {
+                          "type": "string",
+                          "description": "What the argument is for"
+                        },
                         "type": {
                           "type": "string",
                           "enum": ["int", "float", "bool", "str", "path", "datetime", "ip", "ipv4", "ipv6", "email", "hostname"],
@@ -376,8 +380,8 @@
   "$defs": {
     "argName": {
       "description": "Name of a task argument, as in 'file', '$file', 'f|file' or '$f|file'",
-      "pattern": "^\\$?([A-Za-gi-z]\\|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]+|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]*)$",
-      "patternErrorMessage": "Use letters, digits, hyphens and underscores, without dashes before the name. A '$' exports the argument, and a short name is one letter, as in 'f|file' or '$f|file'. 'h' cannot be a short name."
+      "pattern": "^(?!\\$?([A-Za-z]\\|)?help$)\\$?([A-Za-gi-z]\\|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]+|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]*)$",
+      "patternErrorMessage": "Use letters, digits, hyphens and underscores, without dashes before the name. A '$' exports the argument, and a short name is one letter, as in 'f|file' or '$f|file'. 'h' cannot be a short name, and 'help' cannot be a name."
     },
     "plainValue": {
       "description": "Text, a number or true/false. Dates need quotes",

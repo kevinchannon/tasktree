@@ -23,6 +23,7 @@ from tasktree.cli_commands.list_tasks import list_tasks
 from tasktree.cli_commands.pull_runners import pull_runners
 from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
+from tasktree.cli_commands.task_help import shows_help_instead_of_running
 from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
 from tasktree.parser import LoadedRecipe, load_recipe
@@ -281,6 +282,7 @@ def main(
 
     tt build                     # Run the 'build' task
     tt deploy prod region=us-1   # Run 'deploy' with arguments
+    tt deploy --help             # Show the arguments of 'deploy'
     tt --list                    # List all tasks
     tt --tree test               # Show dependency tree for 'test'
     """
@@ -328,6 +330,8 @@ def main(
     if task_args and not _lists_instead_of_running(
         logger, task_args, loaded, run_flags
     ):
+        if loaded and shows_help_instead_of_running(logger, task_args, loaded):
+            raise typer.Exit()
         # --only implies --force
         force_execution = force or only or False
         execute_dynamic_task(

@@ -152,6 +152,59 @@ class TestVariableChangesTriggerReruns(HashSensitivityTestCase):
         self.assert_ran(output, result)
 
 
+class TestArgDescriptionsDoNotTriggerReruns(HashSensitivityTestCase):
+    """
+    The description of an argument only says what it is for.
+    """
+
+    def _recipe(self, arg: str, where: str = "here") -> str:
+        return (
+            f"variables:\n  where: {where}\n"
+            "tasks:\n  build:\n    inputs: [src.txt]\n    outputs: [out.txt]\n"
+            f"    args:\n      - {arg}\n"
+            "    cmd: echo {{ arg.mode }} > out.txt\n"
+        )
+
+    def test_adding_and_changing_one_does_not_rerun(self):
+        self.write_recipe(self._recipe("mode: { default: fast }"))
+        result, output = self.run_task()
+        self.assert_ran(output, result)
+
+        for desc in ("How to build", "How to build it"):
+            self.write_recipe(
+                self._recipe(f"mode: {{ default: fast, desc: {desc} }}")
+            )
+            result, output = self.run_task()
+            self.assert_skipped(output, result)
+
+    def test_changing_a_variable_in_one_does_not_rerun(self):
+        arg = 'mode: { default: fast, desc: "Used {{ var.where }}" }'
+        self.write_recipe(self._recipe(arg))
+        result, output = self.run_task()
+        self.assert_ran(output, result)
+
+        self.write_recipe(self._recipe(arg, where="there"))
+        result, output = self.run_task()
+        self.assert_skipped(output, result)
+
+    def test_changing_a_variable_in_a_default_still_reruns(self):
+        arg = 'mode: { default: "{{ var.where }}", desc: "Used {{ var.where }}" }'
+        self.write_recipe(self._recipe(arg))
+        result, output = self.run_task()
+        self.assert_ran(output, result)
+
+        self.write_recipe(self._recipe(arg, where="there"))
+        result, output = self.run_task()
+        self.assert_ran(output, result)
+
+    def test_one_that_cannot_be_rendered_does_not_stop_the_task(self):
+        """As for the description of a task."""
+        arg = 'mode: { default: fast, desc: "Like {{ arg.other }}" }'
+        self.write_recipe(self._recipe(arg))
+        result, output = self.run_task()
+        self.assert_ran(output, result)
+
+
 class TestEnvChangesTriggerReruns(HashSensitivityTestCase):
     """
     New in slice 7: a referenced env var's value is part of the hash.

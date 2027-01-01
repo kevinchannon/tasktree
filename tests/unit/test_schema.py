@@ -228,11 +228,12 @@ class TestArgNameSchema(unittest.TestCase):
     GOOD = (
         "a", "h", "file", "out-dir", "out_dir", "_x", "a--b", "x2", "2fa", "été",
         "$server", "f|file", "$f|file", "F|file", "H|host", "$d|dry-run",
+        "helper", "no-help", "x|help-text",
     )
     BAD = (
         "", "$", "--foo", "-x", "$-x", "a b", "a.b", "a/b", "a=1", "a:int", "$$a",
         "h|host", "|file", "f|", "fi|file", "f|g", "5|five", "f|a|b", "f|--file",
-        "f|$file",
+        "f|$file", "help", "$help", "x|help", "$x|help",
     )
 
     def test_names(self):
@@ -258,6 +259,25 @@ class TestArgNameSchema(unittest.TestCase):
                         else:
                             with self.assertRaises(ValueError):
                                 parse_arg_spec(arg)
+
+
+class TestArgDescSchema(unittest.TestCase):
+    """
+    Tests for the description of an argument.
+    """
+
+    def _validate_desc(self, desc) -> None:
+        arg = {"file": {"desc": desc}}
+        _validate({"tasks": {"t": {"cmd": "x", "args": [arg]}}})
+
+    def test_text_valid(self):
+        self._validate_desc("What to read, such as {{ var.example }}")
+
+    def test_anything_else_invalid(self):
+        for desc in (1, True, ["a"], None):
+            with self.subTest(desc):
+                with self.assertRaises(jsonschema.ValidationError):
+                    self._validate_desc(desc)
 
 
 class TestTypedFieldsRejectTemplates(unittest.TestCase):
