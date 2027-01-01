@@ -56,3 +56,23 @@ class TestTaskArgSyntax(unittest.TestCase):
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("Argument given more than once: greeting", result.output)
         self.assertFalse(Path("greeting.txt").exists())
+
+    def test_a_name_can_be_given_with_dashes(self):
+        """
+        Test that --name=value reaches the task, and not the options of tt.
+        """
+        result = self._run("--name=Ada", "--greeting=good morning")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(Path("greeting.txt").read_text().strip(), "good morning Ada")
+
+    def test_unknown_name_with_dashes_says_how_to_pass_it_as_a_value(self):
+        """
+        Test that the error helps someone who meant the text as a value.
+        """
+        result = self._run("--colour=[red]")
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("Unknown argument: --colour", result.output)
+        self.assertIn("greeting=--colour=[red]", result.output)
+        self.assertFalse(Path("greeting.txt").exists())

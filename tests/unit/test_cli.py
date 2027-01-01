@@ -147,6 +147,25 @@ class TestParseTaskArgs(unittest.TestCase):
             {"environment": "production", "region": "us-east-1", "verbose": True},
         )
 
+    def test_a_name_can_be_given_with_dashes(self):
+        """
+        Test that --name=value sets the argument, whatever the value contains.
+        """
+        for value in ("production", "", "a=b", "--verbose", "two words"):
+            with self.subTest(value=value):
+                result = parse_task_args(
+                    logger_stub, ["environment"], [f"--environment={value}"]
+                )
+
+                self.assertEqual(result, {"environment": value})
+
+    def test_an_unknown_name_with_dashes_is_an_error(self):
+        """
+        Test that --name=value is not taken as a value if the name is unknown.
+        """
+        with self.assertRaises(typer.Exit):
+            parse_task_args(logger_stub, ["environment"], ["--region=us-east-1"])
+
     def test_an_argument_cannot_be_set_twice(self):
         """
         Test that no combination of forms lets a later value replace an earlier.
@@ -157,6 +176,7 @@ class TestParseTaskArgs(unittest.TestCase):
             "named then positional": ["environment=production", "staging"],
             "positional then named": ["production", "environment=staging"],
             "named twice": ["environment=production", "environment=staging"],
+            "named in two forms": ["environment=production", "--environment=staging"],
             "same value": ["environment=production", "environment=production"],
         }
 

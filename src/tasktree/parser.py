@@ -3508,14 +3508,43 @@ def _convert_arg_value(
     return converted
 
 
+def _spec_named(
+    logger: Logger, parsed_specs: list[ArgSpec], given: str
+) -> ArgSpec:
+    """
+    The argument that a ``name=value`` or ``--name=value`` is for.
+
+    Args:
+    logger: Logger interface for output
+    parsed_specs: The task's parsed argument specifications
+    given: The text from the command line
+
+    Raises:
+    typer.Exit: If the task has no argument of that name
+    """
+    given_name = given.split("=", 1)[0]
+    has_dashes = given_name.startswith("--")
+    name = given_name.removeprefix("--")
+
+    for spec in parsed_specs:
+        if spec.name == name:
+            return spec
+
+    logger.error(f"[red]Unknown argument: {escape(given_name)}[/red]")
+    if has_dashes:
+        logger.error("To pass it as a value, name the argument that it is for:")
+        logger.error(f"  {escape(f'{parsed_specs[0].name}={given}')}")
+    raise typer.Exit(1)
+
+
 def _match_given_args(
     logger: Logger, parsed_specs: list[ArgSpec], arg_values: list[str]
 ) -> dict[str, Any]:
     """
     Match the values given on the command line to the task's arguments.
 
-    Named values (``name=value``) are matched by name and the rest
-    positionally, in declaration order.
+    Named values (``name=value`` or ``--name=value``) are matched by name and
+    the rest positionally, in declaration order.
 
     Args:
     logger: Logger interface for output
@@ -3534,11 +3563,8 @@ def _match_given_args(
 
     for value_str in arg_values:
         if "=" in value_str:
-            arg_name, arg_value = value_str.split("=", 1)
-            spec = next((s for s in parsed_specs if s.name == arg_name), None)
-            if spec is None:
-                logger.error(f"[red]Unknown argument: {arg_name}[/red]")
-                raise typer.Exit(1)
+            spec = _spec_named(logger, parsed_specs, value_str)
+            arg_value = value_str.split("=", 1)[1]
         else:
             if positional_index >= len(parsed_specs):
                 logger.error("[red]Too many arguments[/red]")
