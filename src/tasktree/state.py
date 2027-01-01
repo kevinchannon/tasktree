@@ -327,6 +327,8 @@ class UnsavedState(StateManager):
     """
     State that is forgotten when the command ends, for running something that
     must leave no state file behind.
+
+    Every method of StateManager that uses its file has to be replaced here.
     """
 
     def __init__(self, logger: Optional[Logger] = None):

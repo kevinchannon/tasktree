@@ -117,7 +117,7 @@ def _given_flags(**flags: object) -> list[str]:
     """
     The command line spellings of the options that were given.
     """
-    return [f"--{name}" for name, value in flags.items() if value]
+    return [f"--{name.replace('_', '-')}" for name, value in flags.items() if value]
 
 
 def _why_nothing_runs(name: str, labels: frozenset[str], run_flags: list[str]) -> str:
@@ -297,7 +297,22 @@ def main(
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 
     if ad_hoc:
-        run_script(logger, task_args or [])
+        other_options = _given_flags(
+            list=list_opt,
+            show=show,
+            tree=tree,
+            tasks=tasks_file,
+            init=init,
+            clean=clean,
+            pull_runners=pull,
+            check_runner_updates=check_updates,
+            force=force,
+            only=only,
+            runner=runner,
+            interpreter=interpreter,
+            task_output=task_output,
+        )
+        run_script(logger, task_args or [], other_options)
         raise typer.Exit()
 
     if list_opt:

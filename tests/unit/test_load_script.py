@@ -38,8 +38,31 @@ class TestLoadScript(unittest.TestCase):
         """
         self.script.write_text("cmd: echo\ndeps: [a]\ninputs: [b]\n")
 
-        with self.assertRaisesRegex(ValueError, "cannot have 'deps', 'inputs'"):
+        with self.assertRaisesRegex(ValueError, "(?s)have 'deps'.*have 'inputs'"):
             load_script(self.script)
+
+    def test_refuses_what_is_not_a_script(self):
+        """
+        Test a missing file, and ones without what a script must have.
+        """
+        with self.assertRaisesRegex(ValueError, "Script not found"):
+            load_script(self.script)
+
+        for text in ("", "- a list", "desc: Nothing to run"):
+            with self.subTest(text):
+                self.script.write_text(text)
+                with self.assertRaisesRegex(ValueError, "must have a 'cmd' field"):
+                    load_script(self.script)
+
+    def test_mistakes_are_where_they_are_in_the_script(self):
+        """
+        Test that the task it becomes is not mentioned.
+        """
+        self.script.write_text("cmd: echo\nargs: [{ a: { typ: int } }]\n")
+
+        with self.assertRaises(ValueError) as caught:
+            load_script(self.script)
+        self.assertIn(f"{self.script}: args[0].a: ", str(caught.exception))
 
     def test_refuses_a_file_that_is_not_text(self):
         """

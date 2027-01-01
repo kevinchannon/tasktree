@@ -172,7 +172,9 @@ def config_runner_validator() -> Any:
     )
 
 
-def schema_error_message(error: "ValidationError", recipe_path: Path) -> str:
+def schema_error_message(
+    error: "ValidationError", recipe_path: Path, within: tuple[str, ...] = ()
+) -> str:
     """
     Render a schema validation failure as something a recipe author can act on.
 
@@ -183,11 +185,13 @@ def schema_error_message(error: "ValidationError", recipe_path: Path) -> str:
     Args:
     error: The validation error, ideally from jsonschema's best_match
     recipe_path: Path of the recipe being validated, for the message
+    within: The keys that lead to what is in the file, if it is only a part of
+    what was validated. They are left out of the location
 
     Returns:
     A one-or-two-line message naming the file, the location and the problem
     """
-    location = _recipe_location(error)
+    location = _recipe_location(list(error.absolute_path)[len(within) :])
     where = f"{recipe_path}: {location}" if location else str(recipe_path)
     message = f"{where}: {_plain_reason(error)}"
     hint = _remediation_hint(error)
@@ -224,14 +228,14 @@ def _remediation_hint(error: "ValidationError") -> str:
     return ""
 
 
-def _recipe_location(error: "ValidationError") -> str:
+def _recipe_location(path: list[str | int]) -> str:
     """
     Describe where the error is, the way the recipe is written: dotted for
     mapping keys, indexed for list entries, bracketed for names that already
     contain dots ('tasks[\'build.release\']').
     """
     location = ""
-    for part in error.absolute_path:
+    for part in path:
         if isinstance(part, int):
             location += f"[{part}]"
         elif "." in part:

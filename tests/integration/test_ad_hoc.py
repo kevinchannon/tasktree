@@ -221,4 +221,128 @@ class TestAdHoc(unittest.TestCase):
         """
         Test a command that exits with an error.
         """
-        self.assertNotEqual(self._run("cmd: exit 3").exit_code, 0)
+        self.assertEqual(self._run("cmd: exit 3").exit_code, 1)
+
+    def test_says_why_it_cannot_have_a_field(self):
+        """
+        Test those that a recipe or its tasks have, and that someone might try.
+        """
+        for field, reason in (
+            ("deps: [build]", "Run what it needs in 'cmd'"),
+            ("imports: []", "A script is one task"),
+            ("inputs: [a]", "A script runs every time"),
+            ("outputs: [a]", "A script runs every time"),
+            ("variables: { a: b }", "Set them in 'cmd'"),
+            ("working_dir: a", "use 'cd' in 'cmd'"),
+            ("task_output: none", "Redirect the output"),
+            ("private: true", "only makes a difference to a task in a recipe"),
+            ("pin_runner: true", "only makes a difference to a task in a recipe"),
+            ("nonsense: 1", "It can have 'desc', 'args', 'cmd'"),
+        ):
+            with self.subTest(field):
+                name = field.split(":")[0]
+                self._assert_refused(
+                    self._run(f"{SCRIPT}{field}\n"), f"cannot have '{name}'", reason
+                )
+
+    def test_says_why_a_template_cannot_use_something(self):
+        """
+        Test what templates in a recipe can use but those in a script cannot.
+        """
+        for name, reason in (
+            ("var.a", "A script has no variables"),
+            ("dep.a.outputs.b", "A script has no dependencies"),
+            ("self.inputs.a", "A script has no inputs or outputs"),
+        ):
+            for text in (
+                f"cmd: echo {{{{ {name} }}}} > out.txt",
+                f'args: [{{ a: {{ default: "{{{{ {name} }}}}" }} }}]\n'
+                "cmd: echo > out.txt",
+            ):
+                with self.subTest(text):
+                    self._assert_refused(
+                        self._run(text), f"cannot use '{name}'", reason
+                    )
+
+    def test_a_recipe_is_one_mistake(self):
+        """
+        Test that its other sections are not mentioned.
+        """
+        result = self._run("variables: { a: b }\ntasks: { build: { cmd: echo } }\n")
+
+        self._assert_refused(result, "cannot have 'tasks'", "tt --tasks <recipe> <task>")
+        self.assertNotIn("variables", result.output)
+
+    def test_mistakes_are_described_as_they_are_in_the_script(self):
+        """
+        Test that nothing hints at the recipe that it is turned into, whether or
+        not its name has a dot.
+        """
+        for name in ("greet", "greet.sh"):
+            for text, reason in (
+                ("args: 5", "args: 5 is not of type 'array'"),
+                ("args: [{ a: { typ: int } }]", "args[0].a: Additional properties"),
+                ("args: [{ a: { type: int, min: 5, max: 1 } }]", "must be less than"),
+                ("args: [{ help: {} }]", "help"),
+                ("desc: [1]", "desc: [1] is not of type 'string'"),
+            ):
+                with self.subTest(name=name, text=text):
+                    self.script = self.script.with_name(name)
+                    result = self._run(f"{text}\ncmd: echo > out.txt\n")
+
+                    self._assert_refused(result, reason)
+                    self.assertNotIn("recipe", result.output)
+                    self.assertNotIn("tasks", result.output)
+
+    def test_refuses_options_that_are_not_for_scripts(self):
+        """
+        Test that each is named, and that nothing else is done instead.
+        """
+        self.script.write_text(SCRIPT)
+        for options in (
+            ["--list"],
+            ["--show", "x"],
+            ["--tree", "x"],
+            ["--tasks", "x"],
+            ["--init"],
+            ["--clean"],
+            ["--pull-runners"],
+            ["--check-runner-updates"],
+            ["--force"],
+            ["--only"],
+            ["--runner", "x"],
+            ["--interpreter", "x"],
+            ["--task-output", "none"],
+        ):
+            for args in (["-a", *options], [*options, "-a"]):
+                with self.subTest(args):
+                    self._assert_refused(
+                        self._tt(*args, str(self.script)),
+                        f"--ad-hoc cannot be used with {options[0]}",
+                    )
+
+    def test_log_level_can_be_given(self):
+        """
+        Test the one other option that goes with a script.
+        """
+        self.script.write_text(SCRIPT)
+
+        result = self._tt("--log-level", "debug", "-a", str(self.script))
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(self._lines(), ["world false"])
+
+    def test_options_after_the_script_are_its_own(self):
+        """
+        Test arguments that have the same names as options of tt.
+        """
+        result = self._run(
+            "args: [{ l|list: { type: bool, default: no } }, { f|force: {} }]\n"
+            "cmd: echo {{ arg.list }} {{ arg.force }}>> out.txt\n",
+            "-l",
+            "--force",
+            "x",
+        )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(self._lines(), ["true x"])
