@@ -22,6 +22,7 @@ from tasktree.parser import (
     CircularImportError,
     ContainerisedRunner,
     DockerRunner,
+    EvalCommands,
     HostRunner,
     NixRunner,
     Recipe,
@@ -3897,6 +3898,59 @@ tasks:
             script_path_used = invocation[-1]
             # Verify the script file no longer exists (was cleaned up)
             self.assertFalse(os.path.exists(script_path_used), "Temp script was not deleted")
+
+
+class TestEvalCommands(unittest.TestCase):
+    """
+    Test that the command of each 'eval:' variable runs at most once.
+    """
+
+    def setUp(self):
+        """
+        Replace what runs a command.
+        """
+        running = patch("tasktree.parser._resolve_eval_variable")
+        self.run_command = running.start()
+        self.addCleanup(running.stop)
+        self.commands = EvalCommands()
+
+    def _output(self, name: str, command: str = "echo") -> str:
+        return self.commands.output(name, command, Path("tasktree.yaml"), {})
+
+    def test_output_is_remembered(self):
+        """
+        Test one with no output too, as that could look like nothing remembered.
+        """
+        for name, output in (("tag", "v1"), ("empty", "")):
+            with self.subTest(name):
+                self.run_command.reset_mock()
+                self.run_command.return_value = output
+
+                self.assertEqual([self._output(name), self._output(name)], [output] * 2)
+                self.run_command.assert_called_once_with(
+                    name, "echo", Path("tasktree.yaml"), {}
+                )
+
+    def test_failure_is_remembered(self):
+        """
+        Test that the error is given again, without running the command.
+        """
+        self.run_command.side_effect = ValueError("it failed")
+
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "it failed"):
+                self._output("tag")
+        self.run_command.assert_called_once()
+
+    def test_each_variable_has_its_own_output(self):
+        """
+        Test two with the same command.
+        """
+        self.run_command.side_effect = ["first", "second"]
+
+        self.assertEqual(self._output("one"), "first")
+        self.assertEqual(self._output("two"), "second")
+        self.assertEqual(self._output("one"), "first")
 
 
 class TestArgMinMax(unittest.TestCase):
