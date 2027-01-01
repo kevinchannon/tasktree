@@ -60,7 +60,8 @@ packages = ["src/tasktree"]
 
 # The page on PyPI is the user guide, with the changelog after it and a link to
 # that near the top. They are joined here so that `tt --docs`, which prints the
-# same guide, stays without them.
+# same guide, stays without them. The link goes just before the guide's logo, so
+# the text that finds the logo must match the guide.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
 

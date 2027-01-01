@@ -89,6 +89,10 @@ class TestWheelContents(unittest.TestCase):
         self.assertIn(CHANGELOG_LINK, page.splitlines()[:5])
         self.assertTrue(page.replace(f"{CHANGELOG_LINK}\n\n", "").startswith(readme))
 
+    def test_changelog_link_has_a_heading_to_go_to(self):
+        """PyPI makes the link's target from the text of the heading."""
+        self.assertIn("# Changelog", self._pypi_page().splitlines())
+
     def test_pypi_sidebar_links_to_the_changelog(self):
         links = self._metadata().get_all("Project-URL", [])
         self.assertTrue(any(link.startswith("Changelog, ") for link in links))
@@ -148,6 +152,14 @@ class TestSdistContents(unittest.TestCase):
             "the sdist must carry the authored schema, or a wheel built from "
             "it has nothing to force-include",
         )
+
+    def test_sdist_carries_the_changelog(self):
+        """A wheel built from the sdist needs it for the page on PyPI."""
+        with tarfile.open(self.sdist) as sdist:
+            changelogs = [
+                name for name in sdist.getnames() if name.endswith("/CHANGELOG.md")
+            ]
+        self.assertEqual(len(changelogs), 1)
 
 
 if __name__ == "__main__":
