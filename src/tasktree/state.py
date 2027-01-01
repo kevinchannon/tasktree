@@ -321,3 +321,26 @@ class StateManager:
 
         with open(self.state_path, "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
+
+
+class UnsavedState(StateManager):
+    """
+    State that is forgotten when the command ends, for running something that
+    must leave no state file behind.
+    """
+
+    def __init__(self, logger: Optional[Logger] = None):
+        # Nothing is read from or written to this path
+        super().__init__(Path(os.devnull), logger)
+
+    def load(self) -> None:
+        self._loaded = True
+
+    def save(self) -> None:
+        pass
+
+    def ensure_file_exists(self) -> None:
+        pass
+
+    def get_hash(self) -> str | None:
+        return None

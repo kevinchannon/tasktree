@@ -21,6 +21,7 @@ from tasktree.cli_commands.execute_dynamic_task import execute_dynamic_task
 from tasktree.cli_commands.init_recipe import init_recipe
 from tasktree.cli_commands.list_tasks import list_tasks
 from tasktree.cli_commands.pull_runners import pull_runners
+from tasktree.cli_commands.run_script import run_script
 from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.cli_commands.task_help import shows_help_instead_of_running
@@ -197,6 +198,12 @@ def main(
     tasks_file: Optional[str] = typer.Option(
         None, "--tasks", "-T", help="Path to recipe file (tasktree.yaml, *.tasks, etc.)"
     ),
+    ad_hoc: Optional[bool] = typer.Option(
+        None,
+        "--ad-hoc",
+        "-a",
+        help="Run a script: a file with the fields of one task; follow with its path, and then its arguments",
+    ),
     init: Optional[bool] = typer.Option(
         None, "--init", "-i", help="Create a blank tasktree.yaml"
     ),
@@ -288,6 +295,10 @@ def main(
     """
 
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
+
+    if ad_hoc:
+        run_script(logger, task_args or [])
+        raise typer.Exit()
 
     if list_opt:
         label = _optional_name(logger, "--list", "import label", task_args)
