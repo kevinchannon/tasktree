@@ -23,6 +23,7 @@ from tasktree.cli_commands.list_tasks import list_tasks
 from tasktree.cli_commands.pull_runners import pull_runners
 from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
+from tasktree.cli_commands.task_help import shows_help_instead_of_running
 from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
 from tasktree.parser import LoadedRecipe, load_recipe
@@ -328,6 +329,8 @@ def main(
     if task_args and not _lists_instead_of_running(
         logger, task_args, loaded, run_flags
     ):
+        if shows_help_instead_of_running(logger, task_args, tasks_file):
+            raise typer.Exit()
         # --only implies --force
         force_execution = force or only or False
         execute_dynamic_task(

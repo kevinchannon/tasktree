@@ -473,6 +473,13 @@ class ArgSpec:
         short = {f"-{self.short_name}"} if self.short_name else set()
         return short | {f"--{self.cli_name}"}
 
+    @property
+    def unset_name(self) -> str | None:
+        """
+        What can be typed to unset the argument, if it is a bool.
+        """
+        return f"--no-{self.cli_name}" if self.arg_type == "bool" else None
+
     def usable_default(self) -> str | None:
         """
         The default, for a caller about to give the argument that value.
@@ -3595,7 +3602,7 @@ def _names_after_dashes(parsed_specs: list[ArgSpec]) -> set[str]:
     """
     Every ``-n``, ``--name`` and ``--no-name`` that the arguments can be given as.
     """
-    flags = {f"--no-{s.cli_name}" for s in parsed_specs if s.arg_type == "bool"}
+    flags = {s.unset_name for s in parsed_specs if s.unset_name}
     return flags.union(*(s.dashed_names for s in parsed_specs))
 
 
@@ -3645,6 +3652,9 @@ def _spec_named(
     raise typer.Exit(1)
 
 
+_HELP_NAMES = frozenset({"--help", "-h"})
+
+
 def _names_an_argument(word: str) -> bool:
     """
     Whether a word from the command line starts with the name of an argument,
@@ -3654,6 +3664,39 @@ def _names_an_argument(word: str) -> bool:
     means standard input.
     """
     return "=" in word or re.match(r"--|-[a-zA-Z]", word) is not None
+
+
+def may_ask_for_help(words: list[str]) -> bool:
+    """
+    Whether what was typed after a task's name has a ``--help`` or ``-h`` in it.
+
+    It may still be the value of an argument: see asks_for_help.
+    """
+    return not _HELP_NAMES.isdisjoint(words)
+
+
+def asks_for_help(parsed_specs: list[ArgSpec], words: list[str]) -> bool:
+    """
+    Whether what was typed after a task's name asks for its help.
+
+    A ``--help`` or ``-h`` does, unless it comes after a ``--``, or is where an
+    argument that was just named has its value. Nothing else has to be valid.
+    """
+    takes_next_word = {
+        name
+        for spec in parsed_specs
+        if spec.arg_type != "bool"
+        for name in spec.dashed_names
+    }
+    following = iter(words)
+    for word in following:
+        if word == "--":
+            return False
+        if word in _HELP_NAMES:
+            return True
+        if word in takes_next_word:
+            next(following, None)
+    return False
 
 
 def _value_given(
@@ -3684,7 +3727,7 @@ def _flag_unset_by(parsed_specs: list[ArgSpec], name: str) -> ArgSpec | None:
     The bool argument that a ``--no-name`` unsets, or None if it is not one.
     """
     for spec in parsed_specs:
-        if spec.arg_type == "bool" and name == f"--no-{spec.cli_name}":
+        if name == spec.unset_name:
             return spec
     return None
 
