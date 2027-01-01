@@ -260,6 +260,25 @@ class TestArgNameSchema(unittest.TestCase):
                                 parse_arg_spec(arg)
 
 
+class TestArgDescSchema(unittest.TestCase):
+    """
+    Tests for the description of an argument.
+    """
+
+    def _validate_desc(self, desc) -> None:
+        arg = {"file": {"desc": desc}}
+        _validate({"tasks": {"t": {"cmd": "x", "args": [arg]}}})
+
+    def test_text_valid(self):
+        self._validate_desc("What to read, such as {{ var.example }}")
+
+    def test_anything_else_invalid(self):
+        for desc in (1, True, ["a"], None):
+            with self.subTest(desc):
+                with self.assertRaises(jsonschema.ValidationError):
+                    self._validate_desc(desc)
+
+
 class TestTypedFieldsRejectTemplates(unittest.TestCase):
     """
     Typed (non-string) fields keep their native type in the schema.

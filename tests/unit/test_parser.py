@@ -176,6 +176,35 @@ class TestShortArgNames(unittest.TestCase):
             parse_arg_spec("h|host")
 
 
+class TestArgDescriptions(unittest.TestCase):
+    """
+    Test the description of an argument.
+    """
+
+    def test_description_is_kept_and_changes_nothing_else(self):
+        """
+        Test that the type is still worked out from the other fields.
+        """
+        spec = parse_arg_spec({"n|count": {"default": 3, "desc": "How many"}})
+
+        self.assertEqual(spec.desc, "How many")
+        self.assertEqual((spec.name, spec.arg_type, spec.default), ("count", "int", "3"))
+
+    def test_exported_argument_can_have_one(self):
+        """
+        Test that it is not refused as a type is.
+        """
+        self.assertEqual(parse_arg_spec({"$host": {"desc": "Where"}}).desc, "Where")
+
+    def test_there_is_none_by_default(self):
+        """
+        Test both ways of declaring an argument.
+        """
+        for arg in ("count", {"count": {"type": "int"}}):
+            with self.subTest(arg):
+                self.assertEqual(parse_arg_spec(arg).desc, "")
+
+
 class TestArgNamesThatCannotBeUsed(unittest.TestCase):
     """
     Test the names that could not be typed, or used in a template.

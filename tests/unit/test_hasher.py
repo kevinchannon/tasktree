@@ -76,6 +76,22 @@ class TestHasher(unittest.TestCase):
         )
         self.assertNotEqual(hash_of("f|file"), hash_of("f|folder"))
 
+    def test_hash_task_ignores_descriptions_of_args(self):
+        """
+        Test that describing an argument does not make a task run again.
+        """
+
+        def hash_of(arg) -> str:
+            return hash_task("echo", [], ".", [arg])
+
+        typed = {"type": "path", "default": "a"}
+        self.assertEqual(
+            hash_of({"file": typed}), hash_of({"file": {**typed, "desc": "Input"}})
+        )
+        self.assertEqual(hash_of("file"), hash_of({"file": {"desc": "Input"}}))
+        self.assertEqual(hash_of("$file"), hash_of({"$f|file": {"desc": "Input"}}))
+        self.assertNotEqual(hash_of("file"), hash_of({"file": {**typed, "desc": "x"}}))
+
     def test_hash_args_stability(self):
         """
         Test that args hashing is stable for same inputs.

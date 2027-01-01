@@ -23,6 +23,7 @@ from tasktree.arg_names import (
     split_declared_name,
     without_short_name,
 )
+from tasktree.hasher import without_description
 from tasktree.logging import Logger
 from tasktree.types import get_click_type, is_among
 from tasktree.process_runner import TaskOutputTypes
@@ -442,6 +443,7 @@ class ArgSpec:
     default_error: Why the default could not be rendered, if it could not.
     'default' then holds it as written, and must be taken with usable_default
     short_name: The letter that can be typed after one dash (None if there is none)
+    desc: What the argument is for (empty if it does not say)
     """
 
     name: str
@@ -453,6 +455,7 @@ class ArgSpec:
     choices: list[Any] | None = None
     default_error: str | None = None
     short_name: str | None = None
+    desc: str = ""
 
     @property
     def cli_name(self) -> str:
@@ -597,7 +600,9 @@ class Recipe:
         if raw_task is None:
             return {}
 
-        subtrees: list[Any] = [raw_task]
+        # A description does not change what the task does
+        args = list(map(without_description, raw_task.get("args") or []))
+        subtrees: list[Any] = [{**raw_task, "args": args}]
         raw_runner = (self._original_yaml_data.get("runners") or {}).get(runner_name)
         if raw_runner is not None:
             subtrees.append(raw_runner)
@@ -2791,8 +2796,12 @@ def render_arg_spec(
         where_in_task = f"{where}, argument '{arg_name}'"
         if isinstance(details, dict):
             rendered[arg_name] = {
+                key: _render_if_possible(
+                    value, variables, builtins or {}, templates or {}
+                )
+                if key == "desc"
                 # Whoever takes a default that failed names the argument
-                key: _render_default(value, variables, builtins, where, templates)
+                else _render_default(value, variables, builtins, where, templates)
                 if key == "default"
                 else map_strings(
                     value,
@@ -2854,7 +2863,9 @@ def parse_arg_spec(arg_spec: str | dict) -> ArgSpec:
     if isinstance(arg_spec, dict):
         config = next(iter(arg_spec.values()))
         return replace(
-            _parse_arg_dict(name, config, is_exported), short_name=short_name
+            _parse_arg_dict(name, config, is_exported),
+            short_name=short_name,
+            desc=config.get("desc", ""),
         )
 
     # String format doesn't support min/max/choices/defaults
