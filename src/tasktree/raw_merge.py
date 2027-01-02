@@ -54,6 +54,8 @@ class MergedRecipe:
     # Namespaced name of every runner in an imported file -> path of the file.
     # Most are not in the merged tree, as only pinned tasks bring theirs along
     imported_runner_sources: dict[str, Path] = field(default_factory=dict)
+    # Whether this is an ad hoc script, read as a recipe with one task
+    is_script: bool = False
 
 
 def merge_recipe_files(recipe_path: Path) -> MergedRecipe:

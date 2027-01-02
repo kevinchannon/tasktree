@@ -357,6 +357,44 @@ class TestAdHoc(unittest.TestCase):
             result, "Script 'greet' failed: Command not found: no-such-program"
         )
 
+    def test_refuses_a_runner_that_is_not_valid(self):
+        """
+        Test that it is never said to be a name, as there is nothing to name.
+        """
+        docker = "type: containerised, engine: docker"
+        for runner, reason in (
+            ("builder", "'runner' must be a definition, such as"),
+            (f"{{ {docker}, image: a, volumes: 5 }}", "runner.volumes: 5 is not"),
+            (f"{{ {docker} }}", "runner: "),
+            (f"{{ {docker}, image: a, interpreter: {{ use: b }} }}",
+             "'runner.interpreter' must be a command"),
+            (f"{{ {docker}, image: a, interpreter: {{ cmd: 5 }} }}",
+             "runner.interpreter.cmd: 5 is not of type 'string'"),
+            (f"{{ {docker}, dockerfile: missing }}", "Dockerfile not found"),
+            ("{ type: nix, flake: ./missing }", "flake directory not found"),
+        ):
+            with self.subTest(runner):
+                result = self._run(f"runner: {runner}\ncmd: echo > out.txt")
+
+                self._assert_refused(result, reason)
+                self.assertNotIn("__inline__", result.output)
+                self.assertNotIn("'runners' section", result.output)
+
+    def test_runner_on_the_host(self):
+        """
+        Test that its interpreter is used, unless the script has its own.
+        """
+        runner = "runner: { interpreter: no-such-program }"
+
+        self._assert_refused(
+            self._run(f"{runner}\ncmd: echo > out.txt"), "no-such-program"
+        )
+        result = self._run(
+            f"{runner}\ninterpreter: '\"{Path(sys.executable).as_posix()}\"'\n"
+            "cmd: raise SystemExit(4)"
+        )
+        self.assertEqual(result.exit_code, 4, result.output)
+
     def test_refuses_an_interpreter_that_is_not_valid(self):
         """
         Test that it is never said to be a name, as there is nothing to name.
@@ -388,13 +426,14 @@ class TestAdHoc(unittest.TestCase):
             ("imports: []", "A script is one task"),
             ("inputs: [a]", "A script runs every time"),
             ("outputs: [a]", "A script runs every time"),
+            ("runners: { a: {} }", "define it with 'runner'"),
             ("interpreters: { a: b }", "define it with 'interpreter'"),
             ("variables: { a: b }", "Set them in 'cmd'"),
             ("working_dir: a", "use 'cd' in 'cmd'"),
             ("task_output: none", "Redirect the output"),
             ("private: true", "only makes a difference to a task in a recipe"),
             ("pin_runner: true", "only makes a difference to a task in a recipe"),
-            ("nonsense: 1", "It can have 'desc', 'args', 'interpreter', 'cmd'"),
+            ("nonsense: 1", "It can have 'desc', 'args', 'runner', 'interpreter', 'cmd'"),
         ):
             with self.subTest(field):
                 name = field.split(":")[0]

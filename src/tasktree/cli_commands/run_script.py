@@ -110,7 +110,8 @@ def _exit_with(logger: Logger, script: Path, error: Exception) -> NoReturn:
     message = re.sub(
         rf"\b([Tt])ask (?='{re.escape(script.name)}')",
         lambda task: "Script " if task[1] == "T" else "script ",
-        str(error),
+        # An in-line runner has a name only so that it can be found
+        str(error).replace(f"'{script.name}.__inline__'", f"'{script.name}'"),
     )
     logger.error(f"[red]{escape(message)}[/red]")
     raise typer.Exit(1)

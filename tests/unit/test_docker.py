@@ -248,6 +248,20 @@ class TestDockerManager(unittest.TestCase):
 
         self.assertEqual(self.manager._image_tag(env), same_project._image_tag(env))
 
+    def test_image_tag_is_valid_for_any_runner_name(self):
+        """
+        Test names that Docker would refuse, and that they are kept apart.
+        """
+        names = ["build.__inline__", "My Script.sh.__inline__", "a b", "a_ b", "é", "-a"]
+        tags = [
+            self.manager._image_tag(DockerRunner(name=name, dockerfile="Dockerfile"))
+            for name in names
+        ]
+
+        for tag in tags:
+            self.assertRegex(tag, r"^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$")
+        self.assertEqual(len(set(tags)), len(names))
+
     def test_image_tag_differs_between_projects(self):
         """
         Test that projects whose runners share a name do not share a tag.

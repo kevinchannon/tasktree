@@ -14,15 +14,15 @@ from jsonschema.exceptions import best_match
 from tasktree.parser import LoadedRecipe
 from tasktree.raw_merge import MergedRecipe
 from tasktree.recipe_schema import (
-    interpreter_validator,
     merged_tree_validator,
     schema_error_message,
+    script_definitions_validators,
 )
 from tasktree.template_refs import collect_template_refs
 
 __all__ = ["load_script"]
 
-_FIELDS = ("desc", "args", "interpreter", "cmd")
+_FIELDS = ("desc", "args", "runner", "interpreter", "cmd")
 
 _RUNS_EVERY_TIME = (
     "A script runs every time. To run something only when files have changed, "
@@ -38,6 +38,7 @@ _WHY_NOT = {
     "imports": "A script is one task, so it has no use for others",
     "inputs": _RUNS_EVERY_TIME,
     "outputs": _RUNS_EVERY_TIME,
+    "runners": "A script only needs one, so define it with 'runner'",
     "interpreters": "A script only needs one, so define it with 'interpreter'",
     "variables": "Set them in 'cmd', in the language that it is written in",
     "working_dir": "A script runs in the folder that it is called from. "
@@ -70,7 +71,7 @@ def load_script(script: Path) -> LoadedRecipe:
     """
     fields = _read_fields(script)
     _check_names(script, fields)
-    fields = _with_interpreter_in_full(script, fields)
+    fields = _with_definitions_in_full(script, fields)
     _check_values(script, fields)
     _check_templates(script, fields)
     return LoadedRecipe(
@@ -81,6 +82,7 @@ def load_script(script: Path) -> LoadedRecipe:
         merged=MergedRecipe(
             data={"tasks": {script.name: fields}},
             task_sources={script.name: str(script)},
+            is_script=True,
         ),
     )
 
@@ -113,11 +115,35 @@ def _why_refused(script: Path, name: str) -> str:
     return f"{script}: a script cannot have '{name}'. {reason}"
 
 
-def _with_interpreter_in_full(script: Path, fields: dict[Any, Any]) -> dict[Any, Any]:
+def _with_definitions_in_full(script: Path, fields: dict[Any, Any]) -> dict[Any, Any]:
     """
-    The fields, with an interpreter that is only a command as a definition. In a
-    task it would be the name of one that the recipe defines.
+    The fields, with each interpreter that is only a command as a definition. In
+    a task it would be the name of one that the recipe defines.
+
+    Raises:
+    ValueError: If the runner or an interpreter is not a valid definition
     """
+    fields = _with_interpreter_in_full(script, fields, "interpreter")
+    if "runner" in fields:
+        runner = fields["runner"]
+        if not isinstance(runner, dict):
+            raise ValueError(
+                f"{script}: 'runner' must be a definition, such as "
+                "{ type: containerised, engine: docker, image: 'python:3.14' }"
+            )
+        runner = _with_interpreter_in_full(script, runner, "runner.interpreter")
+        fields = {**fields, "runner": runner}
+
+    for validator in script_definitions_validators():
+        error = best_match(validator.iter_errors(fields))
+        if error is not None:
+            raise ValueError(schema_error_message(error, script))
+    return fields
+
+
+def _with_interpreter_in_full(
+    script: Path, fields: dict[Any, Any], where: str
+) -> dict[Any, Any]:
     if "interpreter" not in fields:
         return fields
 
@@ -126,12 +152,9 @@ def _with_interpreter_in_full(script: Path, fields: dict[Any, Any]) -> dict[Any,
         interpreter = {"cmd": interpreter}
     if not isinstance(interpreter, dict) or "use" in interpreter:
         raise ValueError(
-            f"{script}: 'interpreter' must be a command, such as 'python3', or "
+            f"{script}: '{where}' must be a command, such as 'python3', or "
             "define one with 'cmd', and optionally 'ext' and 'preamble'"
         )
-    error = best_match(interpreter_validator().iter_errors({"interpreter": interpreter}))
-    if error is not None:
-        raise ValueError(schema_error_message(error, script))
     return {**fields, "interpreter": interpreter}
 
 
