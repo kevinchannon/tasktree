@@ -68,6 +68,9 @@ you upgrade.
 
 ### Editor support
 
+- **Ad hoc scripts have a schema**, so that editors can check and complete them.
+  `tt -a --schema` prints it. See "Editing a Script" in the user guide.
+- **Completion suggests an ad hoc script's own arguments** after `{{ arg.`.
 - **Completion no longer suggests exported arguments after `{{ arg.`**, where
   they cannot be used.
 
