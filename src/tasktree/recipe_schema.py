@@ -6,7 +6,8 @@ editors validate as the user types. What tasktree validates at runtime is the
 tree left after imports have been merged away, and that differs in exactly two
 ways: imported definitions carry namespaced (dotted) names, and no ``imports``
 key survives. ``merged_tree_schema`` derives the second schema from the first
-so the two cannot drift apart.
+so the two cannot drift apart. ``script_schema`` does the same for ad hoc
+scripts, which have the fields of one task.
 """
 
 import copy
@@ -172,27 +173,71 @@ def config_runner_validator() -> Any:
     )
 
 
-@lru_cache(maxsize=1)
-def script_definitions_validators() -> tuple[Any, ...]:
-    """
-    The validators for the in-line definitions in an ad hoc script, in the order
-    to use them: for its interpreters, and then its runner.
+# What a script can have, where its description in a recipe does not suit a script
+_SCRIPT_DESCRIPTIONS = {
+    "desc": "What the script is for, shown by --help",
+    "args": "Arguments of the script. Each one is a name, or an object with a single "
+    "key (the name) and the argument's configuration",
+    "runner": "What to run the script in: a container ('type: containerised' and "
+    "'engine: docker') or a Nix devShell ('type: nix'). Relative paths to a "
+    "'dockerfile', 'context' or 'flake' start from the script's folder",
+    "interpreter": "What runs 'cmd': a command, such as 'python3', or a definition "
+    "with 'cmd', and optionally 'ext' and 'preamble'",
+    "cmd": "What to run. Templates can use {{ arg.name }} for arguments, "
+    "{{ env.NAME }} for environment variables and {{ tt.* }} for built-in variables",
+}
 
-    A recipe can also name these, and the error for a mistake in a definition
-    then only lists the forms that it can take.
+
+def script_schema(file_schema: dict[str, Any]) -> dict[str, Any]:
+    """
+    Derive the schema for ad hoc scripts from the recipe file schema.
+
+    It refers to nothing outside itself, so a copy of it works offline.
+
+    Args:
+    file_schema: The parsed contents of schema/tasktree-schema.json
+
+    Returns:
+    A new schema. The input is not modified.
+    """
+    recipe = copy.deepcopy(file_schema)
+    (task,) = recipe["properties"]["tasks"]["patternProperties"].values()
+    definitions = recipe["$defs"]
+
+    # A script has nothing to refer to by name, so text is always a command. This
+    # is not a 'oneOf', as the error for one only lists the forms it can take
+    definitions["interpreterDef"]["type"] = ["string", "object"]
+    interpreter = {"$ref": "#/$defs/interpreterDef"}
+    definitions["runnerDef"]["properties"]["interpreter"] = interpreter
+
+    fields = {
+        **task["properties"],
+        "runner": {"$ref": "#/$defs/runnerDef"},
+        "interpreter": interpreter,
+    }
+    return {
+        "$schema": recipe["$schema"],
+        "title": "Task Tree Ad Hoc Script Schema",
+        "description": "Schema for scripts that Task Tree runs with 'tt -a <script>'",
+        "type": "object",
+        "properties": {
+            name: {**fields[name], "description": description}
+            for name, description in _SCRIPT_DESCRIPTIONS.items()
+        },
+        "required": ["cmd"],
+        "additionalProperties": False,
+        "$defs": definitions,
+    }
+
+
+@lru_cache(maxsize=1)
+def script_validator() -> Any:
+    """
+    The validator for an ad hoc script, as it is written.
     """
     import jsonschema
 
-    interpreter = {"interpreter": {"$ref": "#/$defs/interpreterDef"}}
-    return tuple(
-        jsonschema.Draft7Validator(
-            {"properties": properties, "$defs": load_file_schema()["$defs"]}
-        )
-        for properties in (
-            {**interpreter, "runner": {"properties": interpreter}},
-            {"runner": {"$ref": "#/$defs/runnerDef"}},
-        )
-    )
+    return jsonschema.Draft7Validator(script_schema(load_file_schema()))
 
 
 def schema_error_message(
@@ -208,20 +253,21 @@ def schema_error_message(
     Args:
     error: The validation error, ideally from jsonschema's best_match
     recipe_path: Path of the recipe being validated, for the message
-    within: The keys that lead to what is in the file, if it is only a part of
-    what was validated. They are left out of the location
+    within: Where what was validated would be in a recipe, if it is only a part of
+    one, so that it gets the same advice. The location does not include it
 
     Returns:
     A one-or-two-line message naming the file, the location and the problem
     """
-    location = _recipe_location(list(error.absolute_path)[len(within) :])
+    location = _recipe_location(list(error.absolute_path))
     where = f"{recipe_path}: {location}" if location else str(recipe_path)
-    message = f"{where}: {_plain_reason(error)}"
-    hint = _remediation_hint(error)
+    path_in_recipe = [*within, *error.absolute_path]
+    message = f"{where}: {_plain_reason(error, path_in_recipe)}"
+    hint = _remediation_hint(error, path_in_recipe)
     return f"{message}\n{hint}" if hint else message
 
 
-def _remediation_hint(error: "ValidationError") -> str:
+def _remediation_hint(error: "ValidationError", path: list[str | int]) -> str:
     """
     Tasktree-specific advice for mistakes the schema can only describe.
 
@@ -233,7 +279,6 @@ def _remediation_hint(error: "ValidationError") -> str:
     if isinstance(error.instance, datetime.date):
         return "Put the date in quotes."
 
-    path = list(error.absolute_path)
     # A task's args, and only those: a runner's 'args' is a mapping of build
     # arguments, so this advice would contradict the error it follows. An
     # inline runner under a task puts 'args' deeper than three segments,
@@ -268,14 +313,14 @@ def _recipe_location(path: list[str | int]) -> str:
     return location
 
 
-def _plain_reason(error: "ValidationError") -> str:
+def _plain_reason(error: "ValidationError", path: list[str | int]) -> str:
     """
     The reason a value was rejected, without schema internals.
 
     Some constructs need rewording; the rest of jsonschema's messages are
     already plain enough ("'cmd' is a required property").
     """
-    if name_reason := _arg_name_reason(error):
+    if name_reason := _arg_name_reason(error, path):
         return name_reason
     if error.validator in {"oneOf", "anyOf"}:
         return _accepted_forms_reason(error)
@@ -284,14 +329,13 @@ def _plain_reason(error: "ValidationError") -> str:
     return error.message
 
 
-def _arg_name_reason(error: "ValidationError") -> str:
+def _arg_name_reason(error: "ValidationError", path: list[str | int]) -> str:
     """
     What is wrong with the name of the task argument the error is about, or an
     empty string if that is not the problem.
 
     The schema can only quote the pattern that the name does not match.
     """
-    path = list(error.absolute_path)
     if len(path) != 4 or path[0] != "tasks" or path[2] != "args":
         return ""
 
