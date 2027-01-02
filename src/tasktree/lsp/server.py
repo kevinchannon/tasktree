@@ -33,6 +33,7 @@ from tasktree.lsp.position_utils import (
 )
 from tasktree.lsp.parser_wrapper import (
     extract_variables,
+    extract_script_args,
     extract_task_args,
     extract_task_inputs,
     extract_task_outputs,
@@ -285,7 +286,8 @@ def create_server() -> TasktreeLanguageServer:
         Currently supports:
         - tt.* built-in variable completion
         - var.* user-defined variable completion
-        - arg.* task argument completion (only inside substitutable fields)
+        - arg.* task argument completion (only inside substitutable fields), also
+          in ad hoc scripts
         - env.* environment variable completion (valid anywhere in the file)
         - self.inputs.* named input completion (only inside substitutable fields)
         - self.outputs.* named output completion (only inside substitutable fields)
@@ -349,10 +351,12 @@ def create_server() -> TasktreeLanguageServer:
             if not is_in_substitutable_field(tree, position):
                 return CompletionList(is_incomplete=False, items=[])
 
-            # Get the task name at this position
+            # Outside any task, this can be an ad hoc script
             task_name = get_task_at_position(tree, position)
             if task_name is None:
-                return CompletionList(is_incomplete=False, items=[])
+                return _complete_template_variables(
+                    prefix, "{{ arg.", extract_script_args(tree), "Script argument"
+                )
 
             args = extract_task_args(tree, task_name)
             return _complete_template_variables(

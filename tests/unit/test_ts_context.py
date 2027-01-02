@@ -10,6 +10,7 @@ from tasktree.lsp.ts_context import (
     is_in_field,
     is_in_substitutable_field,
     extract_variables,
+    extract_script_args,
     extract_task_args,
     extract_task_inputs,
     extract_task_outputs,
@@ -322,6 +323,46 @@ class TestExtractTaskArgs(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # extract_task_inputs
 # ---------------------------------------------------------------------------
+
+
+class TestExtractScriptArgs(unittest.TestCase):
+    """
+    Test finding the arguments of an ad hoc script.
+    """
+
+    def test_finds_them_however_far_the_script_has_been_typed(self):
+        """
+        Test a whole script, and ones that stop in the middle of a template.
+        """
+        args = "#!/usr/bin/env -S tt -a\nargs:\n  - b|bee: { default: 1 }\n  - a\n"
+        for rest in (
+            "cmd: echo {{ arg.a }}\n",
+            "cmd: echo {{ arg.",
+            "cmd: {{ arg.",
+            'cmd: "{{ arg.',
+            "cmd: |\n  echo {{ arg.a }}\n  echo {{ arg.",
+            "runner: { type: nix, flake: . }\ncmd: {{ arg.",
+        ):
+            with self.subTest(rest):
+                self.assertEqual(
+                    extract_script_args(parse_document(args + rest)), ["a", "b|bee"]
+                )
+
+    def test_finds_none(self):
+        """
+        Test a recipe, whose tasks have their own, and what has no arguments.
+        """
+        for text in (
+            "tasks:\n  build:\n    args: [a]\n    cmd: echo\n",
+            "tasks:\n  build:\n    args: [a]\n    cmd: {{ arg.",
+            "cmd: echo {{ arg.",
+            "args:\ncmd: echo",
+            "runner: { type: containerised, args: { run: [a] } }\ncmd: echo",
+            "",
+            "{{ [",
+        ):
+            with self.subTest(text):
+                self.assertEqual(extract_script_args(parse_document(text)), [])
 
 
 class TestExtractTaskInputs(unittest.TestCase):

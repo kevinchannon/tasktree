@@ -15,6 +15,7 @@ is_in_field(tree, line, col, name)     → bool
 is_in_substitutable_field(tree, l, c)  → bool
 extract_variables(tree)                → list[str]
 extract_task_args(tree, task_name)     → list[str]
+extract_script_args(tree)              → list[str]
 extract_task_inputs(tree, task_name)   → list[str]
 extract_task_outputs(tree, task_name)  → list[str]
 extract_task_names(tree, base_path)    → list[str]
@@ -672,6 +673,14 @@ def _extract_arg_names_from_sequence(sequence_node: Node) -> list[str]:
     return names
 
 
+def _extract_arg_names_from_mapping(fields: Node | None) -> list[str]:
+    """Extract the names in the ``args`` field of a task or a script."""
+    args_value = _find_field_value_in_mapping(fields, "args")
+    if args_value is None:
+        return []
+    return sorted(_extract_arg_names_from_sequence(_find_sequence_in_node(args_value)))
+
+
 def _extract_named_io_from_sequence(sequence_node: Node) -> list[str]:
     """Extract named input/output names from a sequence node.
 
@@ -712,13 +721,35 @@ def extract_task_args(tree: Tree, task_name: str) -> list[str]:
                 task_mapping = _find_task_mapping(clean, task_name)
         if task_mapping is None:
             return []
-        args_value = _find_field_value_in_mapping(task_mapping, "args")
-        if args_value is None:
-            return []
-        sequence = _find_sequence_in_node(args_value)
-        return sorted(_extract_arg_names_from_sequence(sequence))
+        return _extract_arg_names_from_mapping(task_mapping)
     except Exception as e:
         logger.debug("extract_task_args(%r) failed: %s", task_name, e)
+        return []
+
+
+def extract_script_args(tree: Tree) -> list[str]:
+    """Extract the argument names of an ad hoc script.
+
+    A script has the fields of one task at the top level, where a recipe cannot
+    have ``args``.
+
+    Args:
+        tree: Tree-sitter parse tree.
+
+    Returns:
+        Alphabetically sorted list of arg names, or empty list.
+    """
+    try:
+        # The first mapping in a broken document can be from inside a field
+        for candidate in (tree, _tree_without_broken_template(tree)):
+            if candidate is None or candidate.root_node.type == "ERROR":
+                continue
+            return _extract_arg_names_from_mapping(
+                _get_root_mapping(candidate.root_node)
+            )
+        return []
+    except Exception as e:
+        logger.debug("extract_script_args failed: %s", e)
         return []
 
 
