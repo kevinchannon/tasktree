@@ -26,6 +26,46 @@ class TestAdHocOutput(unittest.TestCase):
         (self.folder / "greet").write_text(text)
         return run_tasktree_cli([*options, "-a", "greet", *args], cwd=self.folder)
 
+    def _path_with_tt(self, before: str = "") -> str:
+        """
+        A PATH with a stand-in for an installed tt, which runs the code under
+        test, after any other shell command.
+        """
+        tt = self.folder / "bin" / "tt"
+        tt.parent.mkdir(exist_ok=True)
+        tt.write_text(
+            f'#!/bin/sh\n{before}\nexec "{sys.executable}" -m tasktree.cli "$@"\n'
+        )
+        tt.chmod(0o755)
+        return f"{tt.parent}{os.pathsep}{os.environ['PATH']}"
+
+    @unittest.skipIf(os.name == "nt", "the stand-in for tt is a shell script")
+    def test_install_check_notices_extra_output(self):
+        """
+        Test the script that checks each release, as GitHub Actions runs it: it
+        has to run a script, and not decide that this version has none.
+        """
+        check = Path(__file__).parents[2] / ".github" / "check-ad-hoc-script.sh"
+        for before, code, said in (
+            ("", 0, "tt runs ad hoc scripts"),
+            ("echo Running: greet", 1, "::error::"),
+        ):
+            with self.subTest(before):
+                result = subprocess.run(
+                    [check],
+                    env={
+                        **os.environ,
+                        "PATH": self._path_with_tt(before),
+                        "GITHUB_ACTIONS": "true",
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+
+                self.assertIn(said, result.stdout, result.stderr)
+                self.assertEqual(result.returncode, code)
+
     def test_prints_only_what_the_command_does(self):
         """
         Test both streams, for a command that succeeds and one that fails.
@@ -92,22 +132,19 @@ class TestAdHocOutput(unittest.TestCase):
         Test the line that the user guide gives, with a stand-in for an
         installed tt that runs the code under test.
         """
-        tt = self.folder / "bin" / "tt"
-        tt.parent.mkdir()
-        tt.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m tasktree.cli "$@"\n')
+        path = self._path_with_tt()
         script = self.folder / "greet"
         script.write_text(
             "#!/usr/bin/env -S tt -a\n"
             "args: [{ n|name: {} }]\n"
             "cmd: echo hello {{ arg.name }}; exit 3\n"
         )
-        for file in (tt, script):
-            file.chmod(0o755)
+        script.chmod(0o755)
 
         result = subprocess.run(
             ["./greet", "--name", "Ann B"],
             cwd=self.folder,
-            env={**os.environ, "PATH": f"{tt.parent}{os.pathsep}{os.environ['PATH']}"},
+            env={**os.environ, "PATH": path},
             capture_output=True,
             text=True,
             timeout=30,

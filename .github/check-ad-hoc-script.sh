@@ -3,9 +3,10 @@
 # and passes on its exit code.
 set -euo pipefail
 
-# Older versions can be checked too. grep reads all of the output, without -q:
-# tt fails if its reader stops early
-if ! tt --help | grep -e '--ad-hoc' > /dev/null; then
+# Older versions can be checked too. Search the guide, as GitHub Actions makes tt
+# colour its help, which splits up the names of options. grep reads all of the
+# output, without -q: tt fails if its reader stops early
+if ! tt --docs | grep -e '--ad-hoc' > /dev/null; then
   echo "::notice::This version of tt does not have ad hoc scripts"
   exit 0
 fi
