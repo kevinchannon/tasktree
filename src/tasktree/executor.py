@@ -132,6 +132,21 @@ class ExecutionError(Exception):
     pass
 
 
+class CommandFailed(ExecutionError):
+    """
+    Raised when a task's command ran, and then failed by itself.
+    """
+
+    def __init__(self, task_name: str, exit_code: int):
+        """
+        Args:
+        task_name: The task whose command it was
+        exit_code: As Python gives it: negative for the signal that ended it
+        """
+        super().__init__(f"Task '{task_name}' failed with exit code {exit_code}")
+        self.exit_code = exit_code
+
+
 @dataclass(frozen=True)
 class ResolvedEnvironment:
     """
@@ -1296,9 +1311,7 @@ class Executor:
                         f"Task '{task_name}' failed: Command not found. {e}"
                     ) from e
             except subprocess.CalledProcessError as e:
-                raise ExecutionError(
-                    f"Task '{task_name}' failed with exit code {e.returncode}"
-                )
+                raise CommandFailed(task_name, e.returncode) from e
 
     def _substitute_builtin_in_runner(
         self, env: Runner, builtin_vars: dict[str, str]

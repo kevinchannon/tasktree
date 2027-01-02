@@ -4,13 +4,14 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from click import unstyle
 from click.testing import Result
 from typer.testing import CliRunner
 
 from tasktree.cli import app
+from tasktree.interpreter import Interpreter
 
 # No quotes in the commands, as echo prints them on Windows
 SCRIPT = """#!/usr/bin/env -S tt -a
@@ -217,11 +218,48 @@ class TestAdHoc(unittest.TestCase):
         """
         self._assert_refused(self._run(SCRIPT, "--nonsense"), "nonsense")
 
-    def test_fails_if_the_command_does(self):
+    def test_exits_as_the_command_does(self):
         """
-        Test a command that exits with an error.
+        Test that nothing is said about it.
         """
-        self.assertEqual(self._run("cmd: exit 3").exit_code, 1)
+        for code in (0, 1, 3):
+            with self.subTest(code):
+                result = self._run(f"cmd: exit {code}")
+
+                self.assertEqual((result.exit_code, result.output), (code, ""))
+
+    def test_commands_are_not_printed_on_windows(self):
+        """
+        Test how cmd.exe is called there, whatever this runs on.
+        """
+        with (
+            patch("tasktree.parser.platform.system", return_value="Windows"),
+            patch("subprocess.run", return_value=Mock(stdout="", stderr="")) as run,
+        ):
+            self._run("cmd: echo")
+
+        self.assertEqual(run.call_args.args[0][:3], ["cmd.exe", "/q", "/c"])
+
+    def test_ctrl_c_is_silent(self):
+        """
+        Test that it exits as a shell would.
+        """
+        with patch("subprocess.run", side_effect=KeyboardInterrupt):
+            result = self._run("cmd: echo")
+
+        self.assertEqual((result.exit_code, result.output), (130, ""))
+
+    def test_reports_an_interpreter_that_is_missing(self):
+        """
+        Test that it is not mistaken for a command that failed.
+        """
+        with patch(
+            "tasktree.cli_commands.run_script.platform_default_interpreter",
+            return_value=Interpreter(cmd="no-such-program"),
+        ):
+            result = self._run("cmd: echo > out.txt")
+
+        self._assert_refused(result, "no-such-program")
 
     def test_says_why_it_cannot_have_a_field(self):
         """

@@ -11,6 +11,7 @@ from typing import List, Optional
 
 import click
 import typer
+from click.core import ParameterSource
 from rich.console import Console
 from rich.markup import escape
 
@@ -97,6 +98,13 @@ def _docs_callback(value: bool):
     if value:
         _print_verbatim(user_guide(__version__))
         raise typer.Exit()
+
+
+def _script_logger(log_level: str) -> ConsoleLogger:
+    """
+    The logger for running a script, whose output is all that goes to stdout.
+    """
+    return ConsoleLogger(Console(stderr=True), LogLevel[log_level.upper()])
 
 
 def _optional_name(
@@ -297,6 +305,8 @@ def main(
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 
     if ad_hoc:
+        level_given = ctx.get_parameter_source("log_level") != ParameterSource.DEFAULT
+        logger = _script_logger(log_level if level_given else "error")
         other_options = _given_flags(
             list=list_opt,
             show=show,

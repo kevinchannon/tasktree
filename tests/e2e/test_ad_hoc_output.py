@@ -1,0 +1,96 @@
+"""E2E tests for what an ad hoc script prints, and its exit code."""
+
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from e2e import run_tasktree_cli
+
+
+class TestAdHocOutput(unittest.TestCase):
+    """
+    Test that only the command's output is seen.
+    """
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def _run(
+        self, text: str, *args: str, options: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        (self.folder / "greet").write_text(text)
+        return run_tasktree_cli([*options, "-a", "greet", *args], cwd=self.folder)
+
+    def test_prints_only_what_the_command_does(self):
+        """
+        Test both streams, for a command that succeeds and one that fails.
+        """
+        for code in (0, 3):
+            with self.subTest(code):
+                # Redirected first, or cmd prints the space before it
+                result = self._run(f"cmd: |\n  echo out\n  >&2 echo err\n  exit {code}\n")
+
+                self.assertEqual(result.stdout.split(), ["out"])
+                self.assertEqual(result.stderr.split(), ["err"])
+                self.assertEqual(result.returncode, code)
+
+    def test_mistakes_go_to_stderr(self):
+        """
+        Test one in the arguments, one in the script, and one in its command.
+        """
+        for text, args in (
+            ("cmd: echo ran", ["--nonsense"]),
+            ("cmd: echo ran\ndeps: [a]", []),
+            ("cmd: echo ran {{ arg.missing }}", []),
+        ):
+            with self.subTest(text):
+                result = self._run(text, *args)
+
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertNotEqual(result.stderr, "")
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_log_level_shows_messages_on_stderr(self):
+        """
+        Test that the command's output can still be piped.
+        """
+        for level in ("info", "debug"):
+            with self.subTest(level):
+                result = self._run("cmd: echo out", options=("--log-level", level))
+
+                self.assertEqual(result.stdout.split(), ["out"])
+                self.assertIn("Running: greet", result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no signals to end a command with")
+    def test_a_signal_is_reported_as_a_shell_does(self):
+        """
+        Test a command that is ended by SIGTERM, which is 15.
+        """
+        result = self._run("cmd: kill -TERM $$")
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (143, "", ""))
+
+    def test_reads_what_is_piped_to_it(self):
+        """
+        Test that standard input reaches the command.
+        """
+        (self.folder / "greet").write_text("cmd: sort")
+        result = subprocess.run(
+            [sys.executable, "-m", "tasktree.cli", "-a", "greet"],
+            cwd=self.folder,
+            input="b\na\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        self.assertEqual(result.stdout.split(), ["a", "b"])
+
+
+if __name__ == "__main__":
+    unittest.main()
