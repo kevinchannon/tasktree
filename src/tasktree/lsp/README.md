@@ -70,7 +70,7 @@ tasks:
 **Important**:
 - `arg.*` completions are scoped to the task containing the cursor. Arguments from other tasks are not suggested.
 - Exported arguments (`$name`) are not suggested, as they are environment variables and templates cannot use them.
-- In an [ad hoc script](../README.md#ad-hoc-scripts), the script's own arguments are suggested. Your editor has to treat the file as YAML, which it may not do by itself if the name has no `.yaml` at the end.
+- In the `cmd` of an [ad hoc script](../README.md#ad-hoc-scripts), the script's own arguments are suggested. Your editor has to treat the file as YAML, which it may not do by itself if the name has no `.yaml` at the end.
 - `arg.*` completions are available in: `cmd`, `working_dir`, `outputs` and `deps` fields
 
 **Example in different fields**:

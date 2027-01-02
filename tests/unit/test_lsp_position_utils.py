@@ -9,6 +9,7 @@ coverage lives in tests/unit/test_ts_context.py.
 import unittest
 from lsprotocol.types import Position
 from tasktree.lsp.position_utils import (
+    is_in_script_cmd,
     is_in_cmd_field,
     is_in_working_dir_field,
     is_in_outputs_field,
@@ -482,6 +483,27 @@ class TestIncompleteYamlEdgeCases(unittest.TestCase):
         # Should not raise; tree-sitter handles malformed input gracefully
         result = is_in_cmd_field(tree, position)
         self.assertIsInstance(result, bool)
+
+
+class TestIsInScriptCmd(unittest.TestCase):
+    """
+    Test finding the 'cmd' of an ad hoc script.
+    """
+
+    def _at_end(self, text: str) -> bool:
+        lines = text.split("\n")
+        position = Position(line=len(lines) - 1, character=len(lines[-1]))
+        return is_in_script_cmd(text, position)
+
+    def test_is_the_one_at_the_top_level(self):
+        for text in ("cmd: a", "args: [a]\ncmd: |\n  a\n\n  b", "cmd: |\n  a\n# b\n  c"):
+            with self.subTest(text):
+                self.assertTrue(self._at_end(text))
+
+    def test_is_not_any_other_field(self):
+        for text in ("", "desc: a", "interpreter:\n  cmd: a", "cmd: a\nargs:\n- b"):
+            with self.subTest(text):
+                self.assertFalse(self._at_end(text))
 
 
 class TestIsInsideOpenTemplate(unittest.TestCase):

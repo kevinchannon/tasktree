@@ -26,6 +26,7 @@ from tasktree.lsp.ts_context import parse_document
 from tree_sitter import Tree
 from tasktree.lsp.position_utils import (
     get_prefix_at_position,
+    is_in_script_cmd,
     is_in_substitutable_field,
     is_in_deps_field,
     is_inside_open_template,
@@ -354,6 +355,8 @@ def create_server() -> TasktreeLanguageServer:
             # Outside any task, this can be an ad hoc script
             task_name = get_task_at_position(tree, position)
             if task_name is None:
+                if not is_in_script_cmd(text, position):
+                    return CompletionList(is_incomplete=False, items=[])
                 return _complete_template_variables(
                     prefix, "{{ arg.", extract_script_args(tree), "Script argument"
                 )

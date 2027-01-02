@@ -884,7 +884,14 @@ class TestLSPCompletionIntegration(unittest.TestCase):
             self._labels(args + "cmd: |\n  echo {{ arg.name }}\n  echo {{ arg.o"),
             ["out_dir"],
         )
-        self.assertEqual(self._labels(args + "desc: {{ arg."), [])
+        for elsewhere in (
+            "desc: {{ arg.",
+            "runner:\n  working_dir: '{{ arg.",
+            "interpreter:\n  cmd: '{{ arg.",
+            "cmd: echo\ninterpreter:\n  cmd: {{ arg.",
+        ):
+            with self.subTest(elsewhere):
+                self.assertEqual(self._labels(args + elsewhere), [])
 
     def test_arg_completion_in_a_task_ignores_other_args(self):
         """
