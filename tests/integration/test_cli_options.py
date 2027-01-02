@@ -202,8 +202,8 @@ class TestHelpText(unittest.TestCase):
 
         output = strip_ansi_codes(result.output)
         self.assertRegex(output, r"AI agents: run 'tt --docs'")
-        self.assertRegex(output, r"--docs +Print the full user guide")
-        self.assertRegex(output, r"--schema +Print the JSON schema")
+        self.assertRegex(output, r"--docs +(<bool> +)?Print the full user guide")
+        self.assertRegex(output, r"--schema +(<bool> +)?Print the JSON schema")
 
 
 class TestShowOption(unittest.TestCase):

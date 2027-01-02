@@ -11,7 +11,6 @@ from typing import List, Optional
 
 import click
 import typer
-from click.core import ParameterSource
 from rich.console import Console
 from rich.markup import escape
 
@@ -306,7 +305,8 @@ def main(
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 
     if ad_hoc:
-        level_given = ctx.get_parameter_source("log_level") != ParameterSource.DEFAULT
+        # By name, as newer versions of Typer have their own copy of Click's enum
+        level_given = ctx.get_parameter_source("log_level").name != "DEFAULT"
         logger = _script_logger(log_level if level_given else "error")
         other_options = _given_flags(
             list=list_opt,
