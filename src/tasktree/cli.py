@@ -11,6 +11,7 @@ from typing import List, Optional
 
 import click
 import typer
+from click.core import ParameterSource
 from rich.console import Console
 from rich.markup import escape
 
@@ -21,6 +22,7 @@ from tasktree.cli_commands.execute_dynamic_task import execute_dynamic_task
 from tasktree.cli_commands.init_recipe import init_recipe
 from tasktree.cli_commands.list_tasks import list_tasks
 from tasktree.cli_commands.pull_runners import pull_runners
+from tasktree.cli_commands.run_script import run_script
 from tasktree.cli_commands.show_task import show_task
 from tasktree.cli_commands.show_tree import show_tree
 from tasktree.cli_commands.task_help import shows_help_instead_of_running
@@ -98,6 +100,13 @@ def _docs_callback(value: bool):
         raise typer.Exit()
 
 
+def _script_logger(log_level: str) -> ConsoleLogger:
+    """
+    The logger for running a script, whose output is all that goes to stdout.
+    """
+    return ConsoleLogger(Console(stderr=True), LogLevel[log_level.upper()])
+
+
 def _optional_name(
     logger: ConsoleLogger, option: str, kind: str, args: Optional[List[str]]
 ) -> str:
@@ -116,7 +125,7 @@ def _given_flags(**flags: object) -> list[str]:
     """
     The command line spellings of the options that were given.
     """
-    return [f"--{name}" for name, value in flags.items() if value]
+    return [f"--{name.replace('_', '-')}" for name, value in flags.items() if value]
 
 
 def _why_nothing_runs(name: str, labels: frozenset[str], run_flags: list[str]) -> str:
@@ -196,6 +205,12 @@ def main(
     ),
     tasks_file: Optional[str] = typer.Option(
         None, "--tasks", "-T", help="Path to recipe file (tasktree.yaml, *.tasks, etc.)"
+    ),
+    ad_hoc: Optional[bool] = typer.Option(
+        None,
+        "--ad-hoc",
+        "-a",
+        help="Run a script: a file with the fields of one task; follow with its path, and then its arguments",
     ),
     init: Optional[bool] = typer.Option(
         None, "--init", "-i", help="Create a blank tasktree.yaml"
@@ -283,11 +298,34 @@ def main(
     tt build                     # Run the 'build' task
     tt deploy prod region=us-1   # Run 'deploy' with arguments
     tt deploy --help             # Show the arguments of 'deploy'
+    tt -a ./script --name=value  # Run a script: a file with the fields of one task
     tt --list                    # List all tasks
     tt --tree test               # Show dependency tree for 'test'
     """
 
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
+
+    if ad_hoc:
+        level_given = ctx.get_parameter_source("log_level") != ParameterSource.DEFAULT
+        logger = _script_logger(log_level if level_given else "error")
+        other_options = _given_flags(
+            list=list_opt,
+            show=show,
+            tree=tree,
+            tasks=tasks_file,
+            init=init,
+            clean=clean,
+            pull_runners=pull,
+            check_runner_updates=check_updates,
+            force=force,
+            only=only,
+            runner=runner,
+            interpreter=interpreter,
+            task_output=task_output,
+        )
+        # Help is what was asked for, so it goes to stdout at any log level
+        run_script(logger, ConsoleLogger(console), task_args or [], other_options)
+        raise typer.Exit()
 
     if list_opt:
         label = _optional_name(logger, "--list", "import label", task_args)

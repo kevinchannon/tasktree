@@ -551,12 +551,21 @@ class Recipe:
     fallback_runner: Runner | None = None
     # The runner from a config file, if a task in the run falls back to it. It
     # is not in the recipe, so variable reachability has to be told of it too.
+    is_script: bool = False  # Whether it is an ad hoc script, with one task
     defined_task_names: frozenset[str] = frozenset()
     # Full import label -> description, for every import in the tree
     namespaces: dict[str, str] = field(default_factory=dict)
     # Every task name in the merged recipe, captured before any pruning.
     # State pruning uses this to tell a deleted task's stale entry from
     # the entry of a task that simply wasn't part of this run.
+
+    @property
+    def runner_files_root(self) -> Path:
+        """
+        The folder that the files a runner is made from are relative to. A
+        script's come with it, wherever it is run.
+        """
+        return self.recipe_path.parent if self.is_script else self.project_root
 
     def referenced_values(
         self,
@@ -813,9 +822,9 @@ class Recipe:
             except ValueError as e:
                 raise ValueError(f"Runner '{name}': {e}") from e
             if isinstance(filled, DockerRunner):
-                _check_docker_paths(filled, self.project_root)
+                _check_docker_paths(filled, self.runner_files_root)
             else:
-                _check_flake_path(filled, self.project_root)
+                _check_flake_path(filled, self.runner_files_root)
 
     def schema_problem(self) -> str | None:
         """What the schema objects to, if anything."""
@@ -2473,6 +2482,7 @@ def _build_recipe(
         fallback_runner=fallback_runner,
         defined_task_names=defined_task_names,
         namespaces=merged.namespaces,
+        is_script=merged.is_script,
     )
 
     # Validate that task-level interpreter names reference defined interpreters.
@@ -3932,7 +3942,7 @@ def parse_task_args(
     """
     if not arg_specs:
         if arg_values:
-            logger.error("[red]Task does not accept arguments[/red]")
+            logger.error("[red]No arguments are accepted[/red]")
             raise typer.Exit(1)
         return {}
 

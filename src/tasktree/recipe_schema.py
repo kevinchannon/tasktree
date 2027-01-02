@@ -172,7 +172,32 @@ def config_runner_validator() -> Any:
     )
 
 
-def schema_error_message(error: "ValidationError", recipe_path: Path) -> str:
+@lru_cache(maxsize=1)
+def script_definitions_validators() -> tuple[Any, ...]:
+    """
+    The validators for the in-line definitions in an ad hoc script, in the order
+    to use them: for its interpreters, and then its runner.
+
+    A recipe can also name these, and the error for a mistake in a definition
+    then only lists the forms that it can take.
+    """
+    import jsonschema
+
+    interpreter = {"interpreter": {"$ref": "#/$defs/interpreterDef"}}
+    return tuple(
+        jsonschema.Draft7Validator(
+            {"properties": properties, "$defs": load_file_schema()["$defs"]}
+        )
+        for properties in (
+            {**interpreter, "runner": {"properties": interpreter}},
+            {"runner": {"$ref": "#/$defs/runnerDef"}},
+        )
+    )
+
+
+def schema_error_message(
+    error: "ValidationError", recipe_path: Path, within: tuple[str, ...] = ()
+) -> str:
     """
     Render a schema validation failure as something a recipe author can act on.
 
@@ -183,11 +208,13 @@ def schema_error_message(error: "ValidationError", recipe_path: Path) -> str:
     Args:
     error: The validation error, ideally from jsonschema's best_match
     recipe_path: Path of the recipe being validated, for the message
+    within: The keys that lead to what is in the file, if it is only a part of
+    what was validated. They are left out of the location
 
     Returns:
     A one-or-two-line message naming the file, the location and the problem
     """
-    location = _recipe_location(error)
+    location = _recipe_location(list(error.absolute_path)[len(within) :])
     where = f"{recipe_path}: {location}" if location else str(recipe_path)
     message = f"{where}: {_plain_reason(error)}"
     hint = _remediation_hint(error)
@@ -224,14 +251,14 @@ def _remediation_hint(error: "ValidationError") -> str:
     return ""
 
 
-def _recipe_location(error: "ValidationError") -> str:
+def _recipe_location(path: list[str | int]) -> str:
     """
     Describe where the error is, the way the recipe is written: dotted for
     mapping keys, indexed for list entries, bracketed for names that already
     contain dots ('tasks[\'build.release\']').
     """
     location = ""
-    for part in error.absolute_path:
+    for part in path:
         if isinstance(part, int):
             location += f"[{part}]"
         elif "." in part:

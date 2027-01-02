@@ -132,6 +132,21 @@ class ExecutionError(Exception):
     pass
 
 
+class CommandFailed(ExecutionError):
+    """
+    Raised when a task's command ran, and then failed by itself.
+    """
+
+    def __init__(self, message: str, exit_code: int):
+        """
+        Args:
+        message: What to tell the user
+        exit_code: As Python gives it: negative for the signal that ended it
+        """
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 @dataclass(frozen=True)
 class ResolvedEnvironment:
     """
@@ -204,8 +219,12 @@ class Executor:
         self._find_config_runner = find_config_runner or partial(
             find_default_runner, logger
         )
-        self.docker_manager = docker_module.DockerManager(recipe.project_root, logger)
-        self.nix_manager = nix_module.NixManager(recipe.project_root, logger)
+        self.docker_manager = docker_module.DockerManager(
+            recipe.project_root,
+            logger,
+            script_folder=recipe.runner_files_root if recipe.is_script else None,
+        )
+        self.nix_manager = nix_module.NixManager(recipe.runner_files_root, logger)
 
     @staticmethod
     def _has_regular_args(task: Task) -> bool:
@@ -1127,6 +1146,10 @@ class Executor:
                 force=force,
             )
 
+        if self.recipe.is_script:
+            # It always runs, so there is nothing to find out for next time
+            return
+
         # Reload state from disk to capture any updates from nested tt calls
         # Only reload if the state file contents have changed since we started
         current_state_hash = self.state.get_hash()
@@ -1293,12 +1316,14 @@ class Executor:
                     ) from e
                 else:
                     raise ExecutionError(
-                        f"Task '{task_name}' failed: Command not found. {e}"
+                        # Named here, as Windows does not say what it looked for
+                        f"Task '{task_name}' failed: Command not found: {run_cmd[0]}"
                     ) from e
             except subprocess.CalledProcessError as e:
-                raise ExecutionError(
-                    f"Task '{task_name}' failed with exit code {e.returncode}"
-                )
+                raise CommandFailed(
+                    f"Task '{task_name}' failed with exit code {e.returncode}",
+                    e.returncode,
+                ) from e
 
     def _substitute_builtin_in_runner(
         self, env: Runner, builtin_vars: dict[str, str]
@@ -1478,6 +1503,8 @@ class Executor:
                 process_runner=process_runner,
                 interpreter=interpreter,
             )
+        except docker_module.ContainerCommandFailed as e:
+            raise CommandFailed(str(e), e.exit_code) from e
         except docker_module.DockerError as e:
             raise ExecutionError(str(e)) from e
 

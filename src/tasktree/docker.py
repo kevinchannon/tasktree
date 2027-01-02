@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,9 @@ if TYPE_CHECKING:
 # The exit code of 'docker run' when the command is not in the image
 _DOCKER_COMMAND_NOT_FOUND = 127
 
+# What Docker allows between the other parts of a tag
+_TAG_NAME = re.compile(r"[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*")
+
 _VERSION_LABEL = "org.opencontainers.image.version"
 
 
@@ -47,6 +51,18 @@ class ContainerCommandNotFound(DockerError):
     """
 
 
+class ContainerCommandFailed(DockerError):
+    """
+    Raised when what was run in a container exits with an error.
+    """
+
+    def __init__(self, exit_code: int):
+        super().__init__(
+            f"Docker container execution failed with exit code {exit_code}"
+        )
+        self.exit_code = exit_code
+
+
 def project_tag_suffix(project_root: Path) -> str:
     """
     Return what tells a project's image tags apart from other projects'.
@@ -55,6 +71,20 @@ def project_tag_suffix(project_root: Path) -> str:
     # Short, to keep tags readable: it only has to tell apart the projects on
     # one machine
     return hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+
+
+def _as_part_of_tag(name: str) -> str:
+    """
+    A runner's name, or something like it if Docker does not allow it in a tag.
+
+    That of an in-line runner always needs it, and a script's has its file name.
+    """
+    if _TAG_NAME.fullmatch(name):
+        return name
+    # The digest keeps apart names that are then the same, such as 'a b' and 'a_b'
+    digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    words = re.findall("[a-z0-9]+", name.lower())
+    return "-".join([*words, digest])
 
 
 def _build_environment() -> dict[str, str]:
@@ -393,15 +423,22 @@ class DockerManager:
     Manages Docker image building and container execution.
     """
 
-    def __init__(self, project_root: Path, logger: Logger):
+    def __init__(
+        self, project_root: Path, logger: Logger, script_folder: Path | None = None
+    ):
         """
         Initialize Docker manager.
 
         Args:
             project_root: Root directory of the project (where tasktree.yaml is located)
             logger: Logger instance for debug/trace messages
+            script_folder: The folder of the ad hoc script that is running, if
+                one is. What its images are built from is there, and only the
+                output of its command is shown
         """
         self._project_root = project_root
+        self._is_script = script_folder is not None
+        self._build_files_root = script_folder or project_root
         self._logger = logger
         self._built_images: dict[
             str, tuple[str, str]
@@ -482,8 +519,8 @@ class DockerManager:
         Build the image for a runner that has a Dockerfile, and return its tag.
         """
         # Resolve paths
-        dockerfile_path = self._project_root / env.dockerfile
-        context_path = self._project_root / env.context
+        dockerfile_path = self._build_files_root / env.dockerfile
+        context_path = self._build_files_root / env.context
 
         # Log resolved paths for debugging
         self._logger.debug(
@@ -514,13 +551,14 @@ class DockerManager:
             process_runner.run(
                 docker_build_cmd,
                 check=True,
-                capture_output=False,  # Show build output to user
                 env=_build_environment(),
+                **self._build_output_options(),
             )
         except subprocess.CalledProcessError as e:
+            hidden_output = f"\n{e.stderr}" if self._is_script and e.stderr else ""
             raise DockerError(
                 f"Failed to build Docker image for environment '{env.name}': "
-                f"docker build exited with code {e.returncode}"
+                f"docker build exited with code {e.returncode}{hidden_output}"
             ) from e
         except FileNotFoundError:
             raise DockerError(
@@ -529,10 +567,19 @@ class DockerManager:
 
         return image_tag
 
+    def _build_output_options(self) -> dict[str, Any]:
+        """
+        How to run a build: with its output shown, or kept to report if it fails.
+        """
+        if not self._is_script:
+            return {"capture_output": False}
+        return {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
+
     def _image_tag(self, env: DockerRunner) -> str:
         # Tags are shared by the whole machine, so a tag made from the runner's
         # name alone would let projects overwrite each other's images
-        return f"tt-env-{env.name}-{project_tag_suffix(self._project_root)}"
+        suffix = project_tag_suffix(self._build_files_root)
+        return f"tt-env-{_as_part_of_tag(env.name)}-{suffix}"
 
     def run_in_container(
         self,
@@ -584,6 +631,9 @@ class DockerManager:
                 # Build docker run command from the shared flags (user mapping,
                 # run args, volume mounts incl. the auto repo-mount, ports, env).
                 docker_cmd = ["docker", "run", "--rm"] + self._base_run_flags(env)
+                if self._is_script:
+                    # Pass on piped input, and say nothing of pulling an image
+                    docker_cmd.extend(["--interactive", "--quiet"])
 
                 # Mount temp script into container at unique path (read-only for security)
                 docker_cmd.extend(["-v", f"{script_path}:{container_script_path}:ro"])
@@ -607,9 +657,7 @@ class DockerManager:
                     )
                     return result
                 except subprocess.CalledProcessError as e:
-                    raise DockerError(
-                        f"Docker container execution failed with exit code {e.returncode}"
-                    ) from e
+                    raise ContainerCommandFailed(e.returncode) from e
         except OSError as e:
             raise DockerError(
                 f"Failed to create temporary script for Docker execution: {e}"

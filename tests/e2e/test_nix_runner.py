@@ -73,6 +73,27 @@ tasks:
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(lock_path.read_bytes(), lock_before)
 
+    def test_script_finds_a_flake_in_its_own_folder(self):
+        """
+        Test running it from another folder, where its command still runs.
+        """
+        (self.project / "probe").write_text(
+            "runner: { type: nix, flake: 'path:./flake' }\n"
+            "cmd: |\n"
+            '  echo "$TT_NIX_FIXTURE_VAR"\n'
+            "  pwd -P\n"
+            "  exit 3\n"
+        )
+        with TemporaryDirectory() as elsewhere:
+            result = run_tasktree_cli(
+                ["-a", str(self.project / "probe")], cwd=Path(elsewhere), timeout=300
+            )
+
+            self.assertEqual(
+                result.stdout.split(), ["from-the-flake", str(Path(elsewhere).resolve())]
+            )
+            self.assertEqual((result.returncode, result.stderr), (3, ""))
+
 
 if __name__ == "__main__":
     unittest.main()
