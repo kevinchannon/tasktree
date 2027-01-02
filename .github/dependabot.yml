@@ -10,6 +10,9 @@ updates:
     versioning-strategy: lockfile-only
     allow:
       - dependency-type: all
+    ignore:
+      # uv.lock has tasktree itself in it, which Dependabot fails to update
+      - dependency-name: tasktree
     groups:
       dependencies:
         patterns: ["*"]
