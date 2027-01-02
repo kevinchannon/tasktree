@@ -13,12 +13,16 @@ from jsonschema.exceptions import best_match
 
 from tasktree.parser import LoadedRecipe
 from tasktree.raw_merge import MergedRecipe
-from tasktree.recipe_schema import merged_tree_validator, schema_error_message
+from tasktree.recipe_schema import (
+    interpreter_validator,
+    merged_tree_validator,
+    schema_error_message,
+)
 from tasktree.template_refs import collect_template_refs
 
 __all__ = ["load_script"]
 
-_FIELDS = ("desc", "args", "cmd")
+_FIELDS = ("desc", "args", "interpreter", "cmd")
 
 _RUNS_EVERY_TIME = (
     "A script runs every time. To run something only when files have changed, "
@@ -34,6 +38,7 @@ _WHY_NOT = {
     "imports": "A script is one task, so it has no use for others",
     "inputs": _RUNS_EVERY_TIME,
     "outputs": _RUNS_EVERY_TIME,
+    "interpreters": "A script only needs one, so define it with 'interpreter'",
     "variables": "Set them in 'cmd', in the language that it is written in",
     "working_dir": "A script runs in the folder that it is called from. "
     "To run it in another, use 'cd' in 'cmd'",
@@ -65,6 +70,7 @@ def load_script(script: Path) -> LoadedRecipe:
     """
     fields = _read_fields(script)
     _check_names(script, fields)
+    fields = _with_interpreter_in_full(script, fields)
     _check_values(script, fields)
     _check_templates(script, fields)
     return LoadedRecipe(
@@ -105,6 +111,28 @@ def _why_refused(script: Path, name: str) -> str:
     can_have = ", ".join(f"'{field}'" for field in _FIELDS)
     reason = _WHY_NOT.get(name, f"It can have {can_have}")
     return f"{script}: a script cannot have '{name}'. {reason}"
+
+
+def _with_interpreter_in_full(script: Path, fields: dict[Any, Any]) -> dict[Any, Any]:
+    """
+    The fields, with an interpreter that is only a command as a definition. In a
+    task it would be the name of one that the recipe defines.
+    """
+    if "interpreter" not in fields:
+        return fields
+
+    interpreter = fields["interpreter"]
+    if isinstance(interpreter, str):
+        interpreter = {"cmd": interpreter}
+    if not isinstance(interpreter, dict) or "use" in interpreter:
+        raise ValueError(
+            f"{script}: 'interpreter' must be a command, such as 'python3', or "
+            "define one with 'cmd', and optionally 'ext' and 'preamble'"
+        )
+    error = best_match(interpreter_validator().iter_errors({"interpreter": interpreter}))
+    if error is not None:
+        raise ValueError(schema_error_message(error, script))
+    return {**fields, "interpreter": interpreter}
 
 
 def _check_values(script: Path, fields: dict[Any, Any]) -> None:

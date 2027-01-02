@@ -172,6 +172,24 @@ def config_runner_validator() -> Any:
     )
 
 
+@lru_cache(maxsize=1)
+def interpreter_validator() -> Any:
+    """
+    The validator for the 'interpreter' of an ad hoc script.
+
+    A task's can also be the name of one, and the error for a mistake in its
+    definition then only lists the forms that it can take.
+    """
+    import jsonschema
+
+    return jsonschema.Draft7Validator(
+        {
+            "properties": {"interpreter": {"$ref": "#/$defs/interpreterDef"}},
+            "$defs": load_file_schema()["$defs"],
+        }
+    )
+
+
 def schema_error_message(
     error: "ValidationError", recipe_path: Path, within: tuple[str, ...] = ()
 ) -> str:

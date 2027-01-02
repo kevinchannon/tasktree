@@ -1,6 +1,7 @@
 """Integration tests for running an ad hoc script, as in ``tt -a do-thing``."""
 
 import os
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +12,6 @@ from click.testing import Result
 from typer.testing import CliRunner
 
 from tasktree.cli import app
-from tasktree.interpreter import Interpreter
 
 # No quotes in the commands, as echo prints them on Windows
 SCRIPT = """#!/usr/bin/env -S tt -a
@@ -312,17 +312,72 @@ class TestAdHoc(unittest.TestCase):
 
         self.assertEqual((result.exit_code, result.output), (130, ""))
 
+    def test_interpreter_is_a_command_or_a_definition(self):
+        """
+        Test each, with a command that only Python understands.
+        """
+        command = f'"{Path(sys.executable).as_posix()}"'
+        for interpreter in (
+            f"'{command}'",
+            f"{{ cmd: '{command}' }}",
+            f"{{ cmd: '{command}', ext: .py, preamble: 'import os' }}",
+        ):
+            with self.subTest(interpreter):
+                Path("out.txt").unlink(missing_ok=True)
+                result = self._run(
+                    "args: [{ name: { default: world } }]\n"
+                    f"interpreter: {interpreter}\n"
+                    "cmd: |\n"
+                    "  with open('out.txt', 'w') as out:\n"
+                    "      print('hello', '{{ arg.name }}', file=out)\n"
+                )
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(self._lines(), ["hello world"])
+
+    def test_preamble_is_run_first(self):
+        """
+        Test that the command can use what it sets up.
+        """
+        result = self._run(
+            f"interpreter:\n  cmd: '\"{Path(sys.executable).as_posix()}\"'\n"
+            "  preamble: code = 7\n"
+            "cmd: raise SystemExit(code)\n"
+        )
+
+        self.assertEqual((result.exit_code, result.output), (7, ""))
+
     def test_reports_an_interpreter_that_is_missing(self):
         """
-        Test that it is not mistaken for a command that failed.
+        Test that it is named, and not mistaken for a command that failed.
         """
-        with patch(
-            "tasktree.cli_commands.run_script.platform_default_interpreter",
-            return_value=Interpreter(cmd="no-such-program"),
-        ):
-            result = self._run("cmd: echo > out.txt")
+        result = self._run("interpreter: no-such-program -x\ncmd: echo > out.txt")
 
-        self._assert_refused(result, "no-such-program")
+        self._assert_refused(
+            result, "Script 'greet' failed: Command not found: no-such-program"
+        )
+
+    def test_refuses_an_interpreter_that_is_not_valid(self):
+        """
+        Test that it is never said to be a name, as there is nothing to name.
+        """
+        for interpreter, reason in (
+            ("5", "'interpreter' must be a command, such as 'python3'"),
+            ("", "'interpreter' must be a command"),
+            ("{ use: py }", "'interpreter' must be a command"),
+            ("{ ext: .py }", "interpreter: 'cmd' is a required property"),
+            ("{ cmd: 5 }", "interpreter.cmd: 5 is not of type 'string'"),
+            ("{ cmd: sh, ext: py }", "interpreter.ext"),
+            ("{ cmd: sh, nonsense: 1 }", "'nonsense' was unexpected"),
+            ("'{{ var.a }}'", "A script has no variables"),
+            ("'{{ arg.a }}'", "arg"),
+            ("''", "non-empty"),
+        ):
+            with self.subTest(interpreter):
+                self._assert_refused(
+                    self._run(f"interpreter: {interpreter}\ncmd: echo > out.txt"),
+                    reason,
+                )
 
     def test_says_why_it_cannot_have_a_field(self):
         """
@@ -333,12 +388,13 @@ class TestAdHoc(unittest.TestCase):
             ("imports: []", "A script is one task"),
             ("inputs: [a]", "A script runs every time"),
             ("outputs: [a]", "A script runs every time"),
+            ("interpreters: { a: b }", "define it with 'interpreter'"),
             ("variables: { a: b }", "Set them in 'cmd'"),
             ("working_dir: a", "use 'cd' in 'cmd'"),
             ("task_output: none", "Redirect the output"),
             ("private: true", "only makes a difference to a task in a recipe"),
             ("pin_runner: true", "only makes a difference to a task in a recipe"),
-            ("nonsense: 1", "It can have 'desc', 'args', 'cmd'"),
+            ("nonsense: 1", "It can have 'desc', 'args', 'interpreter', 'cmd'"),
         ):
             with self.subTest(field):
                 name = field.split(":")[0]
