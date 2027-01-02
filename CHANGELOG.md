@@ -39,6 +39,13 @@ you upgrade.
   before. `tt --list` and error messages show the name with hyphens, even if it
   is declared as `out_dir`.
 
+### Ad hoc scripts
+
+- **`tt -a <script>` runs a file that has the fields of one task**, so that a
+  script can have Tasktree's arguments and help without a recipe. Start it with
+  `#!/usr/bin/env -S tt -a` to run it like any other program. See "Ad Hoc
+  Scripts" in the user guide.
+
 ### Help for tasks
 
 - **`tt <task> --help` shows what a task is for and the arguments it takes**, and
@@ -52,6 +59,12 @@ you upgrade.
   something uses it. Recipes can now rely on this. It was already so, except that
   `tt --pull-runners` and `tt --check-runner-updates` could run one again for
   each runner if there was a mistake in any of them, or if its command failed.
+
+### Fixes
+
+- **A task's in-line runner can have a `dockerfile`.** Docker refused the name
+  that the image was given, so it could not be built.
+- **The error for a missing interpreter names it on Windows too.**
 
 ### Editor support
 

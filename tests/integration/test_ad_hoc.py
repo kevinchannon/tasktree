@@ -163,6 +163,20 @@ class TestAdHoc(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(self._lines(), ["world false"])
 
+    def test_can_be_saved_by_a_windows_editor(self):
+        """
+        Test its line endings, and the mark that it can put before the text.
+        """
+        text = SCRIPT.replace("\n", "\r\n").encode()
+        for content in (text, b"\xef\xbb\xbf" + text):
+            with self.subTest(content[:3]):
+                Path("out.txt").unlink(missing_ok=True)
+                self.script.write_bytes(content)
+                result = self._tt("-a", str(self.script))
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(self._lines(), ["world false"])
+
     def test_file_name_can_have_dots_and_spaces(self):
         """
         Test names that a task in a recipe might not have.

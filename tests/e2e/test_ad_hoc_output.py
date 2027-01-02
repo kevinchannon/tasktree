@@ -86,6 +86,37 @@ class TestAdHocOutput(unittest.TestCase):
 
         self.assertEqual((result.returncode, result.stdout, result.stderr), (143, "", ""))
 
+    @unittest.skipIf(os.name == "nt", "Windows does not use a script's first line")
+    def test_runs_through_its_first_line(self):
+        """
+        Test the line that the user guide gives, with a stand-in for an
+        installed tt that runs the code under test.
+        """
+        tt = self.folder / "bin" / "tt"
+        tt.parent.mkdir()
+        tt.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m tasktree.cli "$@"\n')
+        script = self.folder / "greet"
+        script.write_text(
+            "#!/usr/bin/env -S tt -a\n"
+            "args: [{ n|name: {} }]\n"
+            "cmd: echo hello {{ arg.name }}; exit 3\n"
+        )
+        for file in (tt, script):
+            file.chmod(0o755)
+
+        result = subprocess.run(
+            ["./greet", "--name", "Ann B"],
+            cwd=self.folder,
+            env={**os.environ, "PATH": f"{tt.parent}{os.pathsep}{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr), (3, "hello Ann B\n", "")
+        )
+
     def test_reads_what_is_piped_to_it(self):
         """
         Test that standard input reaches the command.

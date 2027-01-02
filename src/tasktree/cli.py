@@ -298,6 +298,7 @@ def main(
     tt build                     # Run the 'build' task
     tt deploy prod region=us-1   # Run 'deploy' with arguments
     tt deploy --help             # Show the arguments of 'deploy'
+    tt -a ./script --name=value  # Run a script: a file with the fields of one task
     tt --list                    # List all tasks
     tt --tree test               # Show dependency tree for 'test'
     """

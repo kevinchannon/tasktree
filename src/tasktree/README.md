@@ -810,6 +810,8 @@ A runner has exactly one of `image` or `dockerfile`. With `image` nothing is bui
 
 **Working directory in the container.** Without a `working_dir` on the runner, a task runs in the same folder of the project as it would on the host. With one, such as `working_dir: /work`, it runs there, and a task's own `working_dir` is added to the end: `src` means `/work/src`. Unlike on the host, an absolute path does not replace the runner's folder: `/src` means `/work/src` too. The task's `inputs` and `outputs` are looked for in that folder of the container.
 
+**Piped input.** What you pipe to `tt` does not reach a task in a container, though it does reach one on the host. To pass it on, add `args: { run: ["--interactive"] }` to the runner. It is not the default because Docker then takes all of the input, even if the task reads none of it, so a shell loop such as `while read x; do tt build; done < list` would stop after the first time round.
+
 **User mapping and container identity.** By default (`run_as_root: false`), TaskTree runs the container with `--user <host-uid>:<host-gid>` so that files created in mounted volumes end up owned by the host user rather than root. This is a *numeric* UID:GID mapping — Docker does not require that UID to exist in the image's `passwd` database for file ownership to work.
 
 Identity resolution is a different story: if the image has no `passwd` entry for that UID, commands like `id -un`, `whoami`, or anything relying on `$HOME` (`pip`, `npm`, `cargo`, `git config --global`, ...) will fail or misbehave, because `$HOME` falls back to `/`, which the mapped user cannot write to:
@@ -1996,6 +1998,82 @@ tasks:
 Note that private tasks remain fully functional - they're only hidden from the list view. Users who know the task name can still execute it directly.
 
 
+## Ad Hoc Scripts
+
+A script that is a file of its own can use Tasktree for its arguments and help, without a recipe. Write the fields of one task at the top level of a file, and start it with this line:
+
+```yaml
+#!/usr/bin/env -S tt -a
+desc: Resize a picture
+args:
+  - picture: { desc: The file to resize }
+  - w|width: { type: int, min: 1, default: 800, desc: How wide to make it }
+  - keep: { type: bool, default: false, desc: Keep the original }
+cmd: |
+  {% if arg.keep %}cp "{{ arg.picture }}" "{{ arg.picture }}.orig"{% endif %}
+  magick "{{ arg.picture }}" -resize {{ arg.width }} "{{ arg.picture }}"
+```
+
+Then make it executable, and run it like any other program:
+
+```
+$ chmod +x resize
+$ ./resize cat.png --width 400 --keep
+$ ./resize --help
+Usage: resize [ARGUMENTS]
+
+Resize a picture
+
+Arguments:
+  --picture TEXT        The file to resize [required]
+  -w, --width INTEGER   How wide to make it [at least 1] [default: 800]
+  --keep / --no-keep    Keep the original [default: no]
+  -h, --help            Show this message
+```
+
+Arguments work as they do [for a task](#giving-arguments-on-the-command-line). The file can have any name, and needs no extension.
+
+The `-S` matters: without it, Linux looks for a program called `tt -a`. Windows does not use the first line, so run `tt -a resize cat.png` there. That works everywhere, and the long form of `-a` is `--ad-hoc`.
+
+### What a Script Can Have
+
+| Field | |
+|---|---|
+| `cmd` | What to run. The only one that is required |
+| `desc` | What the script is for, shown by `--help` |
+| `args` | [Its arguments](#parameterised-tasks) |
+| `interpreter` | What runs `cmd`: a command, such as `python3`, or a definition with `cmd`, `ext` and `preamble`. The default is `bash`, or `cmd.exe` on Windows |
+| `runner` | The definition of [a container](#containerised-runners-docker) or [a Nix devShell](#nix-runners-flake-devshells) to run in |
+
+A script has nothing to refer to by name, so its interpreter and runner are defined in place:
+
+```yaml
+#!/usr/bin/env -S tt -a
+args:
+  - name: { default: world }
+runner: { type: containerised, engine: docker, image: "python:3.14-slim" }
+interpreter: python3
+cmd: print("hello", "{{ arg.name }}")
+```
+
+What only makes sense for tasks that work together is an error, which says what to do instead: `deps`, `imports`, `inputs`, `outputs` and `variables`, for example. Use a recipe if you need them.
+
+### How a Script Runs
+
+- **It runs every time**, and no state is saved.
+- **It runs in the folder that you call it from**, which is also `{{ tt.project_root }}`. `{{ tt.recipe_dir }}` is the folder that the script is in, for finding files that come with it, even if you run it through a link. `{{ tt.task_name }}` is its file name.
+- **Config files are ignored**, whether they are for the project, the user or the machine. A script then does the same for everyone who runs it. So are any recipes in the folder, though a `tt` in `cmd` uses them as usual.
+- **All you see is the output of its command**, so it can be used in a pipeline. The script's exit code is the command's own. Tasktree only prints an error, to stderr, if it cannot start the command, for example because of a wrong argument. `tt --log-level debug -a resize …` also shows what Tasktree is doing, on stderr.
+- **Other options of `tt` cannot be used with `-a`**, apart from `--log-level`. What comes after the script's name belongs to the script.
+
+In a container:
+
+- A relative `dockerfile`, `context` or Nix `flake` is looked up in the script's folder. Relative `volumes` are in the folder that you call it from.
+- **The folder that you call it from is mounted**, so that the command can use the files there. Take care where you run a script whose image you do not trust: in your home folder, it can read and change everything that you have there.
+- Piped input is passed on. Docker takes all of it, even if the command reads none, so in a loop that reads a list, run the script with `< /dev/null`.
+- Building or pulling the image is silent unless it fails, so the first run can seem to hang for a while.
+
+
 ## Nested Task Invocations
 
 Task Tree supports **inline task composition** - tasks can invoke other tasks during their execution by calling `tt <task-name>` (or `python3 -m tasktree <task-name>`) within their `cmd`. This enables orchestrating multi-step workflows where the ordering of subtask invocations relative to other commands matters.
@@ -2834,6 +2912,8 @@ tt --tasks ci.yaml deploy
 - **Standard recipe files** (`.yaml`/`.yml`) are always preferred over `*.tasks` files
 - `*.tasks` files are typically used for imports and are only used as main recipes if no standard files exist
 - The project root, where state is kept, is the directory containing the recipe file that was found. With `--tasks`, it is the current directory
+
+To run a file that has just one task's fields, see [Ad Hoc Scripts](#ad-hoc-scripts).
 
 ### Execution Control
 

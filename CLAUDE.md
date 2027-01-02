@@ -87,10 +87,11 @@ Your sponsor is not made of money! Try to minimise token useage, so that we can 
 - **`src/tasktree/task_config.py`** (~310 lines): Assembles a render context from the namespaces available to a field (`var`, `arg`, `env`, `tt`, `dep`, `self`), each raising an actionable error for a name it does not hold
 - **`src/tasktree/recipe_schema.py`** (~310 lines): Schema loading, deriving the merged-tree schema from the authored file schema, and turning `jsonschema` errors into recipe-relative messages
 - **`src/tasktree/hasher.py`** (~220 lines): Task hashing for incremental execution, cache key generation, runner definition hashing
-- **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--pull-runners`, `--check-runner-updates`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
+- **`src/tasktree/cli.py`** (~230 lines): Typer-based CLI with options: `--ad-hoc`, `--docs`, `--schema`, `--list`, `--show`, `--tree`, `--pull-runners`, `--check-runner-updates`, `--force`, `--only`, `--runner`, `--interpreter`, `--log-level`, `--task-output`
 - **`src/tasktree/cli_commands/runner_images.py`** (~380 lines): Finds the images that a recipe's runners use, without building the recipe. `pull_runners.py` and `check_runners.py` both start from it, so they cover the same runners
 - **`src/tasktree/state.py`** (~320 lines): Where each recipe's state file goes (`.tasktree/state/`), taking over the `.tasktree-state` of older versions, task execution state tracking, name-aware pruning
-- **`src/tasktree/ad_hoc.py`** (~70 lines): Reads an ad hoc script (`tt -a <script>`), which has the fields of one task, as a recipe with only that task
+- **`src/tasktree/ad_hoc.py`** (~200 lines): Reads an ad hoc script (`tt -a <script>`), which has the fields of one task, as a recipe with only that task, and explains what a script cannot have
+- **`src/tasktree/cli_commands/run_script.py`** (~150 lines): Runs an ad hoc script: silently, with no config files or saved state (`UnsavedState` in `state.py`), and with the command's own exit code
 - **`src/tasktree/arg_names.py`** (~130 lines): Which names an argument can be declared with, and how one (`$f|out-dir`) splits into the names used in recipes and on the command line, shared by the parser, the hasher, the schema's error messages and the language server. The schema's `argName` pattern states the same rule for editors
 - **`src/tasktree/types.py`** (~180 lines): Custom Click parameter types for argument validation (hostname, email, IP, IPv4, IPv6, datetime)
 - **`src/tasktree/nix.py`** (~170 lines): Nix devShell realisation for `type: nix` runners
