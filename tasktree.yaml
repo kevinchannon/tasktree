@@ -128,9 +128,7 @@ tasks:
     desc: Regenerate the schema for ad hoc scripts from the one for recipes
     inputs: [schema/tasktree-schema.json, src/tasktree/recipe_schema.py]
     outputs: [schema/tasktree-script-schema.json]
-    cmd: |
-      uv run python -c 'from tasktree.recipe_schema import script_schema_text as text; print(text(), end="")' \
-        > {{ tt.project_root }}/schema/tasktree-script-schema.json
+    cmd: uv run tt -a --schema > {{ tt.project_root }}/schema/tasktree-script-schema.json
 
   clean:
     desc: Remove build artifacts and cache files
