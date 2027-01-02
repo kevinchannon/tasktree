@@ -2,13 +2,14 @@
 
 import copy
 import unittest
+from pathlib import Path
 from typing import Any
 
 import jsonschema
 import yaml
 
 from tasktree.ad_hoc import _WHY_NOT
-from tasktree.recipe_schema import load_file_schema, script_schema
+from tasktree.recipe_schema import load_file_schema, script_schema, script_schema_text
 
 DOCKER = "type: containerised, engine: docker"
 
@@ -57,6 +58,18 @@ class TestScriptSchema(unittest.TestCase):
         # Editors resolve references against this, and may fetch it
         self.assertNotIn("$id", schema)
 
+    def test_published_copy_is_up_to_date(self):
+        """
+        Test the file that editors read, which is generated.
+        """
+        published = Path(__file__).parents[2] / "schema" / "tasktree-script-schema.json"
+
+        self.assertEqual(
+            published.read_text(encoding="utf-8"),
+            script_schema_text(),
+            "Run 'tt script-schema' to regenerate it",
+        )
+
     def test_accepts_scripts(self):
         """
         Test each form that a field can take.
@@ -95,6 +108,7 @@ class TestScriptSchema(unittest.TestCase):
         Test that a field added to recipes or tasks is either allowed in a
         script, or that the error for it says why not.
         """
+        # A recipe's own description is left out, as 'desc' is the one to use
         recipe = load_file_schema()["properties"]
         (task,) = recipe["tasks"]["patternProperties"].values()
         refused = {*recipe, *task["properties"]} - {"description"}

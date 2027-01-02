@@ -173,8 +173,9 @@ def config_runner_validator() -> Any:
     )
 
 
-# What a script can have, where its description in a recipe does not suit a script
-_SCRIPT_DESCRIPTIONS = {
+# What a script can have, and how to describe it, as what the recipe schema says
+# mentions things that a script does not have
+_SCRIPT_FIELDS = {
     "desc": "What the script is for, shown by --help",
     "args": "Arguments of the script. Each one is a name, or an object with a single "
     "key (the name) and the argument's configuration",
@@ -207,6 +208,9 @@ def script_schema(file_schema: dict[str, Any]) -> dict[str, Any]:
     # A script has nothing to refer to by name, so text is always a command. This
     # is not a 'oneOf', as the error for one only lists the forms it can take
     definitions["interpreterDef"]["type"] = ["string", "object"]
+    # Editors name what they expected by its title, or else as it is in '$defs'
+    definitions["interpreterDef"]["title"] = "command or interpreter definition"
+    definitions["runnerDef"]["title"] = "runner definition"
     interpreter = {"$ref": "#/$defs/interpreterDef"}
     definitions["runnerDef"]["properties"]["interpreter"] = interpreter
 
@@ -222,12 +226,19 @@ def script_schema(file_schema: dict[str, Any]) -> dict[str, Any]:
         "type": "object",
         "properties": {
             name: {**fields[name], "description": description}
-            for name, description in _SCRIPT_DESCRIPTIONS.items()
+            for name, description in _SCRIPT_FIELDS.items()
         },
         "required": ["cmd"],
         "additionalProperties": False,
         "$defs": definitions,
     }
+
+
+def script_schema_text() -> str:
+    """
+    The schema for ad hoc scripts, as it is published for editors to use.
+    """
+    return json.dumps(script_schema(load_file_schema()), indent=2) + "\n"
 
 
 @lru_cache(maxsize=1)

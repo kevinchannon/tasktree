@@ -151,7 +151,8 @@ def _check_values(script: Path, fields: dict[Any, Any]) -> None:
 def _with_interpreters_in_full(fields: dict[Any, Any]) -> dict[Any, Any]:
     """
     The fields, with each interpreter that is only a command as a definition. In
-    a task it would be the name of one that the recipe defines.
+    a task it would be the name of one that the recipe defines. They have to be
+    valid already.
     """
     fields = dict(fields)
     if isinstance(fields.get("interpreter"), str):
