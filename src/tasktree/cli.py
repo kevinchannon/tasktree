@@ -29,7 +29,7 @@ from tasktree.console_logger import ConsoleLogger
 from tasktree.logging import LogLevel
 from tasktree.parser import LoadedRecipe, load_recipe
 from tasktree.process_runner import TaskOutputTypes
-from tasktree.recipe_schema import schema_path
+from tasktree.recipe_schema import schema_path, script_schema_text
 from tasktree.user_guide import user_guide
 
 app = typer.Typer(
@@ -81,13 +81,12 @@ def _print_verbatim(content: bytes) -> None:
     click.echo(content, nl=False)
 
 
-def _schema_callback(value: bool):
+def _schema(of_scripts: bool) -> bytes:
     """
-    Print the recipe schema and exit.
+    The schema for ad hoc scripts, or for recipes. Both come with tasktree, as
+    printing one must never need network access.
     """
-    if value:
-        _print_verbatim(schema_path().read_bytes())
-        raise typer.Exit()
+    return script_schema_text().encode() if of_scripts else schema_path().read_bytes()
 
 
 def _docs_callback(value: bool):
@@ -186,9 +185,8 @@ def main(
     schema: Optional[bool] = typer.Option(
         None,
         "--schema",
-        callback=_schema_callback,
-        is_eager=True,
-        help="Print the JSON schema for recipe files and exit",
+        help="Print the JSON schema for recipe files and exit; with -a, the one for "
+        "ad hoc scripts",
     ),
     list_opt: Optional[bool] = typer.Option(
         None,
@@ -301,6 +299,10 @@ def main(
     tt --list                    # List all tasks
     tt --tree test               # Show dependency tree for 'test'
     """
+
+    if schema:
+        _print_verbatim(_schema(of_scripts=bool(ad_hoc)))
+        raise typer.Exit()
 
     logger = ConsoleLogger(console, LogLevel(LogLevel[log_level.upper()]))
 

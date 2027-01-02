@@ -14,15 +14,12 @@ from jsonschema.exceptions import best_match
 from tasktree.parser import LoadedRecipe
 from tasktree.raw_merge import MergedRecipe
 from tasktree.recipe_schema import (
-    merged_tree_validator,
     schema_error_message,
-    script_definitions_validators,
+    script_validator,
 )
 from tasktree.template_refs import collect_template_refs
 
 __all__ = ["load_script"]
-
-_FIELDS = ("desc", "args", "runner", "interpreter", "cmd")
 
 _RUNS_EVERY_TIME = (
     "A script runs every time. To run something only when files have changed, "
@@ -71,7 +68,7 @@ def load_script(script: Path) -> LoadedRecipe:
     """
     fields = _read_fields(script)
     _check_names(script, fields)
-    fields = _with_definitions_in_full(script, fields)
+    _check_forms(script, fields)
     _check_values(script, fields)
     _check_templates(script, fields)
     return LoadedRecipe(
@@ -80,7 +77,7 @@ def load_script(script: Path) -> LoadedRecipe:
         path=script.resolve(),
         project_root=Path.cwd(),
         merged=MergedRecipe(
-            data={"tasks": {script.name: fields}},
+            data={"tasks": {script.name: _with_interpreters_in_full(fields)}},
             task_sources={script.name: str(script)},
             is_script=True,
         ),
@@ -101,73 +98,68 @@ def _read_fields(script: Path) -> dict[Any, Any]:
 
 
 def _check_names(script: Path, fields: dict[Any, Any]) -> None:
+    allowed = list(script_validator().schema["properties"])
     # A whole recipe is one mistake, whatever sections it has
-    refused = ["tasks"] if "tasks" in fields else [f for f in fields if f not in _FIELDS]
+    refused = ["tasks"] if "tasks" in fields else [f for f in fields if f not in allowed]
     if refused:
-        raise ValueError("\n".join(_why_refused(script, str(name)) for name in refused))
+        raise ValueError(
+            "\n".join(_why_refused(script, str(name), allowed) for name in refused)
+        )
     if "cmd" not in fields:
         raise ValueError(f"{script}: a script must have a 'cmd' field")
 
 
-def _why_refused(script: Path, name: str) -> str:
-    can_have = ", ".join(f"'{field}'" for field in _FIELDS)
+def _why_refused(script: Path, name: str, allowed: list[str]) -> str:
+    can_have = ", ".join(f"'{field}'" for field in allowed)
     reason = _WHY_NOT.get(name, f"It can have {can_have}")
     return f"{script}: a script cannot have '{name}'. {reason}"
 
 
-def _with_definitions_in_full(script: Path, fields: dict[Any, Any]) -> dict[Any, Any]:
+def _check_forms(script: Path, fields: dict[Any, Any]) -> None:
     """
-    The fields, with each interpreter that is only a command as a definition. In
-    a task it would be the name of one that the recipe defines.
-
-    Raises:
-    ValueError: If the runner or an interpreter is not a valid definition
+    Check that the runner and interpreters are not names, which they can be in a
+    recipe. The schema also refuses them, but cannot say what to write instead.
     """
-    fields = _with_interpreter_in_full(script, fields, "interpreter")
-    if "runner" in fields:
-        runner = fields["runner"]
-        if not isinstance(runner, dict):
-            raise ValueError(
-                f"{script}: 'runner' must be a definition, such as "
-                "{ type: containerised, engine: docker, image: 'python:3.14' }"
-            )
-        runner = _with_interpreter_in_full(script, runner, "runner.interpreter")
-        fields = {**fields, "runner": runner}
-
-    for validator in script_definitions_validators():
-        error = best_match(validator.iter_errors(fields))
-        if error is not None:
-            raise ValueError(schema_error_message(error, script))
-    return fields
+    _check_interpreter_form(script, fields, "interpreter")
+    if "runner" not in fields:
+        return
+    if not isinstance(fields["runner"], dict):
+        raise ValueError(
+            f"{script}: 'runner' must be a definition, such as "
+            "{ type: containerised, engine: docker, image: 'python:3.14' }"
+        )
+    _check_interpreter_form(script, fields["runner"], "runner.interpreter")
 
 
-def _with_interpreter_in_full(
-    script: Path, fields: dict[Any, Any], where: str
-) -> dict[Any, Any]:
-    if "interpreter" not in fields:
-        return fields
-
-    interpreter = fields["interpreter"]
-    if isinstance(interpreter, str):
-        interpreter = {"cmd": interpreter}
-    if not isinstance(interpreter, dict) or "use" in interpreter:
+def _check_interpreter_form(script: Path, holder: dict[Any, Any], where: str) -> None:
+    interpreter = holder.get("interpreter", "")
+    is_reference = isinstance(interpreter, dict) and "use" in interpreter
+    if is_reference or not isinstance(interpreter, (str, dict)):
         raise ValueError(
             f"{script}: '{where}' must be a command, such as 'python3', or "
             "define one with 'cmd', and optionally 'ext' and 'preamble'"
         )
-    return {**fields, "interpreter": interpreter}
 
 
 def _check_values(script: Path, fields: dict[Any, Any]) -> None:
-    """
-    Check the fields as those of a task in a recipe, but report them as they are
-    in the script.
-    """
-    task = ("tasks", script.name)
-    validator = merged_tree_validator()
-    error = best_match(validator.iter_errors({"tasks": {script.name: fields}}))
+    error = best_match(script_validator().iter_errors(fields))
     if error is not None:
-        raise ValueError(schema_error_message(error, script, within=task))
+        as_a_task = ("tasks", script.name)
+        raise ValueError(schema_error_message(error, script, within=as_a_task))
+
+
+def _with_interpreters_in_full(fields: dict[Any, Any]) -> dict[Any, Any]:
+    """
+    The fields, with each interpreter that is only a command as a definition. In
+    a task it would be the name of one that the recipe defines. They have to be
+    valid already.
+    """
+    fields = dict(fields)
+    if isinstance(fields.get("interpreter"), str):
+        fields["interpreter"] = {"cmd": fields["interpreter"]}
+    if "runner" in fields:
+        fields["runner"] = _with_interpreters_in_full(fields["runner"])
+    return fields
 
 
 def _check_templates(script: Path, fields: dict[Any, Any]) -> None:

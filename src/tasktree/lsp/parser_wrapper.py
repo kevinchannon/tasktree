@@ -16,6 +16,7 @@ from tree_sitter import Tree
 from tasktree.arg_names import arg_name_in_recipe, without_short_name
 from tasktree.lsp.ts_context import (
     extract_variables as _ts_extract_variables,
+    extract_script_args as _ts_extract_script_args,
     extract_task_args as _ts_extract_task_args,
     extract_task_inputs as _ts_extract_task_inputs,
     extract_task_outputs as _ts_extract_task_outputs,
@@ -55,7 +56,24 @@ def extract_task_args(tree: Tree, task_name: str) -> list[str]:
         Alphabetically sorted list of argument names, as templates use them.
         Empty list if the task is not found or has no args.
     """
-    declared = _ts_extract_task_args(tree, task_name)
+    return _usable_in_templates(_ts_extract_task_args(tree, task_name))
+
+
+def extract_script_args(tree: Tree) -> list[str]:
+    """Extract the names of an ad hoc script's arguments that templates can use.
+
+    Args:
+        tree: Tree-sitter parse tree for the document.
+
+    Returns:
+        Alphabetically sorted list of argument names, as templates use them.
+        Empty list if it has no args, or is a recipe.
+    """
+    return _usable_in_templates(_ts_extract_script_args(tree))
+
+
+def _usable_in_templates(declared: list[str]) -> list[str]:
+    """The names that templates have for these arguments, without exported ones."""
     return sorted(
         arg_name_in_recipe(without_short_name(name))
         for name in declared

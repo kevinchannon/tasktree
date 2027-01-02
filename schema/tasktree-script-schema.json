@@ -1,0 +1,541 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Task Tree Ad Hoc Script Schema",
+  "description": "Schema for scripts that Task Tree runs with 'tt -a <script>'",
+  "type": "object",
+  "properties": {
+    "desc": {
+      "type": "string",
+      "description": "What the script is for, shown by --help"
+    },
+    "args": {
+      "description": "Arguments of the script. Each one is a name, or an object with a single key (the name) and the argument's configuration",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "allOf": [
+              {
+                "$ref": "#/$defs/argName"
+              }
+            ],
+            "description": "Simple argument name (e.g., 'port') or exported argument (e.g., '$SERVER'). Exported arguments (prefixed with $) become environment variables. A short name can come first (e.g., 'p|port' or '$s|SERVER'), for -p on the command line. Hyphens in a name become underscores in templates and environment variables."
+          },
+          {
+            "type": "object",
+            "description": "Argument with configuration (single key: argument name, value: config object). The name can have a '$' prefix or a short name, as for a simple argument.",
+            "propertyNames": {
+              "$ref": "#/$defs/argName"
+            },
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "desc": {
+                  "type": "string",
+                  "description": "What the argument is for"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "int",
+                    "float",
+                    "bool",
+                    "str",
+                    "path",
+                    "datetime",
+                    "ip",
+                    "ipv4",
+                    "ipv6",
+                    "email",
+                    "hostname"
+                  ],
+                  "description": "Type of the argument. Can be inferred from default/min/max/choices if not specified."
+                },
+                "default": {
+                  "description": "Default value for the argument (any type: string, number, or boolean)",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "min": {
+                  "type": "number",
+                  "description": "Minimum value for numeric arguments (mutually exclusive with choices)"
+                },
+                "max": {
+                  "type": "number",
+                  "description": "Maximum value for numeric arguments (mutually exclusive with choices)"
+                },
+                "choices": {
+                  "type": "array",
+                  "description": "List of valid values for the argument (mutually exclusive with min/max)",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/plainValue"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    },
+    "runner": {
+      "$ref": "#/$defs/runnerDef",
+      "description": "What to run the script in: a container ('type: containerised' and 'engine: docker') or a Nix devShell ('type: nix'). Relative paths to a 'dockerfile', 'context' or 'flake' start from the script's folder"
+    },
+    "interpreter": {
+      "$ref": "#/$defs/interpreterDef",
+      "description": "What runs 'cmd': a command, such as 'python3', or a definition with 'cmd', and optionally 'ext' and 'preamble'"
+    },
+    "cmd": {
+      "type": "string",
+      "description": "What to run. Templates can use {{ arg.name }} for arguments, {{ env.NAME }} for environment variables and {{ tt.* }} for built-in variables"
+    }
+  },
+  "required": [
+    "cmd"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "argName": {
+      "description": "Name of a task argument, as in 'file', '$file', 'f|file' or '$f|file'",
+      "pattern": "^(?!\\$?([A-Za-z]\\|)?help$)\\$?([A-Za-gi-z]\\|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]+|[^\\s!-/:-@\\[-^`{-~][^\\s!-,./:-@\\[-^`{-~]*)$",
+      "patternErrorMessage": "Use letters, digits, hyphens and underscores, without dashes before the name. A '$' exports the argument, and a short name is one letter, as in 'f|file' or '$f|file'. 'h' cannot be a short name, and 'help' cannot be a name."
+    },
+    "plainValue": {
+      "description": "Text, a number or true/false. Dates need quotes",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "runnerDef": {
+      "type": "object",
+      "description": "Runner definition (host runner by default; 'type: containerised' + 'engine: docker' for Docker runners; 'type: nix' for Nix flake devShell runners)",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "containerised",
+            "nix"
+          ],
+          "description": "Runner classification. Only required for non-host runners: 'containerised' (with an 'engine') or 'nix'."
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "docker"
+          ],
+          "description": "Execution engine for a containerised runner. Currently the only supported engine is 'docker'."
+        },
+        "interpreter": {
+          "$ref": "#/$defs/interpreterDef"
+        },
+        "args": {
+          "description": "Docker build and run arguments",
+          "type": "object",
+          "properties": {
+            "build": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Arguments passed to docker build"
+            },
+            "run": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Arguments passed to docker run"
+            }
+          },
+          "additionalProperties": false
+        },
+        "dockerfile": {
+          "type": "string",
+          "description": "Path to Dockerfile (relative to recipe file). When present, indicates a Docker environment."
+        },
+        "image": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Container image to run tasks in, as an alternative to building one from a 'dockerfile' (e.g. 'python:3.12-slim', 'ghcr.io/owner/name:tag' or 'name@sha256:...')"
+        },
+        "platform": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Platform for the image, as 'os/arch' (e.g. 'linux/amd64'). Used to build or pull it and to run it. Default: Docker's own choice"
+        },
+        "context": {
+          "type": "string",
+          "description": "Path to Docker build context directory (relative to recipe file). Defaults to the directory of the Dockerfile if not specified."
+        },
+        "volumes": {
+          "description": "Volume mounts for Docker container (format: 'host_path:container_path')",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ports": {
+          "description": "Port mappings for Docker container (format: 'host_port:container_port')",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_vars": {
+          "description": "Environment variables to set inside the Docker container",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "working_dir": {
+          "type": "string",
+          "description": "Working directory inside the container (for Docker runners) or on the host (for shell runners)"
+        },
+        "run_as_root": {
+          "type": "boolean",
+          "description": "If true, run as root inside Docker container (skip user mapping). Default: false",
+          "default": false
+        },
+        "flake": {
+          "type": "string",
+          "description": "Flakeref of the Nix flake providing the devShell (local paths only, e.g. '.', './sub', 'path:./sub'). Required for 'type: nix' runners."
+        },
+        "devshell": {
+          "type": "string",
+          "description": "devShell attribute to use (devShells.<system>.<devshell>). Default: 'default'",
+          "default": "default"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": [
+                "type"
+              ]
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "engine"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "dockerfile"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "image"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "platform"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "context"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "volumes"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "ports"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "env_vars"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "run_as_root"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "args"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "flake"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "devshell"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "containerised"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "required": [
+                  "engine"
+                ]
+              },
+              {
+                "oneOf": [
+                  {
+                    "description": "a 'dockerfile' to build",
+                    "required": [
+                      "dockerfile"
+                    ]
+                  },
+                  {
+                    "description": "an 'image' to run",
+                    "required": [
+                      "image"
+                    ]
+                  }
+                ]
+              },
+              {
+                "not": {
+                  "required": [
+                    "flake"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "devshell"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type",
+              "image"
+            ],
+            "properties": {
+              "type": {
+                "const": "containerised"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "description": "It only applies when building from a 'dockerfile', and this runner uses an 'image'.",
+                "not": {
+                  "required": [
+                    "context"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "args": {
+                    "description": "It only applies when building from a 'dockerfile', and this runner uses an 'image'.",
+                    "not": {
+                      "required": [
+                        "build"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "nix"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "required": [
+                  "flake"
+                ]
+              },
+              {
+                "not": {
+                  "required": [
+                    "engine"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "dockerfile"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "image"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "platform"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "context"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "volumes"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "ports"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "env_vars"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "run_as_root"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "args"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false,
+      "title": "runner definition"
+    },
+    "interpreterDef": {
+      "type": [
+        "string",
+        "object"
+      ],
+      "description": "Inline interpreter definition",
+      "properties": {
+        "cmd": {
+          "type": "string",
+          "description": "Command used to invoke the interpreter, tokenised (shlex) and used verbatim before the script path"
+        },
+        "ext": {
+          "type": "string",
+          "pattern": "^(\\.[^.].*|\\..)?$",
+          "description": "Temp-script file extension. Empty/absent means no extension; otherwise it must start with a dot (e.g. '.bat', '.ps1')"
+        },
+        "preamble": {
+          "type": "string",
+          "description": "Text prepended to every task body run by this interpreter"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "additionalProperties": false,
+      "title": "command or interpreter definition"
+    }
+  }
+}

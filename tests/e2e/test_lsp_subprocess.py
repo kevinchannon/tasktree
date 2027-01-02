@@ -489,6 +489,51 @@ class TestLSPSubprocess(unittest.TestCase):
             proc.wait(timeout=5)
 
 
+    def test_lsp_ad_hoc_script_completion_e2e(self):
+        """Test that a script's own arguments are suggested, via subprocess."""
+        document = {"uri": "file:///test/greet"}
+        last_line = "cmd: echo {{ arg."
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "tasktree.lsp.server"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            self._send_request(
+                proc,
+                "initialize",
+                {"processId": None, "rootUri": None, "capabilities": {}},
+            )
+            self.assertIsNotNone(self._read_response(proc))
+            self._send_notification(
+                proc,
+                "textDocument/didOpen",
+                {
+                    "textDocument": {
+                        **document,
+                        "languageId": "yaml",
+                        "version": 1,
+                        "text": "#!/usr/bin/env -S tt -a\n"
+                        f"args: [n|name, out-dir]\n{last_line}",
+                    }
+                },
+            )
+            self._send_request(
+                proc,
+                "textDocument/completion",
+                {
+                    "textDocument": document,
+                    "position": {"line": 2, "character": len(last_line)},
+                },
+            )
+            items = self._read_response(proc)["result"]["items"]
+
+            self.assertEqual([item["label"] for item in items], ["name", "out_dir"])
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
+
     def test_lsp_deps_task_name_completion_e2e(self):
         """Test end-to-end task name completion in deps field via subprocess."""
         project_root = Path(__file__).parent.parent.parent

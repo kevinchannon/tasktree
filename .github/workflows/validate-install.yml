@@ -101,6 +101,10 @@ jobs:
         shell: bash
         run: tt --docs | tail -n 10 | grep "NOTE FOR AI AGENTS"
 
+      - name: Test an ad hoc script
+        shell: bash
+        run: .github/check-ad-hoc-script.sh
+
       - name: Test tt --list command
         if: runner.os != 'Windows'
         working-directory: example
@@ -193,6 +197,12 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           tt --docs | tail -n 10 | grep "NOTE FOR AI AGENTS"
+        shell: bash
+
+      - name: Test an ad hoc script
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          .github/check-ad-hoc-script.sh
         shell: bash
 
       - name: Test tt --list command

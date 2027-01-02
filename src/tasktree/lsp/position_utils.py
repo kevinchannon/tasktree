@@ -108,6 +108,24 @@ def get_task_at_position(tree: Tree, position: Position) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def is_in_script_cmd(text: str, position: Position) -> bool:
+    """Return True if *position* is in the ``cmd`` of an ad hoc script.
+
+    That is the one at the top level. An interpreter has a ``cmd`` too, but it
+    cannot use the script's arguments.
+
+    Args:
+        text:     Full document text.
+        position: LSP cursor position.
+    """
+    top_level = [
+        line
+        for line in text.split("\n")[: position.line + 1]
+        if line.strip() and not line.startswith((" ", "#"))
+    ]
+    return bool(top_level) and top_level[-1].startswith("cmd:")
+
+
 def is_inside_open_template(prefix: str) -> bool:
     """Return True if the cursor is inside an unclosed ``{{ }}`` template.
 

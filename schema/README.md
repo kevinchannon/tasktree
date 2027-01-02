@@ -1,6 +1,9 @@
 # Task Tree YAML Schema
 
-This directory contains the JSON Schema for Task Tree recipe files.
+This directory contains the JSON Schemas for Task Tree files:
+
+- `tasktree-schema.json` is for recipes. `tt --schema` prints it.
+- `tasktree-script-schema.json` is for [ad hoc scripts](../src/tasktree/README.md#ad-hoc-scripts). `tt -a --schema` prints it.
 
 ## What is a YAML Schema?
 
@@ -35,6 +38,14 @@ Or add a comment at the top of your `tasktree.yaml`:
 tasks:
   build:
     cmd: cargo build
+```
+
+For an ad hoc script, put the comment below the first line:
+
+```yaml
+#!/usr/bin/env -S tt -a
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kevinchannon/tasktree/main/schema/tasktree-script-schema.json
+cmd: cargo build
 ```
 
 ### IntelliJ / PyCharm
@@ -135,8 +146,9 @@ tasks:
 If you find issues with the schema or want to improve it, please:
 
 1. Update `tasktree-schema.json`
-2. Test with your editor
-3. Submit a pull request
+2. Run `tt script-schema`, which generates `tasktree-script-schema.json` from it
+3. Test with your editor
+4. Submit a pull request
 
 ## References
 

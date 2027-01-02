@@ -848,6 +848,58 @@ class TestLSPCompletionIntegration(unittest.TestCase):
         arg_names = {item.label for item in result.items}
         self.assertEqual(arg_names, {"mode", "target"})
 
+    def _labels(self, text: str) -> list[str]:
+        """
+        What is suggested at the end of a file, as it is typed.
+        """
+        document = {"uri": "file:///bin/greet"}
+        self.server.handlers["textDocument/didOpen"](
+            DidOpenTextDocumentParams(
+                text_document=TextDocumentItem(
+                    **document, language_id="yaml", version=1, text=text
+                )
+            )
+        )
+        lines = text.split("\n")
+        result = self.server.handlers["textDocument/completion"](
+            CompletionParams(
+                text_document=TextDocumentIdentifier(**document),
+                position=Position(line=len(lines) - 1, character=len(lines[-1])),
+            )
+        )
+        return [item.label for item in result.items]
+
+    def test_arg_completion_in_an_ad_hoc_script(self):
+        """
+        Test that names are suggested as templates use them, without exported
+        ones, and only in a field that can use them.
+        """
+        args = (
+            "#!/usr/bin/env -S tt -a\n"
+            "args:\n  - n|name: { default: a }\n  - out-dir\n  - $token\n"
+        )
+
+        self.assertEqual(self._labels(args + "cmd: {{ arg."), ["name", "out_dir"])
+        self.assertEqual(
+            self._labels(args + "cmd: |\n  echo {{ arg.name }}\n  echo {{ arg.o"),
+            ["out_dir"],
+        )
+        for elsewhere in (
+            "desc: {{ arg.",
+            "runner:\n  working_dir: '{{ arg.",
+            "interpreter:\n  cmd: '{{ arg.",
+            "cmd: echo\ninterpreter:\n  cmd: {{ arg.",
+        ):
+            with self.subTest(elsewhere):
+                self.assertEqual(self._labels(args + elsewhere), [])
+
+    def test_arg_completion_in_a_task_ignores_other_args(self):
+        """
+        Test that a task in a recipe never gets arguments from the top level.
+        """
+        recipe = "args: [a]\ntasks:\n  build:\n    args: [b]\n    cmd: {{ arg."
+
+        self.assertEqual(self._labels(recipe), ["b"])
 
     def test_full_workflow_env_completion(self):
         """Test complete workflow for env.* environment variable completion."""

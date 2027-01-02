@@ -289,6 +289,8 @@ tasks:
     cmd: cargo build
 ```
 
+[Ad hoc scripts](#editing-a-script) have a schema of their own.
+
 See [schema/README.md](https://github.com/kevinchannon/tasktree/blob/main/schema/README.md) for IntelliJ/PyCharm and command-line validation.
 
 ### Language Server (LSP)
@@ -2058,13 +2060,29 @@ cmd: print("hello", "{{ arg.name }}")
 
 What only makes sense for tasks that work together is an error, which says what to do instead: `deps`, `imports`, `inputs`, `outputs` and `variables`, for example. Use a recipe if you need them.
 
+### Editing a Script
+
+Scripts have a schema of their own, as the one for recipes does not allow their fields at the top level. Name it in a comment below the first line, and editors that use the [YAML language server](https://github.com/redhat-developer/yaml-language-server), such as VS Code with its YAML extension, check the script and complete its fields as you type:
+
+```yaml
+#!/usr/bin/env -S tt -a
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kevinchannon/tasktree/main/schema/tasktree-script-schema.json
+args:
+  - name: { default: world }
+cmd: echo "hello {{ arg.name }}"
+```
+
+- **Your editor has to know that the script is YAML**, which it cannot tell from a name such as `greet`. In VS Code, choose the language at the bottom right of the window, or set it for a whole folder in `.vscode/settings.json`: `"files.associations": { "**/scripts/*": "yaml" }`.
+- **To work offline**, or to keep to the version of Task Tree that you have, save the schema with `tt -a --schema > script-schema.json`. Then give its path in the comment, which can be relative to the script: `$schema=script-schema.json`.
+- The [language server](#language-server-lsp) suggests the script's arguments after `{{ arg.`.
+
 ### How a Script Runs
 
 - **It runs every time**, and no state is saved.
 - **It runs in the folder that you call it from**, which is also `{{ tt.project_root }}`. `{{ tt.recipe_dir }}` is the folder that the script is in, for finding files that come with it, even if you run it through a link. `{{ tt.task_name }}` is its file name.
 - **Config files are ignored**, whether they are for the project, the user or the machine. A script then does the same for everyone who runs it. So are any recipes in the folder, though a `tt` in `cmd` uses them as usual.
 - **All you see is the output of its command**, so it can be used in a pipeline. The script's exit code is the command's own. Tasktree only prints an error, to stderr, if it cannot start the command, for example because of a wrong argument. `tt --log-level debug -a resize …` also shows what Tasktree is doing, on stderr.
-- **Other options of `tt` cannot be used with `-a`**, apart from `--log-level`. What comes after the script's name belongs to the script.
+- **Other options of `tt` cannot be used with `-a`**, apart from `--log-level`, and `--schema` [without a script](#editing-a-script). What comes after the script's name belongs to the script.
 
 In a container:
 
@@ -2972,9 +2990,12 @@ tt --docs
 
 # Print the JSON schema for recipe files
 tt --schema
+
+# Print the JSON schema for ad hoc scripts
+tt -a --schema
 ```
 
-Both print what belongs to the version of Task Tree you have installed, and work offline and outside a project. They are handy for AI agents, which would otherwise have to find and download this guide.
+They print what belongs to the version of Task Tree you have installed, and work offline and outside a project. They are handy for AI agents, which would otherwise have to find and download this guide.
 
 The guide is long, so search it or save it to a file:
 
