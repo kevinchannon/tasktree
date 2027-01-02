@@ -1308,7 +1308,8 @@ class Executor:
                     ) from e
                 else:
                     raise ExecutionError(
-                        f"Task '{task_name}' failed: Command not found. {e}"
+                        # Named here, as Windows does not say what it looked for
+                        f"Task '{task_name}' failed: Command not found: {run_cmd[0]}"
                     ) from e
             except subprocess.CalledProcessError as e:
                 raise CommandFailed(task_name, e.returncode) from e
