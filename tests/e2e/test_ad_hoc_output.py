@@ -55,6 +55,17 @@ class TestAdHocOutput(unittest.TestCase):
                 self.assertNotEqual(result.stderr, "")
                 self.assertNotIn("Traceback", result.stderr)
 
+    def test_help_goes_to_stdout(self):
+        """
+        Test that it does at any log level, as it was asked for.
+        """
+        for options in ((), ("--log-level", "error")):
+            with self.subTest(options):
+                result = self._run("cmd: echo ran", "--help", options=options)
+
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertIn("Usage: greet", result.stdout)
+
     def test_log_level_shows_messages_on_stderr(self):
         """
         Test that the command's output can still be piped.

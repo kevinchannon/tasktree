@@ -322,7 +322,8 @@ def main(
             interpreter=interpreter,
             task_output=task_output,
         )
-        run_script(logger, task_args or [], other_options)
+        # Help is what was asked for, so it goes to stdout at any log level
+        run_script(logger, ConsoleLogger(console), task_args or [], other_options)
         raise typer.Exit()
 
     if list_opt:

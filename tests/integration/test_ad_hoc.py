@@ -240,6 +240,69 @@ class TestAdHoc(unittest.TestCase):
 
         self.assertEqual(run.call_args.args[0][:3], ["cmd.exe", "/q", "/c"])
 
+    def test_shows_its_help(self):
+        """
+        Test that it reads as the help of a command of its own, and runs nothing.
+        """
+        for args in (["--help"], ["-h"], ["Ann", "--help"], ["--nonsense", "-h"]):
+            with self.subTest(args):
+                result = self._run(SCRIPT, *args)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                lines = unstyle(result.output).splitlines()
+                self.assertEqual(lines[0], "Usage: greet [ARGUMENTS]")
+                self.assertIn("Greet someone", lines)
+                self.assertIn("-n, --name TEXT", result.output)
+                self.assertIn("--loud / --no-loud", result.output)
+                self.assertEqual(list(self.here.iterdir()), [])
+
+    def test_help_can_be_a_value(self):
+        """
+        Test the two ways to pass it to the command.
+        """
+        for args in (["--name", "--help"], ["--", "--help"]):
+            with self.subTest(args):
+                Path("out.txt").unlink(missing_ok=True)
+                result = self._run(SCRIPT, *args)
+
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(self._lines(), ["--help false"])
+
+    def test_help_fills_in_the_description(self):
+        """
+        Test a built-in variable, and a script that has no arguments.
+        """
+        result = self._run("desc: Run {{ tt.task_name }}\ncmd: echo", "--help")
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertTrue(unstyle(result.output).startswith("Usage: greet\n"))
+
+    def test_help_reports_a_mistake_in_the_arguments(self):
+        """
+        Test one that only building the arguments finds.
+        """
+        result = self._run(
+            "args: [{ a: { type: int, min: 5, max: 1 } }]\ncmd: echo", "--help"
+        )
+
+        self._assert_refused(result, "must be less than")
+
+    def test_is_not_called_a_task(self):
+        """
+        Test mistakes that are found after the script is read.
+        """
+        for text, args, reason in (
+            ("cmd: echo {{ arg.b }}", [], "in script 'greet'"),
+            ("args: [a, a]\ncmd: echo", [], "Script 'greet': argument 'a'"),
+            ("cmd: echo", ["x"], "No arguments are accepted"),
+            ("args: [a]\ncmd: echo", [], "Missing required argument"),
+        ):
+            with self.subTest(text):
+                result = self._run(text, *args)
+
+                self._assert_refused(result, reason)
+                self.assertNotIn("task", result.output.lower())
+
     def test_ctrl_c_is_silent(self):
         """
         Test that it exits as a shell would.

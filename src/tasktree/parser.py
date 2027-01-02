@@ -3932,7 +3932,7 @@ def parse_task_args(
     """
     if not arg_specs:
         if arg_values:
-            logger.error("[red]Task does not accept arguments[/red]")
+            logger.error("[red]No arguments are accepted[/red]")
             raise typer.Exit(1)
         return {}
 

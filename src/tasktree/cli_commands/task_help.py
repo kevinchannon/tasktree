@@ -15,7 +15,6 @@ from tasktree.parser import (
     ArgSpec,
     LoadedRecipe,
     Recipe,
-    Task,
     asks_for_help,
     get_recipe,
     may_ask_for_help,
@@ -45,10 +44,8 @@ def shows_help_instead_of_running(
     Raises:
     typer.Exit: If the recipe or the task's arguments are not valid
     """
-    task_name, words = args[0], args[1:]
-    if not may_ask_for_help(words):
-        return False
-    if not asks_for_help(_arguments_as_written(loaded, task_name), words):
+    task_name = args[0]
+    if not asks_for_help_of(loaded, task_name, args[1:]):
         return False
 
     recipe = get_recipe(
@@ -58,9 +55,47 @@ def shows_help_instead_of_running(
         for_display=True,
         loaded=loaded,
     )
-    task = recipe.get_task(task_name)
-    _show_help(logger, task, _arguments_or_exit(logger, recipe, task))
+    try:
+        show_help(logger, recipe, task_name, command=f"tt {task_name}")
+    except ValueError as e:
+        logger.error(
+            f"[red]Error in the arguments of task '{task_name}': {escape(str(e))}[/red]"
+        )
+        raise typer.Exit(1)
     return True
+
+
+def asks_for_help_of(loaded: LoadedRecipe, task_name: str, words: list[str]) -> bool:
+    """
+    Whether what was typed after a task's name asks for its help.
+    """
+    return may_ask_for_help(words) and asks_for_help(
+        _arguments_as_written(loaded, task_name), words
+    )
+
+
+def show_help(logger: Logger, recipe: Recipe, task_name: str, command: str) -> None:
+    """
+    Show what a task is for, and the arguments that it takes.
+
+    Args:
+    logger: Logger interface for output
+    recipe: The recipe that has the task, built only to be printed
+    task_name: The task
+    command: What to type to run it
+
+    Raises:
+    ValueError: If the task's arguments are not valid
+    """
+    recipe.evaluate_for_display([task_name], ("desc", "args"))
+    task = recipe.tasks[task_name]
+    specs = [parse_arg_spec(arg) for arg in task.args]
+
+    logger.info(Text(f"Usage: {command}{' [ARGUMENTS]' if specs else ''}\n"))
+    if task.desc:
+        logger.info(_as_written(f"{_description(task.desc)}\n"))
+    logger.info("Arguments:")
+    logger.info(_arguments_table(specs))
 
 
 def _arguments_as_written(loaded: LoadedRecipe, task_name: str) -> list[ArgSpec]:
@@ -74,26 +109,6 @@ def _arguments_as_written(loaded: LoadedRecipe, task_name: str) -> list[ArgSpec]
         return [parse_arg_spec(arg) for arg in args]
     except Exception:
         return []
-
-
-def _arguments_or_exit(logger: Logger, recipe: Recipe, task: Task) -> list[ArgSpec]:
-    recipe.evaluate_for_display([task.name], ("desc", "args"))
-    try:
-        return [parse_arg_spec(arg) for arg in task.args]
-    except ValueError as e:
-        logger.error(
-            f"[red]Error in the arguments of task '{task.name}': {escape(str(e))}[/red]"
-        )
-        raise typer.Exit(1)
-
-
-def _show_help(logger: Logger, task: Task, specs: list[ArgSpec]) -> None:
-    usage = f"Usage: tt {task.name}" + (" [ARGUMENTS]" if specs else "")
-    logger.info(Text(f"{usage}\n"))
-    if task.desc:
-        logger.info(_as_written(f"{_description(task.desc)}\n"))
-    logger.info("Arguments:")
-    logger.info(_arguments_table(specs))
 
 
 def _description(desc: Any) -> str:
