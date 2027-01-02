@@ -1,0 +1,15 @@
+# Keeps uv.lock close to what someone who installs tasktree gets, with one pull
+# request for everything that is new. nightly.yml tests the same without waiting
+# for the days that Dependabot leaves a new release before suggesting it.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: daily
+    versioning-strategy: lockfile-only
+    allow:
+      - dependency-type: all
+    groups:
+      dependencies:
+        patterns: ["*"]
