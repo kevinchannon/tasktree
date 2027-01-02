@@ -1,0 +1,16 @@
+name: Nightly
+
+# The tests normally use the versions in uv.lock, but someone who installs
+# tasktree gets the newest ones. This finds out when a new release of one of them
+# breaks tasktree, without that getting in the way of other work.
+
+on:
+  schedule:
+    - cron: '23 2 * * *'  # UTC
+  workflow_dispatch:  # Allow manual triggering, such as before a release
+
+jobs:
+  newest-dependencies:
+    uses: ./.github/workflows/test.yml
+    with:
+      newest-dependencies: true
